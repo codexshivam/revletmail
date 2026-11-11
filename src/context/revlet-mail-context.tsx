@@ -219,7 +219,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const res = await fetch('/api/mail/emails');
       if (!res.ok) return;
       const data = await res.json();
-      if (data.ok && Array.isArray(data.emails) && data.emails.length > 0) {
+      if (data.ok && Array.isArray(data.emails)) {
         setEmails((prev) => {
           const liveIds = new Set(data.emails.map((e: JmapEmail) => e.id));
           const preserved = prev.filter(
@@ -235,12 +235,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  // Poll for live incoming emails every 8 seconds
+  // Poll for live incoming emails every 6 seconds and on window focus
   useEffect(() => {
     if (!currentUser) return;
     fetchLiveEmails();
-    const interval = setInterval(fetchLiveEmails, 8000);
-    return () => clearInterval(interval);
+    const interval = setInterval(fetchLiveEmails, 6000);
+    const onFocus = () => fetchLiveEmails();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [currentUser, fetchLiveEmails]);
 
   // Check authenticated session from /api/auth/me

@@ -215,9 +215,11 @@ export class StalwartAdminService {
   ): JmapIdentity[] {
     const primaryEmailLower = mailbox.primary_email.trim().toLowerCase();
 
+    // Only use signature if explicitly saved / provided from server (do not autofill default signature)
     const defaultPrimarySig =
       mailbox.signature_html ||
-      `<div style="font-family: Inter, sans-serif; font-size: 13px; color: #334155;"><strong>${mailbox.display_name}</strong><br/><span style="color: #64748B;">${mailbox.department_group} · ${mailbox.primary_email}</span></div>`;
+      rawStalwartIdentities?.find((r) => r.email?.toLowerCase() === primaryEmailLower)?.htmlSignature ||
+      '';
 
     // Construct identities from mailbox + active Send-As aliases (even if rawStalwartIdentities arrived in reverse order)
     const sendAsAliases = aliases.filter(
@@ -233,17 +235,14 @@ export class StalwartAdminService {
           const rawMatch = rawStalwartIdentities?.find(
             (r) => r.email?.toLowerCase() === alias.alias_email.toLowerCase()
           );
-          const htmlSig =
-            rawMatch?.htmlSignature ||
-            alias.signature_html ||
-            `<div style="font-family: Inter, sans-serif; font-size: 13px; color: #334155;"><strong>${alias.display_name}</strong><br/><span style="color: #64748B;">Official Alias · ${alias.alias_email}</span></div>`;
+          const htmlSig = rawMatch?.htmlSignature || alias.signature_html || '';
           return {
             id: rawMatch?.id || `id-alias-${alias.id}`,
             name: rawMatch?.name || alias.display_name || mailbox.display_name,
             email: alias.alias_email.toLowerCase(),
             replyTo: [{ name: alias.display_name, email: alias.alias_email.toLowerCase() }],
             bcc: null,
-            textSignature: htmlSig.replace(/<[^>]+>/g, ' ').trim(),
+            textSignature: htmlSig ? htmlSig.replace(/<[^>]+>/g, ' ').trim() : '',
             htmlSignature: htmlSig,
             mayDelete: true,
             isPrimary: false,
@@ -256,7 +255,7 @@ export class StalwartAdminService {
         email: primaryEmailLower,
         replyTo: [{ name: mailbox.display_name, email: primaryEmailLower }],
         bcc: null,
-        textSignature: defaultPrimarySig.replace(/<[^>]+>/g, ' ').trim(),
+        textSignature: defaultPrimarySig ? defaultPrimarySig.replace(/<[^>]+>/g, ' ').trim() : '',
         htmlSignature: defaultPrimarySig,
         mayDelete: false,
         isPrimary: true,

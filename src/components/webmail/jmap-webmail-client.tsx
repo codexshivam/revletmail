@@ -216,18 +216,54 @@ export function JmapWebmailClient({
     });
   };
 
-  const handleBatch = (action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'inbox') => {
+  const PAGE_SIZE = 25;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Reset pagination on filter change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeFolder, selectedAliasFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredEmails.length / PAGE_SIZE));
+  const paginatedEmails = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredEmails.slice(start, start + PAGE_SIZE);
+  }, [filteredEmails, currentPage]);
+
+  const startIdx = filteredEmails.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const endIdx = Math.min(currentPage * PAGE_SIZE, filteredEmails.length);
+  const folderTitle =
+    activeFolder === 'inbox'
+      ? 'Inbox'
+      : activeFolder === 'starred'
+      ? 'Starred'
+      : activeFolder === 'sent'
+      ? 'Sent'
+      : activeFolder === 'drafts'
+      ? 'Drafts'
+      : activeFolder === 'archive'
+      ? 'Archive'
+      : activeFolder === 'spam'
+      ? 'Spam'
+      : activeFolder === 'trash'
+      ? 'Trash'
+      : activeFolder;
+
+  const handleBatch = (action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'inbox' | 'not_spam') => {
     const ids = Array.from(checkedIds);
     if (!ids.length) return;
-    if (action === 'inbox') {
+    if (action === 'inbox' || action === 'not_spam') {
       ids.forEach((id) => moveEmailToFolder(id, 'inbox'));
+      toast({
+        title: action === 'not_spam' ? `Marked ${ids.length} message(s) as not spam` : `Moved ${ids.length} message(s) to inbox`,
+      });
     } else {
       batchActionEmails(ids, action);
+      toast({
+        title: `Updated ${ids.length} message${ids.length === 1 ? '' : 's'}`,
+      });
     }
     setCheckedIds(new Set());
-    toast({
-      title: `Updated ${ids.length} message${ids.length === 1 ? '' : 's'}`,
-    });
   };
 
   const escapeHtml = (text: string): string => {
@@ -406,17 +442,17 @@ export function JmapWebmailClient({
                     setSelectedAliasFilter(null);
                   }}
                   className={cn(
-                    'w-full flex items-center justify-between h-8 px-2 rounded-md text-xs font-normal transition-colors group',
+                    'w-full flex items-center justify-between h-8.5 px-2.5 rounded-lg text-xs font-medium transition-all group',
                     isActive
-                      ? 'bg-zinc-200/70 text-zinc-900 font-medium'
+                      ? 'bg-zinc-900 text-white shadow-xs [&_svg]:text-white'
                       : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                   )}
                 >
-                  <div className="flex items-center gap-2 truncate">
+                  <div className="flex items-center gap-2.5 truncate">
                     <folder.icon
                       className={cn(
-                        'w-3.5 h-3.5 shrink-0 stroke-[1.75]',
-                        isActive ? 'text-zinc-900' : 'text-zinc-400 group-hover:text-zinc-600'
+                        'w-4 h-4 shrink-0 stroke-[1.75]',
+                        isActive ? 'text-white' : 'text-zinc-400 group-hover:text-zinc-700'
                       )}
                     />
                     <span className="truncate">{folder.label}</span>
@@ -424,10 +460,10 @@ export function JmapWebmailClient({
                   {folder.count > 0 && (
                     <span
                       className={cn(
-                        'text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded',
-                        isActive || folder.highlight
-                          ? 'bg-zinc-900 text-white font-medium'
-                          : 'text-zinc-400 bg-zinc-200/60'
+                        'text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded font-semibold',
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'text-zinc-600 bg-zinc-200/70'
                       )}
                     >
                       {folder.count}
@@ -594,44 +630,45 @@ export function JmapWebmailClient({
               <RefreshCw className={cn('w-4 h-4', isRefreshing && 'animate-spin text-zinc-900')} />
             </button>
 
-            {/* User Name & Organization Name Chip */}
+            {/* User Name & Organization Name Chip: Profile Icon Name | Organization Name */}
             <button
               type="button"
               onClick={() => setIsProfileModalOpen(true)}
-              className="h-10 px-3 rounded-lg border border-zinc-200/80 bg-white hover:bg-zinc-50 flex items-center gap-2.5 text-xs text-left transition-colors shadow-2xs"
-              title="View account profile"
+              className="h-9 px-3 rounded-md border border-zinc-200/90 bg-white hover:bg-zinc-50 flex items-center gap-2 text-xs text-left transition-colors shadow-2xs shrink-0"
+              title="Account profile"
             >
-              <div className="w-6 h-6 rounded-full bg-zinc-900 text-white flex items-center justify-center text-[11px] font-semibold uppercase shrink-0">
-                {userDisplayName.charAt(0) || 'U'}
+              <div className="w-5 h-5 rounded-full bg-zinc-900 text-white flex items-center justify-center text-[10px] font-semibold uppercase shrink-0">
+                <User className="w-3 h-3 text-white" />
               </div>
-              <div className="min-w-0 pr-0.5">
-                <div className="font-medium text-xs text-zinc-900 leading-tight truncate max-w-[130px]">
+              <div className="flex items-center gap-1.5 whitespace-nowrap min-w-0">
+                <span className="font-semibold text-zinc-900">
                   {userDisplayName}
-                </div>
-                <div className="text-[10px] text-zinc-400 leading-tight truncate max-w-[130px]">
+                </span>
+                <span className="text-zinc-300 font-normal">|</span>
+                <span className="font-normal text-zinc-600">
                   {orgDisplayName}
-                </div>
+                </span>
               </div>
             </button>
           </div>
         </header>
 
         {/* Toolbar & Secondary Action Strip */}
-        <div className="h-10 border-b border-zinc-200/70 px-4 flex items-center justify-between text-xs text-zinc-500 bg-white shrink-0">
+        <div className="h-10 border-b border-zinc-200/80 px-4 flex items-center justify-between text-xs text-zinc-600 bg-zinc-50/50 shrink-0">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                if (checkedIds.size === filteredEmails.length && filteredEmails.length > 0) {
+                if (checkedIds.size === paginatedEmails.length && paginatedEmails.length > 0) {
                   setCheckedIds(new Set());
                 } else {
-                  setCheckedIds(new Set(filteredEmails.map((e) => e.id)));
+                  setCheckedIds(new Set(paginatedEmails.map((e) => e.id)));
                 }
               }}
               className="p-1 rounded text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"
               title="Select all"
             >
-              {checkedIds.size > 0 && checkedIds.size === filteredEmails.length ? (
+              {checkedIds.size > 0 && checkedIds.size === paginatedEmails.length ? (
                 <CheckSquare className="w-3.5 h-3.5 text-zinc-900" />
               ) : (
                 <Square className="w-3.5 h-3.5" />
@@ -639,36 +676,45 @@ export function JmapWebmailClient({
             </button>
 
             {checkedIds.size > 0 ? (
-              <div className="flex items-center gap-1 pl-2 border-l border-zinc-200">
-                <span className="text-[11px] font-mono text-zinc-700 mr-1.5">
+              <div className="flex items-center gap-1.5 pl-2 border-l border-zinc-200">
+                <span className="text-[11px] font-mono text-zinc-800 font-medium mr-1">
                   {checkedIds.size} selected
                 </span>
                 <button
                   type="button"
                   onClick={() => handleBatch('read')}
-                  className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-zinc-700"
+                  className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium"
                 >
                   Mark read
                 </button>
                 <button
                   type="button"
                   onClick={() => handleBatch('unread')}
-                  className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-zinc-700"
+                  className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium"
                 >
                   Mark unread
                 </button>
                 <button
                   type="button"
                   onClick={() => handleBatch('star')}
-                  className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-zinc-700"
+                  className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium"
                 >
                   Star
                 </button>
+                {activeFolder === 'spam' && (
+                  <button
+                    type="button"
+                    onClick={() => handleBatch('not_spam')}
+                    className="px-2.5 py-0.5 rounded text-[11px] hover:bg-emerald-100 bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold"
+                  >
+                    Not spam
+                  </button>
+                )}
                 {activeFolder === 'trash' ? (
                   <button
                     type="button"
                     onClick={() => handleBatch('inbox')}
-                    className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-emerald-700 font-medium"
+                    className="px-2.5 py-0.5 rounded text-[11px] hover:bg-emerald-100 bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold"
                   >
                     Recover to inbox
                   </button>
@@ -677,14 +723,14 @@ export function JmapWebmailClient({
                     <button
                       type="button"
                       onClick={() => handleBatch(activeFolder === 'archive' ? 'inbox' : 'archive')}
-                      className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-zinc-700"
+                      className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium"
                     >
                       {activeFolder === 'archive' ? 'Unarchive' : 'Archive'}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleBatch('delete')}
-                      className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-red-600"
+                      className="px-2 py-0.5 rounded text-[11px] hover:bg-red-50 text-red-600 font-medium"
                     >
                       Trash
                     </button>
@@ -692,19 +738,40 @@ export function JmapWebmailClient({
                 )}
               </div>
             ) : (
-              <span className="text-[11px] font-normal text-zinc-400 capitalize">
-                {activeFolder} · {filteredEmails.length} message{filteredEmails.length === 1 ? '' : 's'}
-                {selectedAliasFilter && ` (to: ${selectedAliasFilter})`}
+              <span className="text-xs font-semibold text-zinc-800 tracking-tight">
+                Showing {startIdx}–{endIdx} of {filteredEmails.length} in {folderTitle}
+                {selectedAliasFilter && (
+                  <span className="font-mono text-zinc-500 font-normal ml-1"> (to: {selectedAliasFilter})</span>
+                )}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1 font-mono text-[11px] text-zinc-400">
-            <span>
-              {filteredEmails.length === 0
-                ? '0'
-                : `1–${filteredEmails.length}`} of {filteredEmails.length}
+          {/* Page controls */}
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+              Page {currentPage} of {totalPages}
             </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage <= 1}
+                className="h-6 w-6 rounded border border-zinc-200 bg-white hover:bg-zinc-100 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-zinc-600 transition-colors shadow-2xs"
+                title="Previous page"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage >= totalPages}
+                className="h-6 w-6 rounded border border-zinc-200 bg-white hover:bg-zinc-100 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-zinc-600 transition-colors shadow-2xs"
+                title="Next page"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -717,10 +784,10 @@ export function JmapWebmailClient({
               selectedEmailId && 'hidden md:flex'
             )}
           >
-            {filteredEmails.length === 0 ? (
+            {paginatedEmails.length === 0 ? (
               <div className="p-8 text-center space-y-2 m-auto">
                 <Inbox className="w-8 h-8 text-zinc-300 mx-auto stroke-[1.25]" />
-                <p className="text-xs font-medium text-zinc-700">No messages in {activeFolder}</p>
+                <p className="text-xs font-semibold text-zinc-700">No messages in {folderTitle}</p>
                 <p className="text-[11px] text-zinc-400 max-w-xs leading-relaxed">
                   {selectedAliasFilter
                     ? `No emails found for alias ${selectedAliasFilter}`
@@ -728,7 +795,7 @@ export function JmapWebmailClient({
                 </p>
               </div>
             ) : (
-              filteredEmails.map((email) => {
+              paginatedEmails.map((email) => {
                 const isSelected = selectedEmail?.id === email.id;
                 const isChecked = checkedIds.has(email.id);
 
@@ -738,21 +805,21 @@ export function JmapWebmailClient({
                     onClick={() => {
                       setSelectedEmailId(email.id);
                       if (email.isUnread) {
-                        toggleEmailRead(email.id);
+                        toggleEmailRead(email.id, true);
                       }
                     }}
                     className={cn(
-                      'group relative px-3.5 py-3 border-b border-zinc-200/60 cursor-pointer transition-colors text-left flex gap-2.5',
+                      'group relative px-3.5 py-3 border-b border-zinc-200/70 cursor-pointer transition-colors text-left flex gap-2.5',
                       isSelected
                         ? 'bg-zinc-100/90'
                         : email.isUnread
-                        ? 'bg-white hover:bg-zinc-50'
+                        ? 'bg-white hover:bg-zinc-50/80'
                         : 'bg-zinc-50/40 hover:bg-zinc-100/60'
                     )}
                   >
                     {/* Left Active Marker */}
                     {isSelected && (
-                      <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-zinc-900" />
+                      <span className="absolute left-0 top-0 bottom-0 w-1 bg-zinc-950" />
                     )}
 
                     {/* Selection Checkbox */}
@@ -771,16 +838,21 @@ export function JmapWebmailClient({
                     </div>
 
                     <div className="flex-1 min-w-0 space-y-1">
-                      {/* Top Row: Sender + Star + Timestamp */}
+                      {/* Top Row: Sender + Unread Dot + Star + Timestamp */}
                       <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={cn(
-                            'text-xs truncate',
-                            email.isUnread ? 'font-semibold text-zinc-900' : 'font-normal text-zinc-700'
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {email.isUnread && (
+                            <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" title="Unread" />
                           )}
-                        >
-                          {email.from.name || email.from.email}
-                        </span>
+                          <span
+                            className={cn(
+                              'text-xs truncate',
+                              email.isUnread ? 'font-bold text-zinc-950' : 'font-normal text-zinc-700'
+                            )}
+                          >
+                            {email.from.name || email.from.email}
+                          </span>
+                        </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -811,7 +883,7 @@ export function JmapWebmailClient({
                       <div
                         className={cn(
                           'text-xs truncate',
-                          email.isUnread ? 'font-medium text-zinc-900' : 'text-zinc-600'
+                          email.isUnread ? 'font-semibold text-zinc-900' : 'font-normal text-zinc-600'
                         )}
                       >
                         {email.subject || '(No Subject)'}
@@ -941,6 +1013,22 @@ export function JmapWebmailClient({
                       )}
                     </button>
 
+                    {/* Not Spam Button (When viewing Spam folder) */}
+                    {selectedEmail.folder === 'spam' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          moveEmailToFolder(selectedEmail.id, 'inbox');
+                          toast({ title: 'Moved to Inbox (Marked as not spam)' });
+                        }}
+                        className="h-8 px-2.5 rounded border border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 flex items-center gap-1.5 transition-colors shadow-2xs"
+                        title="Mark as not spam"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Not spam</span>
+                      </button>
+                    )}
+
                     {/* Archive / Unarchive */}
                     {selectedEmail.folder === 'archive' ? (
                       <button
@@ -1037,6 +1125,30 @@ export function JmapWebmailClient({
                         </DropdownMenuItem>
 
                         <DropdownMenuSeparator className="my-1 border-zinc-100" />
+
+                        {selectedEmail.folder === 'spam' ? (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              moveEmailToFolder(selectedEmail.id, 'inbox');
+                              toast({ title: 'Moved to Inbox (Marked as not spam)' });
+                            }}
+                            className="text-xs cursor-pointer gap-2 py-1.5 text-emerald-700 font-medium"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Mark as not spam</span>
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              moveEmailToFolder(selectedEmail.id, 'spam');
+                              toast({ title: 'Reported as spam' });
+                            }}
+                            className="text-xs cursor-pointer gap-2 py-1.5 text-amber-700 font-medium"
+                          >
+                            <AlertOctagon className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Report spam</span>
+                          </DropdownMenuItem>
+                        )}
 
                         {selectedEmail.folder === 'archive' ? (
                           <DropdownMenuItem
@@ -1336,16 +1448,6 @@ export function JmapWebmailClient({
                 <Settings className="w-3.5 h-3.5 text-zinc-500" />
                 <span>Account Settings</span>
               </button>
-
-              <a
-                href="https://app.revlet.me/services/email"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full h-8 px-3 rounded-md border border-zinc-200 text-zinc-700 hover:bg-zinc-50 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
-              >
-                <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500" />
-                <span>Revlet Admin Console</span>
-              </a>
 
               <button
                 type="button"
