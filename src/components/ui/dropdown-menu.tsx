@@ -83,11 +83,11 @@ const DropdownMenuItem = React.forwardRef<
   <DropdownMenuPrimitive.Item
     ref={ref}
     className={cn(
-      "relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-xs outline-none transition-colors group",
-      "focus:bg-blue-600 focus:text-white data-[highlighted]:bg-blue-600 data-[highlighted]:text-white",
-      "[&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+      "relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none transition-colors group",
+      "hover:bg-blue-600 hover:text-white focus:bg-blue-600 focus:text-white data-[highlighted]:bg-blue-600 data-[highlighted]:text-white",
+      "[&_svg]:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:transition-colors",
       "[&[data-highlighted]_svg]:!text-white [&[data-highlighted]_svg]:!stroke-white",
-      "focus:[&_svg]:!text-white focus:[&_svg]:!stroke-white hover:[&_svg]:!text-white hover:[&_svg]:!stroke-white",
+      "hover:[&_svg]:!text-white hover:[&_svg]:!stroke-white focus:[&_svg]:!text-white focus:[&_svg]:!stroke-white",
       "data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
       inset && "pl-8",
       className
