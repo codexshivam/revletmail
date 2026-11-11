@@ -438,14 +438,14 @@ export function JmapWebmailClient({
       {/* 1. LEFT NAVIGATION RAIL (Styled like app.revlet.me) */}
       <aside className="w-60 bg-slate-50 border-r border-slate-200 flex flex-col shrink-0 h-screen select-none">
         {/* Brand Lockup */}
-        <div className="px-5 pt-4 pb-3 shrink-0 flex items-center justify-between">
-          <span className="font-semibold text-base tracking-tight text-slate-900">
-            Revlet<span className="font-normal text-slate-500">Mail</span>
+        <div className="px-5 pt-5 pb-4 shrink-0 flex items-center justify-between">
+          <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
+            Revlet<span className="font-semibold text-slate-600">Mail</span>
           </span>
         </div>
 
         {/* Improved Compose Action */}
-        <div className="px-3 pb-3 shrink-0">
+        <div className="px-3 pb-3.5 shrink-0">
           <button
             type="button"
             onClick={() => openComposeNew()}
