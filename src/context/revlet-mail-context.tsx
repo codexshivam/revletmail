@@ -1,0 +1,1488 @@
+"use client";
+
+import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
+import {
+  Domain,
+  EmailAlias,
+  GroupAlias,
+  JmapAttachment,
+  JmapEmail,
+  JmapFolderRole,
+  JmapIdentity,
+  Mailbox,
+  MailboxRole,
+  Organization,
+  OutboundDeliveryLog,
+  PurgeExecutionReport,
+  RetentionPolicy,
+  StalwartSyncLog,
+} from '@/types/schema';
+import {
+  INITIAL_DELIVERY_LOGS,
+  INITIAL_DOMAINS,
+  INITIAL_EMAIL_ALIASES,
+  INITIAL_GROUP_ALIASES,
+  INITIAL_JMAP_EMAILS,
+  INITIAL_MAILBOXES,
+  INITIAL_ORGANIZATIONS,
+  INITIAL_PURGE_REPORTS,
+  INITIAL_STALWART_SYNC_LOGS,
+} from '@/lib/seed-data';
+import { StalwartAdminService } from '@/services/stalwart-admin';
+import { AwsSesDnsService } from '@/services/aws-ses-dns';
+import { OutboundQuotaProxyService } from '@/services/outbound-quota';
+import { EphemeralPurgeEngine } from '@/services/ephemeral-purge';
+
+const STORAGE_KEY = 'revletmail_platform_state_v1';
+
+interface ComposePrefill {
+  isOpen: boolean;
+  fromIdentityId?: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  bodyText: string;
+  replyToMessageId?: string;
+  autoMatchedAlias?: string | null;
+}
+
+interface RevletMailContextValue {
+  // Organizations & Active Selection
+  organizations: Organization[];
+  activeOrg: Organization;
+  setActiveOrgId: (orgId: string) => void;
+  updateOrgPolicy: (
+    orgId: string,
+    updates: Partial<
+      Pick<
+        Organization,
+        | 'retention_policy'
+        | 'monthly_outbound_limit'
+        | 'daily_outbound_limit'
+        | 'status'
+        | 'ses_bounce_rate'
+      >
+    >
+  ) => void;
+
+  // Domains & DNS
+  domains: Domain[];
+  orgDomains: Domain[];
+  addDomain: (domainName: string) => Domain;
+  verifyDomainDns: (domainId: string) => void;
+  setDomainCatchAll: (domainId: string, catchAllMailboxId: string | null) => void;
+
+  // Mailboxes & Active Webmail Account
+  mailboxes: Mailbox[];
+  orgMailboxes: Mailbox[];
+  activeMailbox: Mailbox;
+  setActiveMailboxId: (mailboxId: string) => void;
+  createMailbox: (input: {
+    primary_email: string;
+    display_name: string;
+    role: MailboxRole;
+    department_group: string;
+    domain_id: string;
+    quota_bytes?: number;
+    aliases?: string[];
+  }) => Mailbox;
+  toggleMailboxActive: (mailboxId: string) => void;
+  bulkImportCsvMailboxes: (
+    rows: {
+      name: string;
+      primary_email: string;
+      role: MailboxRole;
+      department: string;
+      aliases: string[];
+      temp_password?: string;
+    }[]
+  ) => { importedMailboxes: number; importedAliases: number };
+
+  // 1-to-1 Email Aliases & JMAP Identities
+  emailAliases: EmailAlias[];
+  orgEmailAliases: EmailAlias[];
+  activeMailboxAliases: EmailAlias[];
+  sortedJmapIdentities: JmapIdentity[];
+  addEmailAlias: (input: {
+    mailbox_id: string;
+    alias_email: string;
+    display_name: string;
+    can_send_as?: boolean;
+  }) => EmailAlias;
+  toggleAliasSendAs: (aliasId: string) => void;
+  deleteEmailAlias: (aliasId: string) => void;
+  updateIdentityProfile: (input: {
+    identityId: string;
+    isPrimary: boolean;
+    aliasId?: string;
+    displayName: string;
+    signatureHtml: string;
+  }) => void;
+
+  // 1-to-Many Group Aliases (Distribution Lists)
+  groupAliases: GroupAlias[];
+  orgGroupAliases: GroupAlias[];
+  activeMailboxGroups: GroupAlias[];
+  createGroupAlias: (input: {
+    domain_id: string;
+    group_email: string;
+    name: string;
+    description?: string;
+    member_emails: string[];
+  }) => GroupAlias;
+  updateGroupMembers: (groupId: string, memberEmails: string[]) => void;
+  deleteGroupAlias: (groupId: string) => void;
+
+  // JMAP Emails & Webmail Operations
+  emails: JmapEmail[];
+  activeMailboxEmails: JmapEmail[];
+  toggleEmailStar: (emailId: string) => void;
+  toggleEmailRead: (emailId: string, forceRead?: boolean) => void;
+  moveEmailToFolder: (emailId: string, folder: JmapFolderRole) => void;
+  batchActionEmails: (emailIds: string[], action: 'archive' | 'delete' | 'read' | 'unread' | 'star') => void;
+  sendOutboundEmail: (input: {
+    fromIdentityId: string;
+    to: string[];
+    cc?: string[];
+    bcc?: string[];
+    subject: string;
+    bodyText: string;
+    attachments?: JmapAttachment[];
+  }) => { ok: boolean; smtpMessage: string };
+  simulateInboundEmail: (input: {
+    fromName: string;
+    fromEmail: string;
+    toRecipient: string;
+    subject: string;
+    bodyText: string;
+  }) => { ok: boolean; routedDescription: string };
+
+  // Compose Modal State (including Smart Reply-From Matching)
+  composeState: ComposePrefill;
+  openComposeNew: (defaultFromIdentityId?: string, prefillTo?: string) => void;
+  openSmartReply: (email: JmapEmail) => void;
+  closeCompose: () => void;
+  updateComposeState: (updates: Partial<ComposePrefill>) => void;
+
+  // 21-Day Ephemeral Purge & AWS SES Health Logs
+  stalwartSyncLogs: StalwartSyncLog[];
+  deliveryLogs: OutboundDeliveryLog[];
+  purgeReports: PurgeExecutionReport[];
+  triggerEphemeralPurgeNow: (preserveStarred?: boolean) => PurgeExecutionReport;
+  simulateSesBounceWebhook: (bounceRatePercent: number) => {
+    autoPaused: boolean;
+    reason?: string;
+  };
+  resetDemoState: () => void;
+}
+
+const RevletMailContext = createContext<RevletMailContextValue | null>(null);
+
+export function RevletMailProvider({ children }: { children: React.ReactNode }) {
+  const [organizations, setOrganizations] = useState<Organization[]>(INITIAL_ORGANIZATIONS);
+  const [activeOrgId, setActiveOrgIdState] = useState<string>(INITIAL_ORGANIZATIONS[0].id);
+  const [domains, setDomains] = useState<Domain[]>(INITIAL_DOMAINS);
+  const [mailboxes, setMailboxes] = useState<Mailbox[]>(INITIAL_MAILBOXES);
+  const [activeMailboxId, setActiveMailboxIdState] = useState<string>(INITIAL_MAILBOXES[0].id);
+  const [emailAliases, setEmailAliases] = useState<EmailAlias[]>(INITIAL_EMAIL_ALIASES);
+  const [groupAliases, setGroupAliases] = useState<GroupAlias[]>(INITIAL_GROUP_ALIASES);
+  const [emails, setEmails] = useState<JmapEmail[]>(INITIAL_JMAP_EMAILS);
+  const [stalwartSyncLogs, setStalwartSyncLogs] = useState<StalwartSyncLog[]>(
+    INITIAL_STALWART_SYNC_LOGS
+  );
+  const [deliveryLogs, setDeliveryLogs] = useState<OutboundDeliveryLog[]>(INITIAL_DELIVERY_LOGS);
+  const [purgeReports, setPurgeReports] = useState<PurgeExecutionReport[]>(INITIAL_PURGE_REPORTS);
+  const [hydrated, setHydrated] = useState(false);
+
+  const [composeState, setComposeState] = useState<ComposePrefill>({
+    isOpen: false,
+    to: [],
+    cc: [],
+    bcc: [],
+    subject: '',
+    bodyText: '',
+    autoMatchedAlias: null,
+  });
+
+  // Load persisted state from localStorage on client mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.organizations?.length) setOrganizations(parsed.organizations);
+        if (parsed.activeOrgId) setActiveOrgIdState(parsed.activeOrgId);
+        if (parsed.domains?.length) setDomains(parsed.domains);
+        if (parsed.mailboxes?.length) setMailboxes(parsed.mailboxes);
+        if (parsed.activeMailboxId) setActiveMailboxIdState(parsed.activeMailboxId);
+        if (parsed.emailAliases) setEmailAliases(parsed.emailAliases);
+        if (parsed.groupAliases) setGroupAliases(parsed.groupAliases);
+        if (parsed.emails?.length) setEmails(parsed.emails);
+        if (parsed.stalwartSyncLogs) setStalwartSyncLogs(parsed.stalwartSyncLogs);
+        if (parsed.deliveryLogs) setDeliveryLogs(parsed.deliveryLogs);
+        if (parsed.purgeReports) setPurgeReports(parsed.purgeReports);
+      }
+    } catch {
+      // Ignore storage parse error
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // Persist changes
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          organizations,
+          activeOrgId,
+          domains,
+          mailboxes,
+          activeMailboxId,
+          emailAliases,
+          groupAliases,
+          emails,
+          stalwartSyncLogs,
+          deliveryLogs,
+          purgeReports,
+        })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [
+    hydrated,
+    organizations,
+    activeOrgId,
+    domains,
+    mailboxes,
+    activeMailboxId,
+    emailAliases,
+    groupAliases,
+    emails,
+    stalwartSyncLogs,
+    deliveryLogs,
+    purgeReports,
+  ]);
+
+  const activeOrg = useMemo(
+    () => organizations.find((o) => o.id === activeOrgId) || organizations[0],
+    [organizations, activeOrgId]
+  );
+
+  const orgDomains = useMemo(
+    () => domains.filter((d) => d.org_id === activeOrg.id),
+    [domains, activeOrg.id]
+  );
+
+  const orgMailboxes = useMemo(
+    () => mailboxes.filter((m) => m.org_id === activeOrg.id),
+    [mailboxes, activeOrg.id]
+  );
+
+  const activeMailbox = useMemo(() => {
+    const found = orgMailboxes.find((m) => m.id === activeMailboxId);
+    return found || orgMailboxes[0] || mailboxes[0];
+  }, [orgMailboxes, activeMailboxId, mailboxes]);
+
+  const orgEmailAliases = useMemo(
+    () => emailAliases.filter((a) => a.org_id === activeOrg.id),
+    [emailAliases, activeOrg.id]
+  );
+
+  const activeMailboxAliases = useMemo(
+    () => orgEmailAliases.filter((a) => a.mailbox_id === activeMailbox?.id),
+    [orgEmailAliases, activeMailbox?.id]
+  );
+
+  const orgGroupAliases = useMemo(
+    () => groupAliases.filter((g) => g.org_id === activeOrg.id),
+    [groupAliases, activeOrg.id]
+  );
+
+  const activeMailboxGroups = useMemo(() => {
+    if (!activeMailbox) return [];
+    const primaryLower = activeMailbox.primary_email.toLowerCase();
+    return orgGroupAliases.filter((g) =>
+      g.member_emails.some((m) => m.toLowerCase() === primaryLower)
+    );
+  }, [orgGroupAliases, activeMailbox]);
+
+  // Sorted JMAP Identities (PRD 4.1.2: Primary email ALWAYS first, aliases below)
+  const sortedJmapIdentities = useMemo(() => {
+    if (!activeMailbox) return [];
+    return StalwartAdminService.resolveSortedJmapIdentities(
+      activeMailbox,
+      activeMailboxAliases
+    );
+  }, [activeMailbox, activeMailboxAliases]);
+
+  const activeMailboxEmails = useMemo(
+    () =>
+      emails
+        .filter((e) => e.mailboxId === activeMailbox?.id)
+        .sort(
+          (a, b) =>
+            new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+        ),
+    [emails, activeMailbox?.id]
+  );
+
+  const appendStalwartLog = useCallback((log: StalwartSyncLog) => {
+    setStalwartSyncLogs((prev) => [log, ...prev.slice(0, 49)]);
+  }, []);
+
+  const setActiveOrgId = useCallback(
+    (orgId: string) => {
+      setActiveOrgIdState(orgId);
+      const firstMb = mailboxes.find((m) => m.org_id === orgId);
+      if (firstMb) {
+        setActiveMailboxIdState(firstMb.id);
+      }
+    },
+    [mailboxes]
+  );
+
+  const setActiveMailboxId = useCallback((mailboxId: string) => {
+    setActiveMailboxIdState(mailboxId);
+  }, []);
+
+  const updateOrgPolicy = useCallback(
+    (
+      orgId: string,
+      updates: Partial<
+        Pick<
+          Organization,
+          | 'retention_policy'
+          | 'monthly_outbound_limit'
+          | 'daily_outbound_limit'
+          | 'status'
+          | 'ses_bounce_rate'
+        >
+      >
+    ) => {
+      setOrganizations((prev) =>
+        prev.map((o) => (o.id === orgId ? { ...o, ...updates } : o))
+      );
+    },
+    []
+  );
+
+  // Domain Operations
+  const addDomain = useCallback(
+    (domainName: string): Domain => {
+      const cleaned = domainName.trim().toLowerCase();
+      const newDom: Domain = {
+        id: `dom-${Date.now()}`,
+        org_id: activeOrg.id,
+        domain_name: cleaned,
+        catch_all_mailbox_id: null,
+        mx_verified: false,
+        ses_dkim_tokens: AwsSesDnsService.generateSesDkimTokens(cleaned, false),
+        ses_verified: false,
+        spf_verified: false,
+        status: 'PENDING_DNS',
+        created_at: new Date().toISOString(),
+      };
+      setDomains((prev) => [...prev, newDom]);
+      return newDom;
+    },
+    [activeOrg.id]
+  );
+
+  const verifyDomainDns = useCallback((domainId: string) => {
+    setDomains((prev) =>
+      prev.map((d) =>
+        d.id === domainId
+          ? {
+              ...d,
+              mx_verified: true,
+              spf_verified: true,
+              ses_verified: true,
+              ses_dkim_tokens: d.ses_dkim_tokens.map((t) => ({ ...t, verified: true })),
+              status: 'ACTIVE',
+            }
+          : d
+      )
+    );
+  }, []);
+
+  const setDomainCatchAll = useCallback(
+    (domainId: string, catchAllMailboxId: string | null) => {
+      const targetDomain = domains.find((d) => d.id === domainId);
+      if (!targetDomain) return;
+
+      const updatedDomain: Domain = {
+        ...targetDomain,
+        catch_all_mailbox_id: catchAllMailboxId,
+      };
+
+      setDomains((prev) =>
+        prev.map((d) => (d.id === domainId ? updatedDomain : d))
+      );
+
+      // Sync target mailbox principal in Stalwart (PRD 4.1.4: append "@domain.com" to target mailbox emails array)
+      const affectedMailboxId = catchAllMailboxId || targetDomain.catch_all_mailbox_id;
+      const mb = mailboxes.find((m) => m.id === affectedMailboxId);
+      if (mb) {
+        const emailsArr = StalwartAdminService.buildPrincipalEmailsArray(
+          mb,
+          emailAliases,
+          updatedDomain
+        );
+        appendStalwartLog({
+          id: `sync-${Date.now()}`,
+          org_id: activeOrg.id,
+          timestamp: new Date().toISOString(),
+          method: 'PATCH',
+          endpoint: `/api/principal/${encodeURIComponent(mb.primary_email)}`,
+          principal_name: mb.primary_email,
+          payload: [{ action: 'set', field: 'emails', value: emailsArr }],
+          status_code: 200,
+          summary: catchAllMailboxId
+            ? `Enabled Catch-All @${targetDomain.domain_name} -> ${mb.primary_email} (emails: [${emailsArr.join(', ')}])`
+            : `Disabled Catch-All @${targetDomain.domain_name} on ${mb.primary_email}`,
+        });
+      }
+    },
+    [domains, mailboxes, emailAliases, activeOrg.id, appendStalwartLog]
+  );
+
+  // Mailbox & 1-to-1 Alias Operations
+  const createMailbox = useCallback(
+    (input: {
+      primary_email: string;
+      display_name: string;
+      role: MailboxRole;
+      department_group: string;
+      domain_id: string;
+      quota_bytes?: number;
+      aliases?: string[];
+    }): Mailbox => {
+      const cleanEmail = input.primary_email.trim().toLowerCase();
+      const newMb: Mailbox = {
+        id: `mb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        org_id: activeOrg.id,
+        domain_id: input.domain_id,
+        primary_email: cleanEmail,
+        display_name: input.display_name.trim(),
+        role: input.role,
+        department_group: input.department_group.trim() || 'General',
+        quota_bytes: input.quota_bytes || 536870912,
+        used_bytes: 12582912,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      };
+
+      const createdAliases: EmailAlias[] = (input.aliases || [])
+        .map((a) => a.trim().toLowerCase())
+        .filter((a) => a && a.includes('@') && a !== cleanEmail)
+        .map((aliasAddr, idx) => ({
+          id: `alias-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          org_id: activeOrg.id,
+          domain_id: input.domain_id,
+          mailbox_id: newMb.id,
+          alias_email: aliasAddr,
+          display_name: `${newMb.display_name} (${aliasAddr.split('@')[0]})`,
+          can_send_as: true,
+          created_at: new Date().toISOString(),
+        }));
+
+      setMailboxes((prev) => [...prev, newMb]);
+      if (createdAliases.length > 0) {
+        setEmailAliases((prev) => [...prev, ...createdAliases]);
+      }
+
+      const dom = domains.find((d) => d.id === input.domain_id);
+      const emailsArr = StalwartAdminService.buildPrincipalEmailsArray(
+        newMb,
+        createdAliases,
+        dom
+      );
+
+      appendStalwartLog({
+        id: `sync-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        org_id: activeOrg.id,
+        timestamp: new Date().toISOString(),
+        method: 'POST',
+        endpoint: '/api/principal',
+        principal_name: newMb.primary_email,
+        payload: {
+          type: 'individual',
+          name: newMb.primary_email,
+          description: `${newMb.display_name} (${newMb.role})`,
+          emails: emailsArr,
+          quota: newMb.quota_bytes,
+        },
+        status_code: 201,
+        summary: `Created individual principal ${newMb.primary_email} with ${createdAliases.length} alias(es)`,
+      });
+
+      return newMb;
+    },
+    [activeOrg.id, domains, appendStalwartLog]
+  );
+
+  const toggleMailboxActive = useCallback((mailboxId: string) => {
+    setMailboxes((prev) =>
+      prev.map((m) => (m.id === mailboxId ? { ...m, is_active: !m.is_active } : m))
+    );
+  }, []);
+
+  const bulkImportCsvMailboxes = useCallback(
+    (
+      rows: {
+        name: string;
+        primary_email: string;
+        role: MailboxRole;
+        department: string;
+        aliases: string[];
+        temp_password?: string;
+      }[]
+    ) => {
+      const defaultDomain = orgDomains[0] || domains[0];
+      let importedMailboxes = 0;
+      let importedAliases = 0;
+
+      rows.forEach((row) => {
+        if (!row.primary_email || !row.name) return;
+        const mb = createMailbox({
+          primary_email: row.primary_email,
+          display_name: row.name,
+          role: row.role || 'MEMBER',
+          department_group: row.department || 'General',
+          domain_id: defaultDomain.id,
+          aliases: row.aliases,
+        });
+        if (mb) {
+          importedMailboxes += 1;
+          importedAliases += row.aliases.filter(Boolean).length;
+        }
+      });
+
+      return { importedMailboxes, importedAliases };
+    },
+    [orgDomains, domains, createMailbox]
+  );
+
+  const addEmailAlias = useCallback(
+    (input: {
+      mailbox_id: string;
+      alias_email: string;
+      display_name: string;
+      can_send_as?: boolean;
+    }): EmailAlias => {
+      const targetMb =
+        mailboxes.find((m) => m.id === input.mailbox_id) || activeMailbox;
+      const cleanAlias = input.alias_email.trim().toLowerCase();
+
+      const newAlias: EmailAlias = {
+        id: `alias-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        org_id: activeOrg.id,
+        domain_id: targetMb.domain_id,
+        mailbox_id: targetMb.id,
+        alias_email: cleanAlias,
+        display_name: input.display_name.trim() || targetMb.display_name,
+        can_send_as: input.can_send_as !== false,
+        created_at: new Date().toISOString(),
+      };
+
+      const nextAliases = [...emailAliases, newAlias];
+      setEmailAliases(nextAliases);
+
+      const dom = domains.find((d) => d.id === targetMb.domain_id);
+      const emailsArr = StalwartAdminService.buildPrincipalEmailsArray(
+        targetMb,
+        nextAliases,
+        dom
+      );
+
+      appendStalwartLog({
+        id: `sync-${Date.now()}`,
+        org_id: activeOrg.id,
+        timestamp: new Date().toISOString(),
+        method: 'PATCH',
+        endpoint: `/api/principal/${encodeURIComponent(targetMb.primary_email)}`,
+        principal_name: targetMb.primary_email,
+        payload: [{ action: 'set', field: 'emails', value: emailsArr }],
+        status_code: 200,
+        summary: `Attached 1-to-1 alias ${cleanAlias} -> ${targetMb.primary_email} (Send-As: ${newAlias.can_send_as})`,
+      });
+
+      return newAlias;
+    },
+    [mailboxes, activeMailbox, activeOrg.id, emailAliases, domains, appendStalwartLog]
+  );
+
+  const toggleAliasSendAs = useCallback((aliasId: string) => {
+    setEmailAliases((prev) =>
+      prev.map((a) =>
+        a.id === aliasId ? { ...a, can_send_as: !a.can_send_as } : a
+      )
+    );
+  }, []);
+
+  const deleteEmailAlias = useCallback(
+    (aliasId: string) => {
+      const target = emailAliases.find((a) => a.id === aliasId);
+      const nextAliases = emailAliases.filter((a) => a.id !== aliasId);
+      setEmailAliases(nextAliases);
+
+      if (target) {
+        const mb = mailboxes.find((m) => m.id === target.mailbox_id);
+        if (mb) {
+          const dom = domains.find((d) => d.id === mb.domain_id);
+          const emailsArr = StalwartAdminService.buildPrincipalEmailsArray(
+            mb,
+            nextAliases,
+            dom
+          );
+          appendStalwartLog({
+            id: `sync-${Date.now()}`,
+            org_id: activeOrg.id,
+            timestamp: new Date().toISOString(),
+            method: 'PATCH',
+            endpoint: `/api/principal/${encodeURIComponent(mb.primary_email)}`,
+            principal_name: mb.primary_email,
+            payload: [{ action: 'set', field: 'emails', value: emailsArr }],
+            status_code: 200,
+            summary: `Removed alias ${target.alias_email} from ${mb.primary_email}`,
+          });
+        }
+      }
+    },
+    [emailAliases, mailboxes, domains, activeOrg.id, appendStalwartLog]
+  );
+
+  const updateIdentityProfile = useCallback(
+    (input: {
+      identityId: string;
+      isPrimary: boolean;
+      aliasId?: string;
+      displayName: string;
+      signatureHtml: string;
+    }) => {
+      if (input.isPrimary) {
+        setMailboxes((prev) =>
+          prev.map((m) =>
+            m.id === activeMailbox.id
+              ? {
+                  ...m,
+                  display_name: input.displayName.trim() || m.display_name,
+                  signature_html: input.signatureHtml,
+                }
+              : m
+          )
+        );
+      } else if (input.aliasId) {
+        setEmailAliases((prev) =>
+          prev.map((a) =>
+            a.id === input.aliasId
+              ? {
+                  ...a,
+                  display_name: input.displayName.trim() || a.display_name,
+                  signature_html: input.signatureHtml,
+                }
+              : a
+          )
+        );
+      }
+
+      appendStalwartLog({
+        id: `sync-${Date.now()}`,
+        org_id: activeOrg.id,
+        timestamp: new Date().toISOString(),
+        method: 'JMAP',
+        endpoint: '/jmap (Identity/set)',
+        principal_name: activeMailbox.primary_email,
+        payload: {
+          using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:submission'],
+          methodCalls: [
+            [
+              'Identity/set',
+              {
+                accountId: activeMailbox.id,
+                update: {
+                  [input.identityId]: {
+                    name: input.displayName,
+                    htmlSignature: input.signatureHtml,
+                  },
+                },
+              },
+              'idSet0',
+            ],
+          ],
+        },
+        status_code: 200,
+        summary: `Updated JMAP Identity "${input.displayName}" signature & sender profile via Identity/set`,
+      });
+    },
+    [activeMailbox, activeOrg.id, appendStalwartLog]
+  );
+
+  // 1-to-Many Group Aliases (Distribution Lists)
+  const createGroupAlias = useCallback(
+    (input: {
+      domain_id: string;
+      group_email: string;
+      name: string;
+      description?: string;
+      member_emails: string[];
+    }): GroupAlias => {
+      const cleanGroupEmail = input.group_email.trim().toLowerCase();
+      const newGroup: GroupAlias = {
+        id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        org_id: activeOrg.id,
+        domain_id: input.domain_id,
+        group_email: cleanGroupEmail,
+        name: input.name.trim(),
+        description: input.description?.trim() || '1-to-Many Department Distribution List',
+        member_emails: Array.from(
+          new Set(input.member_emails.map((m) => m.trim().toLowerCase()).filter(Boolean))
+        ),
+        created_at: new Date().toISOString(),
+      };
+
+      setGroupAliases((prev) => [...prev, newGroup]);
+
+      appendStalwartLog({
+        id: `sync-${Date.now()}`,
+        org_id: activeOrg.id,
+        timestamp: new Date().toISOString(),
+        method: 'POST',
+        endpoint: '/api/principal',
+        principal_name: newGroup.group_email,
+        payload: {
+          type: 'list',
+          name: newGroup.group_email,
+          description: newGroup.name,
+          emails: [newGroup.group_email],
+          members: newGroup.member_emails,
+        },
+        status_code: 201,
+        summary: `Provisioned 1-to-Many group list ${newGroup.group_email} (${newGroup.member_emails.length} members)`,
+      });
+
+      return newGroup;
+    },
+    [activeOrg.id, appendStalwartLog]
+  );
+
+  const updateGroupMembers = useCallback(
+    (groupId: string, memberEmails: string[]) => {
+      const cleaned = Array.from(
+        new Set(memberEmails.map((m) => m.trim().toLowerCase()).filter(Boolean))
+      );
+      const target = groupAliases.find((g) => g.id === groupId);
+
+      setGroupAliases((prev) =>
+        prev.map((g) => (g.id === groupId ? { ...g, member_emails: cleaned } : g))
+      );
+
+      if (target) {
+        appendStalwartLog({
+          id: `sync-${Date.now()}`,
+          org_id: activeOrg.id,
+          timestamp: new Date().toISOString(),
+          method: 'PATCH',
+          endpoint: `/api/principal/${encodeURIComponent(target.group_email)}`,
+          principal_name: target.group_email,
+          payload: [{ action: 'set', field: 'members', value: cleaned }],
+          status_code: 200,
+          summary: `Updated group list ${target.group_email} members (${cleaned.length} recipients)`,
+        });
+      }
+    },
+    [groupAliases, activeOrg.id, appendStalwartLog]
+  );
+
+  const deleteGroupAlias = useCallback(
+    (groupId: string) => {
+      const target = groupAliases.find((g) => g.id === groupId);
+      setGroupAliases((prev) => prev.filter((g) => g.id !== groupId));
+      if (target) {
+        appendStalwartLog({
+          id: `sync-${Date.now()}`,
+          org_id: activeOrg.id,
+          timestamp: new Date().toISOString(),
+          method: 'DELETE',
+          endpoint: `/api/principal/${encodeURIComponent(target.group_email)}`,
+          principal_name: target.group_email,
+          payload: null,
+          status_code: 200,
+          summary: `Removed 1-to-Many distribution list ${target.group_email}`,
+        });
+      }
+    },
+    [groupAliases, activeOrg.id, appendStalwartLog]
+  );
+
+  // JMAP Email Optimistic Actions
+  const toggleEmailStar = useCallback((emailId: string) => {
+    setEmails((prev) =>
+      prev.map((e) => (e.id === emailId ? { ...e, isFlagged: !e.isFlagged } : e))
+    );
+  }, []);
+
+  const toggleEmailRead = useCallback((emailId: string, forceRead?: boolean) => {
+    setEmails((prev) =>
+      prev.map((e) =>
+        e.id === emailId
+          ? {
+              ...e,
+              isUnread: forceRead !== undefined ? !forceRead : !e.isUnread,
+            }
+          : e
+      )
+    );
+  }, []);
+
+  const moveEmailToFolder = useCallback(
+    (emailId: string, folder: JmapFolderRole) => {
+      setEmails((prev) =>
+        prev.map((e) => (e.id === emailId ? { ...e, folder } : e))
+      );
+    },
+    []
+  );
+
+  const batchActionEmails = useCallback(
+    (
+      emailIds: string[],
+      action: 'archive' | 'delete' | 'read' | 'unread' | 'star'
+    ) => {
+      const idSet = new Set(emailIds);
+      setEmails((prev) =>
+        prev.map((e) => {
+          if (!idSet.has(e.id)) return e;
+          if (action === 'archive') return { ...e, folder: 'archive' };
+          if (action === 'delete') return { ...e, folder: 'trash' };
+          if (action === 'read') return { ...e, isUnread: false };
+          if (action === 'unread') return { ...e, isUnread: true };
+          if (action === 'star') return { ...e, isFlagged: true };
+          return e;
+        })
+      );
+    },
+    []
+  );
+
+  // Outbound Email Submission via Quota & Alias Verification Proxy
+  const sendOutboundEmail = useCallback(
+    (input: {
+      fromIdentityId: string;
+      to: string[];
+      cc?: string[];
+      bcc?: string[];
+      subject: string;
+      bodyText: string;
+      attachments?: JmapAttachment[];
+    }) => {
+      const selectedIdentity =
+        sortedJmapIdentities.find((id) => id.id === input.fromIdentityId) ||
+        sortedJmapIdentities[0];
+
+      const relayResult = OutboundQuotaProxyService.verifyAndRelayOutbound({
+        org: activeOrg,
+        mailbox: activeMailbox,
+        aliases: activeMailboxAliases,
+        fromEmail: selectedIdentity.email,
+        fromDisplayName: selectedIdentity.name,
+        toEmails: input.to,
+        ccEmails: input.cc,
+        bccEmails: input.bcc,
+        subject: input.subject || '(No Subject)',
+      });
+
+      setDeliveryLogs((prev) => [relayResult.deliveryLog, ...prev.slice(0, 49)]);
+
+      if (!relayResult.allowed) {
+        return {
+          ok: false,
+          smtpMessage: relayResult.smtpMessage,
+        };
+      }
+
+      // Update Redis-mirrored daily & monthly outbound quota counters on the org
+      setOrganizations((prev) =>
+        prev.map((o) =>
+          o.id === activeOrg.id
+            ? {
+                ...o,
+                daily_sent_count: relayResult.updatedDailySent,
+                monthly_sent_count: relayResult.updatedMonthlySent,
+              }
+            : o
+        )
+      );
+
+      const newSentMessage: JmapEmail = {
+        id: `msg-sent-${Date.now()}`,
+        threadId: `thr-sent-${Date.now()}`,
+        mailboxId: activeMailbox.id,
+        orgId: activeOrg.id,
+        folder: 'sent',
+        from: {
+          name: selectedIdentity.name,
+          email: selectedIdentity.email,
+        },
+        to: input.to.map((addr) => ({ name: addr.split('@')[0], email: addr })),
+        cc: (input.cc || []).map((addr) => ({ name: addr.split('@')[0], email: addr })),
+        deliveredTo: input.to[0] || '',
+        aliasBadge: !selectedIdentity.isPrimary
+          ? {
+              type: 'ALIAS_1TO1',
+              address: selectedIdentity.email,
+              label: `sent-as: ${selectedIdentity.email.split('@')[0]}@`,
+            }
+          : null,
+        subject: input.subject || '(No Subject)',
+        snippet: input.bodyText.slice(0, 140),
+        bodyText: input.bodyText,
+        bodyHtml: `<div style="font-family: Inter, sans-serif; font-size: 14px; color: #0F172A; white-space: pre-wrap;">${input.bodyText}</div><hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 16px 0;"/>${selectedIdentity.htmlSignature}`,
+        receivedAt: new Date().toISOString(),
+        isUnread: false,
+        isFlagged: false,
+        hasAttachment: Boolean(input.attachments && input.attachments.length > 0),
+        attachments: input.attachments || [],
+        sizeBytes: 18400 + (input.attachments || []).reduce((s, a) => s + a.size, 0),
+        headers: {
+          messageId: `<${Date.now()}.${selectedIdentity.email}>`,
+          sesConfigurationSet: relayResult.sesConfigurationSet,
+          dkimResult: 'PASS',
+          spfResult: 'PASS',
+        },
+      };
+
+      setEmails((prev) => [newSentMessage, ...prev]);
+
+      // If recipient is an internal alias, group list, plus-address, or catch-all in our org, also deliver inbound copy!
+      input.to.forEach((recipientRaw) => {
+        const recipient = recipientRaw.trim().toLowerCase();
+        // Check if recipient is a 1-to-Many group list
+        const matchedGroup = orgGroupAliases.find(
+          (g) => g.group_email.toLowerCase() === recipient
+        );
+        if (matchedGroup) {
+          matchedGroup.member_emails.forEach((memberEmail) => {
+            const targetMb = orgMailboxes.find(
+              (m) => m.primary_email.toLowerCase() === memberEmail.toLowerCase()
+            );
+            if (targetMb) {
+              const fanoutMsg: JmapEmail = {
+                ...newSentMessage,
+                id: `msg-fanout-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                mailboxId: targetMb.id,
+                folder: 'inbox',
+                isUnread: true,
+                deliveredTo: matchedGroup.group_email,
+                aliasBadge: {
+                  type: 'GROUP_LIST',
+                  address: matchedGroup.group_email,
+                  label: `list: ${matchedGroup.group_email.split('@')[0]}@`,
+                },
+              };
+              setEmails((prev) => [fanoutMsg, ...prev]);
+            }
+          });
+        }
+      });
+
+      return {
+        ok: true,
+        smtpMessage: relayResult.smtpMessage,
+      };
+    },
+    [
+      sortedJmapIdentities,
+      activeOrg,
+      activeMailbox,
+      activeMailboxAliases,
+      orgGroupAliases,
+      orgMailboxes,
+    ]
+  );
+
+  // Inbound Routing Simulator (tests 1-to-1 Alias, 1-to-Many Group List, +tag Subaddressing, and Domain Catch-All!)
+  const simulateInboundEmail = useCallback(
+    (input: {
+      fromName: string;
+      fromEmail: string;
+      toRecipient: string;
+      subject: string;
+      bodyText: string;
+    }) => {
+      const recipient = input.toRecipient.trim().toLowerCase();
+      const [localPart, domainPart] = recipient.split('@');
+      if (!localPart || !domainPart) {
+        return { ok: false, routedDescription: 'Invalid recipient email address format.' };
+      }
+
+      const baseLocal = localPart.split('+')[0];
+      const hasPlusTag = localPart.includes('+');
+      const baseAddress = `${baseLocal}@${domainPart}`;
+
+      // 1. Check 1-to-Many Group List
+      const matchedGroup = orgGroupAliases.find(
+        (g) => g.group_email.toLowerCase() === baseAddress
+      );
+      if (matchedGroup) {
+        const deliveredMailboxes: string[] = [];
+        matchedGroup.member_emails.forEach((memberEmail) => {
+          const mb = orgMailboxes.find(
+            (m) => m.primary_email.toLowerCase() === memberEmail.toLowerCase()
+          );
+          if (mb) {
+            deliveredMailboxes.push(mb.primary_email);
+            const msg: JmapEmail = {
+              id: `msg-in-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              threadId: `thr-in-${Date.now()}`,
+              mailboxId: mb.id,
+              orgId: activeOrg.id,
+              folder: 'inbox',
+              from: { name: input.fromName || 'External Sender', email: input.fromEmail },
+              to: [{ name: matchedGroup.name, email: recipient }],
+              deliveredTo: recipient,
+              aliasBadge: {
+                type: 'GROUP_LIST',
+                address: matchedGroup.group_email,
+                label: `list: ${matchedGroup.group_email.split('@')[0]}@`,
+              },
+              subject: input.subject,
+              snippet: input.bodyText.slice(0, 140),
+              bodyText: input.bodyText,
+              bodyHtml: `<p>${input.bodyText.replace(/\n/g, '<br/>')}</p>`,
+              receivedAt: new Date().toISOString(),
+              isUnread: true,
+              isFlagged: false,
+              hasAttachment: false,
+              attachments: [],
+              sizeBytes: 22400,
+              headers: {
+                messageId: `<${Date.now()}@inbound.revlet.me>`,
+                dkimResult: 'PASS',
+                spfResult: 'PASS',
+              },
+            };
+            setEmails((prev) => [msg, ...prev]);
+          }
+        });
+
+        return {
+          ok: true,
+          routedDescription: `1-to-Many Group Fan-Out (${matchedGroup.group_email}) delivered copies to ${deliveredMailboxes.length} member mailbox(es): ${deliveredMailboxes.join(', ')}`,
+        };
+      }
+
+      // 2. Check 1-to-1 Alias
+      const matchedAlias = orgEmailAliases.find(
+        (a) => a.alias_email.toLowerCase() === baseAddress
+      );
+      if (matchedAlias) {
+        const targetMb = orgMailboxes.find((m) => m.id === matchedAlias.mailbox_id);
+        if (targetMb) {
+          const msg: JmapEmail = {
+            id: `msg-in-${Date.now()}`,
+            threadId: `thr-in-${Date.now()}`,
+            mailboxId: targetMb.id,
+            orgId: activeOrg.id,
+            folder: 'inbox',
+            from: { name: input.fromName || 'External Sender', email: input.fromEmail },
+            to: [{ name: matchedAlias.display_name, email: recipient }],
+            deliveredTo: recipient,
+            aliasBadge: {
+              type: hasPlusTag ? 'PLUS_TAG' : 'ALIAS_1TO1',
+              address: recipient,
+              label: `to: ${recipient.split('@')[0]}@`,
+            },
+            subject: input.subject,
+            snippet: input.bodyText.slice(0, 140),
+            bodyText: input.bodyText,
+            bodyHtml: `<p>${input.bodyText.replace(/\n/g, '<br/>')}</p>`,
+            receivedAt: new Date().toISOString(),
+            isUnread: true,
+            isFlagged: false,
+            hasAttachment: false,
+            attachments: [],
+            sizeBytes: 21500,
+            headers: {
+              messageId: `<${Date.now()}@inbound.revlet.me>`,
+              dkimResult: 'PASS',
+              spfResult: 'PASS',
+            },
+          };
+          setEmails((prev) => [msg, ...prev]);
+          return {
+            ok: true,
+            routedDescription: `Routed 1-to-1 alias ${recipient} -> primary mailbox ${targetMb.primary_email}`,
+          };
+        }
+      }
+
+      // 3. Check Primary Mailbox (including Plus-Addressing username+tag@domain.com)
+      const matchedPrimary = orgMailboxes.find(
+        (m) => m.primary_email.toLowerCase() === baseAddress
+      );
+      if (matchedPrimary) {
+        const msg: JmapEmail = {
+          id: `msg-in-${Date.now()}`,
+          threadId: `thr-in-${Date.now()}`,
+          mailboxId: matchedPrimary.id,
+          orgId: activeOrg.id,
+          folder: 'inbox',
+          from: { name: input.fromName || 'External Sender', email: input.fromEmail },
+          to: [{ name: matchedPrimary.display_name, email: recipient }],
+          deliveredTo: recipient,
+          aliasBadge: hasPlusTag
+            ? {
+                type: 'PLUS_TAG',
+                address: recipient,
+                label: `to: ${recipient.split('@')[0]}@`,
+              }
+            : null,
+          subject: input.subject,
+          snippet: input.bodyText.slice(0, 140),
+          bodyText: input.bodyText,
+          bodyHtml: `<p>${input.bodyText.replace(/\n/g, '<br/>')}</p>`,
+          receivedAt: new Date().toISOString(),
+          isUnread: true,
+          isFlagged: false,
+          hasAttachment: false,
+          attachments: [],
+          sizeBytes: 19800,
+          headers: {
+            messageId: `<${Date.now()}@inbound.revlet.me>`,
+            dkimResult: 'PASS',
+            spfResult: 'PASS',
+          },
+        };
+        setEmails((prev) => [msg, ...prev]);
+        return {
+          ok: true,
+          routedDescription: hasPlusTag
+            ? `Subaddressing (+tag) routed ${recipient} -> ${matchedPrimary.primary_email}`
+            : `Delivered directly to primary mailbox ${matchedPrimary.primary_email}`,
+        };
+      }
+
+      // 4. Check Domain Catch-All
+      const matchedDomain = orgDomains.find(
+        (d) => d.domain_name.toLowerCase() === domainPart && d.catch_all_mailbox_id
+      );
+      if (matchedDomain && matchedDomain.catch_all_mailbox_id) {
+        const fallbackMb = orgMailboxes.find(
+          (m) => m.id === matchedDomain.catch_all_mailbox_id
+        );
+        if (fallbackMb) {
+          const msg: JmapEmail = {
+            id: `msg-in-${Date.now()}`,
+            threadId: `thr-in-${Date.now()}`,
+            mailboxId: fallbackMb.id,
+            orgId: activeOrg.id,
+            folder: 'inbox',
+            from: { name: input.fromName || 'External Sender', email: input.fromEmail },
+            to: [{ name: recipient.split('@')[0], email: recipient }],
+            deliveredTo: recipient,
+            aliasBadge: {
+              type: 'CATCH_ALL',
+              address: recipient,
+              label: `catch-all: ${recipient.split('@')[0]}@`,
+            },
+            subject: input.subject,
+            snippet: input.bodyText.slice(0, 140),
+            bodyText: input.bodyText,
+            bodyHtml: `<p>${input.bodyText.replace(/\n/g, '<br/>')}</p>`,
+            receivedAt: new Date().toISOString(),
+            isUnread: true,
+            isFlagged: false,
+            hasAttachment: false,
+            attachments: [],
+            sizeBytes: 20400,
+            headers: {
+              messageId: `<${Date.now()}@inbound.revlet.me>`,
+              dkimResult: 'PASS',
+              spfResult: 'PASS',
+            },
+          };
+          setEmails((prev) => [msg, ...prev]);
+          return {
+            ok: true,
+            routedDescription: `Domain Catch-All (@${matchedDomain.domain_name}) routed unmatched address ${recipient} -> fallback mailbox ${fallbackMb.primary_email}`,
+          };
+        }
+      }
+
+      return {
+        ok: false,
+        routedDescription: `550 5.1.1 <${recipient}>: Recipient address rejected: User unknown in virtual mailbox table (Catch-All disabled).`,
+      };
+    },
+    [orgGroupAliases, orgMailboxes, orgEmailAliases, orgDomains, activeOrg.id]
+  );
+
+  // Compose & Smart Reply-From Matching (PRD Section 5.2.3 & 5.2.4)
+  const openComposeNew = useCallback(
+    (defaultFromIdentityId?: string, prefillTo?: string) => {
+      // PRD 4.1.2: Always default to primary_email identity (sortedJmapIdentities[0])
+      const primaryIdentity =
+        sortedJmapIdentities.find((i) => i.isPrimary) || sortedJmapIdentities[0];
+      const chosenIdentity =
+        sortedJmapIdentities.find((i) => i.id === defaultFromIdentityId) ||
+        primaryIdentity;
+
+      setComposeState({
+        isOpen: true,
+        fromIdentityId: chosenIdentity?.id,
+        to: prefillTo ? [prefillTo] : [],
+        cc: [],
+        bcc: [],
+        subject: '',
+        bodyText: '',
+        autoMatchedAlias: null,
+      });
+    },
+    [sortedJmapIdentities]
+  );
+
+  const openSmartReply = useCallback(
+    (email: JmapEmail) => {
+      // PRD 5.2.3: Smart Reply-From Matching!
+      // When replying to an email sent to an alias (e.g. admissions@apex.edu.np),
+      // automatically pre-select that alias's JMAP Identity as "From" instead of primary_email.
+      const matchedIdentity = StalwartAdminService.matchReplyFromIdentity(
+        sortedJmapIdentities,
+        email.deliveredTo,
+        email.to
+      );
+
+      const reSubject = email.subject.toLowerCase().startsWith('re:')
+        ? email.subject
+        : `Re: ${email.subject}`;
+
+      setComposeState({
+        isOpen: true,
+        fromIdentityId: matchedIdentity.id,
+        to: [email.from.email],
+        cc: [],
+        bcc: [],
+        subject: reSubject,
+        bodyText: `\n\n--- On ${new Date(email.receivedAt).toLocaleString()}, ${email.from.name} <${email.from.email}> wrote: ---\n> ${email.bodyText.split('\n').join('\n> ')}`,
+        replyToMessageId: email.id,
+        autoMatchedAlias: !matchedIdentity.isPrimary ? matchedIdentity.email : null,
+      });
+    },
+    [sortedJmapIdentities]
+  );
+
+  const closeCompose = useCallback(() => {
+    setComposeState((prev) => ({ ...prev, isOpen: false }));
+  }, []);
+
+  const updateComposeState = useCallback((updates: Partial<ComposePrefill>) => {
+    setComposeState((prev) => ({ ...prev, ...updates }));
+  }, []);
+
+  // Nightly 21-Day Ephemeral Storage Purge Engine (PRD Section 4.3)
+  const triggerEphemeralPurgeNow = useCallback(
+    (preserveStarred = true): PurgeExecutionReport => {
+      const { remainingEmails, report } = EphemeralPurgeEngine.executeNightlyPurge(
+        organizations,
+        mailboxes,
+        emails,
+        preserveStarred
+      );
+
+      setEmails(remainingEmails);
+      setPurgeReports((prev) => [report, ...prev.slice(0, 19)]);
+
+      if (report.bytes_reclaimed_r2 > 0) {
+        setOrganizations((prev) =>
+          prev.map((o) =>
+            o.retention_policy === 'EPHEMERAL_21D'
+              ? {
+                  ...o,
+                  storage_used_bytes: Math.max(
+                    0,
+                    o.storage_used_bytes - report.bytes_reclaimed_r2
+                  ),
+                }
+              : o
+          )
+        );
+      }
+
+      appendStalwartLog({
+        id: `sync-purge-${Date.now()}`,
+        org_id: activeOrg.id,
+        timestamp: new Date().toISOString(),
+        method: 'JMAP',
+        endpoint: '/jmap (Email/query + Email/set #destroy)',
+        principal_name: 'ephemeral-retention-worker',
+        payload: EphemeralPurgeEngine.buildJmapPurgePayload(
+          activeMailbox.id,
+          report.cutoff_iso,
+          preserveStarred
+        ),
+        status_code: 200,
+        summary: `21-Day Ephemeral Purge destroyed ${report.messages_purged} unstarred message(s) older than ${report.cutoff_iso.slice(0, 10)} (${report.starred_preserved} starred preserved)`,
+      });
+
+      return report;
+    },
+    [organizations, mailboxes, emails, activeOrg.id, activeMailbox.id, appendStalwartLog]
+  );
+
+  const simulateSesBounceWebhook = useCallback(
+    (bounceRatePercent: number) => {
+      const evaluation = AwsSesDnsService.evaluateBounceProtection(
+        activeOrg,
+        bounceRatePercent
+      );
+      setOrganizations((prev) =>
+        prev.map((o) => (o.id === activeOrg.id ? evaluation.updatedOrg : o))
+      );
+      return {
+        autoPaused: evaluation.autoPaused,
+        reason: evaluation.reason,
+      };
+    },
+    [activeOrg]
+  );
+
+  const resetDemoState = useCallback(() => {
+    localStorage.removeItem(STORAGE_KEY);
+    setOrganizations(INITIAL_ORGANIZATIONS);
+    setActiveOrgIdState(INITIAL_ORGANIZATIONS[0].id);
+    setDomains(INITIAL_DOMAINS);
+    setMailboxes(INITIAL_MAILBOXES);
+    setActiveMailboxIdState(INITIAL_MAILBOXES[0].id);
+    setEmailAliases(INITIAL_EMAIL_ALIASES);
+    setGroupAliases(INITIAL_GROUP_ALIASES);
+    setEmails(INITIAL_JMAP_EMAILS);
+    setStalwartSyncLogs(INITIAL_STALWART_SYNC_LOGS);
+    setDeliveryLogs(INITIAL_DELIVERY_LOGS);
+    setPurgeReports(INITIAL_PURGE_REPORTS);
+  }, []);
+
+  const value = useMemo<RevletMailContextValue>(
+    () => ({
+      organizations,
+      activeOrg,
+      setActiveOrgId,
+      updateOrgPolicy,
+      domains,
+      orgDomains,
+      addDomain,
+      verifyDomainDns,
+      setDomainCatchAll,
+      mailboxes,
+      orgMailboxes,
+      activeMailbox,
+      setActiveMailboxId,
+      createMailbox,
+      toggleMailboxActive,
+      bulkImportCsvMailboxes,
+      emailAliases,
+      orgEmailAliases,
+      activeMailboxAliases,
+      sortedJmapIdentities,
+      addEmailAlias,
+      toggleAliasSendAs,
+      deleteEmailAlias,
+      updateIdentityProfile,
+      groupAliases,
+      orgGroupAliases,
+      activeMailboxGroups,
+      createGroupAlias,
+      updateGroupMembers,
+      deleteGroupAlias,
+      emails,
+      activeMailboxEmails,
+      toggleEmailStar,
+      toggleEmailRead,
+      moveEmailToFolder,
+      batchActionEmails,
+      sendOutboundEmail,
+      simulateInboundEmail,
+      composeState,
+      openComposeNew,
+      openSmartReply,
+      closeCompose,
+      updateComposeState,
+      stalwartSyncLogs,
+      deliveryLogs,
+      purgeReports,
+      triggerEphemeralPurgeNow,
+      simulateSesBounceWebhook,
+      resetDemoState,
+    }),
+    [
+      organizations,
+      activeOrg,
+      setActiveOrgId,
+      updateOrgPolicy,
+      domains,
+      orgDomains,
+      addDomain,
+      verifyDomainDns,
+      setDomainCatchAll,
+      mailboxes,
+      orgMailboxes,
+      activeMailbox,
+      setActiveMailboxId,
+      createMailbox,
+      toggleMailboxActive,
+      bulkImportCsvMailboxes,
+      emailAliases,
+      orgEmailAliases,
+      activeMailboxAliases,
+      sortedJmapIdentities,
+      addEmailAlias,
+      toggleAliasSendAs,
+      deleteEmailAlias,
+      updateIdentityProfile,
+      groupAliases,
+      orgGroupAliases,
+      activeMailboxGroups,
+      createGroupAlias,
+      updateGroupMembers,
+      deleteGroupAlias,
+      emails,
+      activeMailboxEmails,
+      toggleEmailStar,
+      toggleEmailRead,
+      moveEmailToFolder,
+      batchActionEmails,
+      sendOutboundEmail,
+      simulateInboundEmail,
+      composeState,
+      openComposeNew,
+      openSmartReply,
+      closeCompose,
+      updateComposeState,
+      stalwartSyncLogs,
+      deliveryLogs,
+      purgeReports,
+      triggerEphemeralPurgeNow,
+      simulateSesBounceWebhook,
+      resetDemoState,
+    ]
+  );
+
+  return (
+    <RevletMailContext.Provider value={value}>
+      {children}
+    </RevletMailContext.Provider>
+  );
+}
+
+export function useRevletMail() {
+  const ctx = useContext(RevletMailContext);
+  if (!ctx) {
+    throw new Error('useRevletMail must be used within a RevletMailProvider');
+  }
+  return ctx;
+}
