@@ -214,6 +214,35 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     autoMatchedAlias: null,
   });
 
+  const fetchLiveEmails = useCallback(async () => {
+    try {
+      const res = await fetch('/api/mail/emails');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.emails) && data.emails.length > 0) {
+        setEmails((prev) => {
+          const liveIds = new Set(data.emails.map((e: JmapEmail) => e.id));
+          const preserved = prev.filter(
+            (p) =>
+              !liveIds.has(p.id) &&
+              (p.id.startsWith('msg-welcome-') || p.id.startsWith('msg-policy-'))
+          );
+          return [...data.emails, ...preserved];
+        });
+      }
+    } catch (err) {
+      console.warn('[RevletMailContext] Failed to fetch live emails:', err);
+    }
+  }, []);
+
+  // Poll for live incoming emails every 8 seconds
+  useEffect(() => {
+    if (!currentUser) return;
+    fetchLiveEmails();
+    const interval = setInterval(fetchLiveEmails, 8000);
+    return () => clearInterval(interval);
+  }, [currentUser, fetchLiveEmails]);
+
   // Check authenticated session from /api/auth/me
   useEffect(() => {
     async function loadAuthSession() {
@@ -383,6 +412,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               }
               return prev;
             });
+            // Fetch real incoming emails from Stalwart Mail Server
+            fetchLiveEmails();
           }
         }
       } catch {
@@ -1053,22 +1084,39 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   // JMAP Email Optimistic Actions
   const toggleEmailStar = useCallback((emailId: string) => {
+    let nextFlagged = false;
     setEmails((prev) =>
-      prev.map((e) => (e.id === emailId ? { ...e, isFlagged: !e.isFlagged } : e))
+      prev.map((e) => {
+        if (e.id === emailId) {
+          nextFlagged = !e.isFlagged;
+          return { ...e, isFlagged: nextFlagged };
+        }
+        return e;
+      })
     );
+    fetch('/api/mail/emails', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ emailId, action: nextFlagged ? 'star' : 'unstar' }),
+    }).catch(() => {});
   }, []);
 
   const toggleEmailRead = useCallback((emailId: string, forceRead?: boolean) => {
+    let targetUnread = false;
     setEmails((prev) =>
-      prev.map((e) =>
-        e.id === emailId
-          ? {
-              ...e,
-              isUnread: forceRead !== undefined ? !forceRead : !e.isUnread,
-            }
-          : e
-      )
+      prev.map((e) => {
+        if (e.id === emailId) {
+          targetUnread = forceRead !== undefined ? !forceRead : !e.isUnread;
+          return { ...e, isUnread: targetUnread };
+        }
+        return e;
+      })
     );
+    fetch('/api/mail/emails', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ emailId, action: targetUnread ? 'unread' : 'read' }),
+    }).catch(() => {});
   }, []);
 
   const moveEmailToFolder = useCallback(

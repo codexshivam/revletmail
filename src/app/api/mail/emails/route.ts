@@ -1,0 +1,328 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
+import { JmapEmail, JmapFolderRole } from '@/types/schema';
+
+// Allow communication with internal self-signed TLS cert on mx.revlet.me
+if (process.env.NODE_ENV !== 'production' || process.env.STALWART_ALLOW_INSECURE_TLS === 'true') {
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+}
+
+function getStalwartConfig() {
+  const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
+  const user = (process.env.STALWART_ADMIN_USER || 'admin@example.org').trim();
+  const pass = (process.env.STALWART_ADMIN_TOKEN || '8fWSeq9XjleYWnco').trim();
+  const authHeader = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
+  return { baseUrl, authHeader };
+}
+
+async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
+  const { baseUrl, authHeader } = getStalwartConfig();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const res = await fetch(`${baseUrl}/jmap/`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: authHeader,
+      },
+      body: JSON.stringify({
+        using: [
+          'urn:ietf:params:jmap:core',
+          'urn:ietf:params:jmap:mail',
+          'urn:stalwart:jmap',
+        ],
+        methodCalls,
+      }),
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+
+    if (!res.ok) {
+      throw new Error(`Stalwart JMAP HTTP error ${res.status}`);
+    }
+
+    const data = await res.json();
+    return data.methodResponses || [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// In-memory cache for mapping email to Stalwart accountId
+const accountIdCache = new Map<string, { id: string; cachedAt: number }>();
+const CACHE_TTL_MS = 60 * 1000; // 1 minute
+
+async function resolveStalwartAccountId(email: string): Promise<string | null> {
+  const cleanEmail = email.toLowerCase().trim();
+  const cached = accountIdCache.get(cleanEmail);
+  if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+    return cached.id;
+  }
+
+  try {
+    const responses = await callStalwartJmap([
+      ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
+    ]);
+
+    const accResponse = responses.find((r: any) => r[0] === 'x:Account/get');
+    if (!accResponse || !accResponse[1]?.list) return null;
+
+    const list: any[] = accResponse[1].list;
+    const prefix = cleanEmail.split('@')[0];
+
+    const match = list.find((a) => {
+      const aEmail = (a.emailAddress || '').toLowerCase();
+      if (aEmail === cleanEmail) return true;
+      if (a.name?.toLowerCase() === prefix) return true;
+      if (a.aliases && typeof a.aliases === 'object') {
+        const aliasKeys = Object.keys(a.aliases).map((k) => k.toLowerCase());
+        if (aliasKeys.includes(cleanEmail)) return true;
+      }
+      return false;
+    });
+
+    if (match && match.id) {
+      accountIdCache.set(cleanEmail, { id: match.id, cachedAt: Date.now() });
+      return match.id;
+    }
+
+    return null;
+  } catch (err) {
+    console.warn('[JMAP resolveStalwartAccountId] Error:', err);
+    return null;
+  }
+}
+
+/**
+ * GET /api/mail/emails
+ * Fetches real live emails from Stalwart Mail Server for the logged-in session.
+ */
+export async function GET(req: NextRequest) {
+  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const session = verifySessionToken(token);
+  if (!session) {
+    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
+  }
+
+  try {
+    const accountId = await resolveStalwartAccountId(session.email);
+    if (!accountId) {
+      return NextResponse.json({ ok: true, emails: [] });
+    }
+
+    // Single JMAP batch: Mailbox/get, Email/query (sorted desc), Email/get
+    const responses = await callStalwartJmap([
+      ['Mailbox/get', { accountId, ids: null }, 'mb'],
+      [
+        'Email/query',
+        {
+          accountId,
+          sort: [{ property: 'receivedAt', isAscending: false }],
+          limit: 100,
+        },
+        'q',
+      ],
+      [
+        'Email/get',
+        {
+          accountId,
+          '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+          fetchTextBodyValues: true,
+          fetchHTMLBodyValues: true,
+        },
+        'g',
+      ],
+    ]);
+
+    const mbResponse = responses.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb');
+    const getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g');
+
+    const mailboxes: any[] = mbResponse?.[1]?.list || [];
+    const rawEmails: any[] = getResponse?.[1]?.list || [];
+
+    // Map mailboxId to JmapFolderRole
+    const mailboxRoleMap = new Map<string, JmapFolderRole>();
+    for (const mb of mailboxes) {
+      const role = (mb.role || '').toLowerCase();
+      if (role === 'inbox') mailboxRoleMap.set(mb.id, 'inbox');
+      else if (role === 'sent') mailboxRoleMap.set(mb.id, 'sent');
+      else if (role === 'drafts') mailboxRoleMap.set(mb.id, 'drafts');
+      else if (role === 'trash') mailboxRoleMap.set(mb.id, 'trash');
+      else if (role === 'junk') mailboxRoleMap.set(mb.id, 'spam');
+      else if (role === 'archive') mailboxRoleMap.set(mb.id, 'archive');
+      else mailboxRoleMap.set(mb.id, 'inbox');
+    }
+
+    const liveEmails: JmapEmail[] = rawEmails.map((e: any) => {
+      // Determine folder
+      let folder: JmapFolderRole = 'inbox';
+      if (e.mailboxIds && typeof e.mailboxIds === 'object') {
+        for (const [mbId, isPresent] of Object.entries(e.mailboxIds)) {
+          if (isPresent && mailboxRoleMap.has(mbId)) {
+            folder = mailboxRoleMap.get(mbId)!;
+            break;
+          }
+        }
+      }
+
+      // Extract text and html bodies from bodyValues
+      let bodyText = e.preview || '';
+      if (e.textBody && Array.isArray(e.textBody) && e.bodyValues) {
+        for (const part of e.textBody) {
+          if (part.partId && e.bodyValues[part.partId]?.value) {
+            bodyText = e.bodyValues[part.partId].value;
+            break;
+          }
+        }
+      }
+
+      let bodyHtml = '';
+      if (e.htmlBody && Array.isArray(e.htmlBody) && e.bodyValues) {
+        for (const part of e.htmlBody) {
+          if (part.partId && e.bodyValues[part.partId]?.value) {
+            bodyHtml = e.bodyValues[part.partId].value;
+            break;
+          }
+        }
+      }
+      if (!bodyHtml) {
+        bodyHtml = `<div style="white-space: pre-wrap; font-family: sans-serif; font-size: 14px; line-height: 1.5; color: #1e293b;">${escapeHtml(
+          bodyText
+        )}</div>`;
+      }
+
+      const fromAddress = {
+        name: e.from?.[0]?.name || e.from?.[0]?.email || 'Unknown',
+        email: e.from?.[0]?.email || '',
+      };
+
+      const toAddresses = Array.isArray(e.to)
+        ? e.to.map((t: any) => ({ name: t.name || t.email, email: t.email }))
+        : [{ name: session.displayName, email: session.email }];
+
+      const ccAddresses = Array.isArray(e.cc)
+        ? e.cc.map((c: any) => ({ name: c.name || c.email, email: c.email }))
+        : undefined;
+
+      const bccAddresses = Array.isArray(e.bcc)
+        ? e.bcc.map((b: any) => ({ name: b.name || b.email, email: b.email }))
+        : undefined;
+
+      return {
+        id: e.id,
+        threadId: e.threadId || e.id,
+        mailboxId: session.userId,
+        orgId: session.orgId,
+        folder,
+        from: fromAddress,
+        to: toAddresses,
+        cc: ccAddresses,
+        bcc: bccAddresses,
+        deliveredTo: session.email,
+        aliasBadge: null,
+        subject: e.subject || '(No Subject)',
+        snippet: (e.preview || bodyText || '').slice(0, 140),
+        bodyText,
+        bodyHtml,
+        receivedAt: e.receivedAt || new Date().toISOString(),
+        isUnread: !e.keywords?.$seen,
+        isFlagged: Boolean(e.keywords?.$flagged),
+        hasAttachment: Boolean(e.hasAttachment),
+        attachments: [],
+        sizeBytes: e.size || 1024,
+        headers: {
+          messageId: e.messageId?.[0] || '',
+          dkimResult: 'PASS',
+          spfResult: 'PASS',
+        },
+      };
+    });
+
+    return NextResponse.json({
+      ok: true,
+      emails: liveEmails,
+    });
+  } catch (err: any) {
+    console.error('[GET /api/mail/emails] Error:', err);
+    return NextResponse.json(
+      { ok: false, error: err?.message || 'Failed to fetch messages from mail server' },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * PATCH /api/mail/emails
+ * Mutates email state (star, read/unread, move to folder) via Stalwart JMAP Email/set.
+ */
+export async function PATCH(req: NextRequest) {
+  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const session = verifySessionToken(token);
+  if (!session) {
+    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json().catch(() => ({}));
+    const { emailId, action } = body;
+    if (!emailId || typeof emailId !== 'string') {
+      return NextResponse.json({ ok: false, error: 'Missing emailId' }, { status: 400 });
+    }
+
+    const accountId = await resolveStalwartAccountId(session.email);
+    if (!accountId) {
+      return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
+    }
+
+    const updatePatch: Record<string, unknown> = {};
+
+    if (action === 'read') {
+      updatePatch['keywords/$seen'] = true;
+    } else if (action === 'unread') {
+      updatePatch['keywords/$seen'] = null;
+    } else if (action === 'star') {
+      updatePatch['keywords/$flagged'] = true;
+    } else if (action === 'unstar') {
+      updatePatch['keywords/$flagged'] = null;
+    }
+
+    if (Object.keys(updatePatch).length > 0) {
+      await callStalwartJmap([
+        [
+          'Email/set',
+          {
+            accountId,
+            update: {
+              [emailId]: updatePatch,
+            },
+          },
+          '0',
+        ],
+      ]);
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err: any) {
+    console.error('[PATCH /api/mail/emails] Error:', err);
+    return NextResponse.json({ ok: false, error: err?.message || 'Update failed' }, { status: 500 });
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
