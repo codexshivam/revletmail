@@ -446,7 +446,7 @@ export function JmapWebmailClient({
             <button
               type="button"
               onClick={() => setIsIdentitiesModalOpen(true)}
-              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-none text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors"
               title="Settings"
             >
               <Settings className="w-4 h-4 stroke-[1.8]" />
@@ -457,7 +457,7 @@ export function JmapWebmailClient({
             <button
               type="button"
               onClick={() => openComposeNew()}
-              className="w-full h-10 px-3.5 bg-zinc-950 hover:bg-black text-white font-semibold text-[13px] rounded-xl flex items-center justify-start gap-2.5 shadow-xs hover:shadow transition-all tracking-tight"
+              className="w-full h-10 px-3.5 bg-zinc-950 hover:bg-black text-white font-semibold text-[13px] rounded-none flex items-center justify-start gap-2.5 shadow-xs hover:shadow transition-all tracking-tight"
             >
               <Plus className="w-4 h-4 stroke-[2.25]" />
               <span>Compose</span>
@@ -492,7 +492,7 @@ export function JmapWebmailClient({
                       setSelectedAliasFilter(null);
                     }}
                     className={cn(
-                      'w-full flex items-center justify-between h-9.5 px-3 rounded-lg text-[13px] font-medium transition-all group',
+                      'w-full flex items-center justify-between h-9.5 px-3 rounded-none text-[13px] font-medium transition-all group',
                       isActive
                         ? 'bg-zinc-950 text-white shadow-xs [&_svg]:text-white font-semibold'
                         : 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950'
@@ -569,7 +569,7 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : alias.alias_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-8.5 px-3 rounded-lg text-xs transition-colors',
+                        'w-full flex items-center justify-between h-8.5 px-3 rounded-none text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
@@ -610,7 +610,7 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : grp.group_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-8.5 px-3 rounded-lg text-xs transition-colors',
+                        'w-full flex items-center justify-between h-8.5 px-3 rounded-none text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
