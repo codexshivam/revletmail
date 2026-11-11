@@ -305,12 +305,9 @@ export function JmapWebmailClient({
         {/* Brand Lockup + Primary Compose Button */}
         <div className="p-4 pb-3 border-b border-slate-200/80 space-y-3.5 shrink-0">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center">
               <span className="font-semibold text-base tracking-tight text-slate-900">
-                Revlet
-              </span>
-              <span className="text-[11px] font-medium tracking-wide uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80">
-                Mail
+                Revlet <span className="font-normal text-slate-500">Mail</span>
               </span>
             </div>
             <Button

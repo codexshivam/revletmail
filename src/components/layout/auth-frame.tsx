@@ -13,13 +13,10 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       <header className="w-full bg-white border-b border-slate-200 px-4 sm:px-8 lg:px-12 h-14 flex items-center justify-between shrink-0">
         <Link
           href="https://revlet.me"
-          className="flex items-center gap-2 hover:opacity-85 transition-opacity"
+          className="flex items-center hover:opacity-85 transition-opacity"
         >
           <span className="font-semibold text-base tracking-tight text-slate-900">
-            Revlet
-          </span>
-          <span className="text-[11px] font-medium tracking-wide uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80">
-            Mail
+            Revlet <span className="font-normal text-slate-500">Mail</span>
           </span>
         </Link>
 
