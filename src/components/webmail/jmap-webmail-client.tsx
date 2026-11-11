@@ -249,6 +249,55 @@ export function JmapWebmailClient({
       ? 'Trash'
       : activeFolder;
 
+  // Synchronize site title like "Inbox | Revlet Mail", "Spam | Revlet Mail"
+  useEffect(() => {
+    document.title = `${folderTitle} | Revlet Mail`;
+  }, [folderTitle]);
+
+  const formatChatListDate = (dateInput: string | Date | number): string => {
+    if (!dateInput) return '';
+    const date = new Date(dateInput);
+    if (isNaN(date.getTime())) return '';
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const itemDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const diffDays = Math.round((today.getTime() - itemDate.getTime()) / (1000 * 60 * 60 * 24));
+
+    if (diffDays === 0) {
+      return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
+    }
+    if (diffDays === 1) {
+      return 'Yesterday';
+    }
+    if (diffDays > 1 && diffDays < 7) {
+      return date.toLocaleDateString([], { weekday: 'short' });
+    }
+    if (date.getFullYear() === now.getFullYear()) {
+      return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+
+  const formatFullDate = (dateInput: string | Date | number): string => {
+    if (!dateInput) return '';
+    const date = new Date(dateInput);
+    if (isNaN(date.getTime())) return '';
+
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const month = months[date.getMonth()];
+    const day = date.getDate();
+    const year = date.getFullYear();
+
+    let hours = date.getHours();
+    const minutes = date.getMinutes().toString().padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12;
+    hours = hours ? hours : 12;
+
+    return `${month} ${day}, ${year} ${hours}:${minutes} ${ampm}`;
+  };
+
   const handleBatch = (action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'inbox' | 'not_spam') => {
     const ids = Array.from(checkedIds);
     if (!ids.length) return;
@@ -387,30 +436,30 @@ export function JmapWebmailClient({
   return (
     <div className="h-screen w-full flex bg-white overflow-hidden text-zinc-900 antialiased">
       {/* 1. LEFT NAVIGATION RAIL */}
-      <aside className="w-60 bg-zinc-50/80 border-r border-zinc-200/80 flex flex-col shrink-0 h-screen">
+      <aside className="w-64 bg-zinc-50 border-r border-zinc-200 flex flex-col shrink-0 h-screen select-none">
         {/* Brand Lockup + Primary Action */}
-        <div className="p-3.5 pb-3 border-b border-zinc-200/60 space-y-3 shrink-0">
+        <div className="p-4 pb-3.5 border-b border-zinc-200/90 space-y-3 shrink-0">
           <div className="flex items-center justify-between px-0.5">
-            <span className="font-semibold text-[15px] tracking-tight text-zinc-900">
-              Revlet <span className="font-normal text-zinc-400">Mail</span>
+            <span className="text-[17px] font-bold tracking-tight text-zinc-950 font-headline">
+              Revlet<span className="font-medium text-zinc-600">Mail</span>
             </span>
             <button
               type="button"
               onClick={() => setIsIdentitiesModalOpen(true)}
-              className="h-7 w-7 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/50 transition-colors"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 transition-colors"
               title="Settings"
             >
-              <Settings className="w-3.5 h-3.5" />
+              <Settings className="w-4 h-4" />
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => openComposeNew()}
-            className="w-full h-9 bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs px-3 rounded-md flex items-center justify-center gap-2 shadow-xs transition-colors"
+            className="w-full h-9.5 bg-zinc-950 hover:bg-black text-white font-semibold text-xs px-3 rounded-lg flex items-center justify-center gap-2 shadow-xs transition-all tracking-tight"
           >
-            <Plus className="w-3.5 h-3.5 stroke-[2]" />
-            <span>Compose</span>
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>New</span>
           </button>
         </div>
 
@@ -675,7 +724,7 @@ export function JmapWebmailClient({
               )}
             </button>
 
-            {checkedIds.size > 0 ? (
+            {checkedIds.size > 0 && (
               <div className="flex items-center gap-1.5 pl-2 border-l border-zinc-200">
                 <span className="text-[11px] font-mono text-zinc-800 font-medium mr-1">
                   {checkedIds.size} selected
@@ -737,22 +786,22 @@ export function JmapWebmailClient({
                   </>
                 )}
               </div>
-            ) : (
-              <span className="text-xs font-semibold text-zinc-800 tracking-tight">
-                Showing {startIdx}–{endIdx} of {filteredEmails.length} in {folderTitle}
-                {selectedAliasFilter && (
-                  <span className="font-mono text-zinc-500 font-normal ml-1"> (to: {selectedAliasFilter})</span>
-                )}
-              </span>
             )}
           </div>
 
-          {/* Page controls */}
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
-              Page {currentPage} of {totalPages}
+          {/* Right Section: Showing X of Y in Folder (not bold) + Page controls */}
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-normal text-zinc-500">
+              Showing {filteredEmails.length === 0 ? 0 : endIdx} of {filteredEmails.length} in {folderTitle}
+              {selectedAliasFilter && (
+                <span className="font-mono text-zinc-400 font-normal ml-1"> (to: {selectedAliasFilter})</span>
+              )}
             </span>
-            <div className="flex items-center gap-1">
+
+            <div className="flex items-center gap-1 pl-2 border-l border-zinc-200">
+              <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+                Page {currentPage} of {totalPages}
+              </span>
               <button
                 type="button"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
@@ -870,11 +919,8 @@ export function JmapWebmailClient({
                               )}
                             />
                           </button>
-                          <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
-                            {new Date(email.receivedAt).toLocaleDateString([], {
-                              month: 'short',
-                              day: 'numeric',
-                            })}
+                          <span className="font-mono text-[11px] text-zinc-600 font-medium tabular-nums">
+                            {formatChatListDate(email.receivedAt)}
                           </span>
                         </div>
                       </div>
@@ -1207,23 +1253,23 @@ export function JmapWebmailClient({
                   <div className="flex items-center justify-between gap-3 text-xs">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-zinc-900">
+                        <span className="font-semibold text-zinc-950 text-sm">
                           {selectedEmail.from.name || selectedEmail.from.email}
                         </span>
-                        <span className="font-mono text-zinc-400 text-[11px]">
+                        <span className="font-mono text-zinc-500 text-xs">
                           &lt;{selectedEmail.from.email}&gt;
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+                      <div className="flex items-center gap-2 text-xs text-zinc-600">
                         <span>
                           to:{' '}
-                          <code className="font-mono text-zinc-700">
+                          <code className="font-mono text-zinc-900 font-medium">
                             {selectedEmail.deliveredTo}
                           </code>
                         </span>
                         <span className="text-zinc-300">·</span>
-                        <span className="font-mono tabular-nums text-zinc-400">
-                          {new Date(selectedEmail.receivedAt).toLocaleString()}
+                        <span className="font-mono tabular-nums text-zinc-600 font-medium">
+                          {formatFullDate(selectedEmail.receivedAt)}
                         </span>
                       </div>
                     </div>

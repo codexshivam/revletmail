@@ -53,13 +53,17 @@
   @apply bg-slate-300;
 }
 
-/* Ensure any blue background element (or hover state) uses white text and white icons */
+/* Ensure any blue background element (or hover state) uses pure white text and icons */
 [class*="bg-blue-"]:not([class*="bg-blue-50"]):not([class*="bg-blue-100"]),
-[class*="hover:bg-blue-"]:hover {
+[class*="bg-blue-"]:not([class*="bg-blue-50"]):not([class*="bg-blue-100"]) *,
+[class*="hover:bg-blue-"]:hover,
+[class*="hover:bg-blue-"]:hover * {
   color: #ffffff !important;
 }
 [class*="bg-blue-"]:not([class*="bg-blue-50"]):not([class*="bg-blue-100"]) svg,
-[class*="hover:bg-blue-"]:hover svg {
+[class*="bg-blue-"]:not([class*="bg-blue-50"]):not([class*="bg-blue-100"]) svg *,
+[class*="hover:bg-blue-"]:hover svg,
+[class*="hover:bg-blue-"]:hover svg * {
   color: #ffffff !important;
   stroke: #ffffff !important;
 }

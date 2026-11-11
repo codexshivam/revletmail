@@ -18,7 +18,7 @@ const spaceGrotesk = Space_Grotesk({
 
 export const metadata: Metadata = {
   title: {
-    default: 'Revlet Mail | Multi-Tenant Custom Domain Email, JMAP Webmail & Alias Directory',
+    default: 'Inbox | Revlet Mail',
     template: '%s | Revlet Mail',
   },
   description:
