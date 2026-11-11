@@ -1,11 +1,18 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from 'react';
+import Link from 'next/link';
 import { useRevletMail } from '@/context/revlet-mail-context';
-import { RevletLogo } from '@/components/brand/revlet-logo';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Select,
   SelectContent,
@@ -54,6 +61,7 @@ import {
   Download,
   Zap,
   Building2,
+  LogOut,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
@@ -65,6 +73,8 @@ export function JmapWebmailClient({
   onSwitchToAdmin?: () => void;
 }) {
   const {
+    currentUser,
+    logout,
     organizations,
     activeOrg,
     setActiveOrgId,
@@ -97,8 +107,14 @@ export function JmapWebmailClient({
   const [simFromName, setSimFromName] = useState('External Partner');
   const [simFromEmail, setSimFromEmail] = useState('partner@global-edu.org');
   const [simToRecipient, setSimToRecipient] = useState(
-    activeMailboxAliases[0]?.alias_email || 'admissions@apex.edu.np'
+    activeMailbox?.primary_email || activeMailboxAliases[0]?.alias_email || 'user@revlet.me'
   );
+
+  useEffect(() => {
+    if (activeMailbox?.primary_email) {
+      setSimToRecipient(activeMailbox.primary_email);
+    }
+  }, [activeMailbox?.primary_email]);
   const [simSubject, setSimSubject] = useState(
     'Partnership Proposal for Spring 2027 Cohort'
   );
@@ -289,11 +305,14 @@ export function JmapWebmailClient({
         {/* Brand Lockup + Primary Compose Button */}
         <div className="p-4 pb-3 border-b border-slate-200/80 space-y-3.5 shrink-0">
           <div className="flex items-center justify-between">
-            <RevletLogo
-              size="sm"
-              subtitle="JMAP Webmail Engine"
-              badgeText="MAIL"
-            />
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-base tracking-tight text-slate-900">
+                Revlet
+              </span>
+              <span className="text-[11px] font-medium tracking-wide uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80">
+                Mail
+              </span>
+            </div>
             <Button
               variant="ghost"
               size="icon"
@@ -657,56 +676,88 @@ export function JmapWebmailClient({
               <span className="hidden md:inline">Simulate Inbound</span>
             </Button>
 
-            {/* Organization Switcher */}
-            <Select value={activeOrg.id} onValueChange={setActiveOrgId}>
-              <SelectTrigger className="h-8 w-[155px] text-xs border-slate-200 bg-slate-50 font-semibold text-slate-800">
-                <Building2 className="w-3.5 h-3.5 mr-1 text-slate-500 shrink-0" />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {organizations.map((org) => (
-                  <SelectItem key={org.id} value={org.id} className="text-xs">
-                    {org.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {/* Organization Badge */}
+            <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200/80">
+              <Building2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="truncate max-w-[140px]">{activeOrg.name}</span>
+            </div>
 
-            {/* Active Mailbox Switcher */}
-            <Select
-              value={activeMailbox?.id}
-              onValueChange={setActiveMailboxId}
-            >
-              <SelectTrigger className="h-8 w-[190px] text-xs border-slate-200 bg-white font-mono text-slate-900">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {orgMailboxes.map((mb) => (
-                  <SelectItem key={mb.id} value={mb.id} className="text-xs">
-                    <div className="flex flex-col">
-                      <span className="font-sans font-semibold text-slate-900">
-                        {mb.display_name}
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-500">
-                        {mb.primary_email}
-                      </span>
-                    </div>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Switch to Org Admin Console */}
-            {onSwitchToAdmin && (
-              <Button
-                size="sm"
-                onClick={onSwitchToAdmin}
-                className="h-8 px-3 bg-slate-900 hover:bg-black text-white font-bold text-xs gap-1.5"
+            {/* Authenticated Account Menu */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center gap-2 text-xs font-medium text-slate-800 transition-colors shadow-xs"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 shrink-0" />
+                  <span className="font-mono text-xs truncate max-w-[170px]">
+                    {activeMailbox?.primary_email}
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-64 p-1.5 bg-white border border-slate-200 rounded-xl shadow-lg"
               >
-                <span>Org Admin</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Button>
-            )}
+                <div className="p-2.5 border-b border-slate-100 space-y-1">
+                  <div className="text-xs font-semibold text-slate-900 truncate">
+                    {activeMailbox?.display_name || 'Mailbox User'}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 truncate">
+                    {activeMailbox?.primary_email}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {activeOrg.name} · Unit: {currentUser?.orgUnitPath || '/'}
+                  </div>
+                </div>
+
+                {activeMailboxAliases.length > 0 && (
+                  <div className="p-2 border-b border-slate-100 space-y-1">
+                    <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-1">
+                      Send-As Aliases ({activeMailboxAliases.length})
+                    </div>
+                    <div className="space-y-0.5 max-h-28 overflow-y-auto">
+                      {activeMailboxAliases.map((a) => (
+                        <div
+                          key={a.id}
+                          className="text-[11px] font-mono text-slate-600 px-1 py-0.5 rounded hover:bg-slate-50 truncate"
+                        >
+                          {a.alias_email}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <DropdownMenuItem
+                  onSelect={() => setIsIdentitiesModalOpen(true)}
+                  className="text-xs gap-2 py-2 cursor-pointer rounded-lg text-slate-700"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Aliases &amp; Identities</span>
+                </DropdownMenuItem>
+
+                <a
+                  href="https://app.revlet.me/services/email"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 px-2 py-2 text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900 cursor-pointer rounded-lg transition-colors"
+                >
+                  <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Revlet Admin Center</span>
+                </a>
+
+                <DropdownMenuSeparator />
+
+                <DropdownMenuItem
+                  onSelect={() => logout()}
+                  className="text-xs text-rose-600 focus:text-rose-700 gap-2 py-2 cursor-pointer rounded-lg"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign out</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 

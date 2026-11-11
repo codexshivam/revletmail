@@ -1,0 +1,107 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  createSessionToken,
+  SESSION_COOKIE_NAME,
+  SESSION_COOKIE_MAX_AGE,
+  MailUserSession,
+} from '@/lib/session';
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!email || !email.includes('@') || !password) {
+      return NextResponse.json(
+        { ok: false, error: 'Please enter both email address and password.' },
+        { status: 400 }
+      );
+    }
+
+    const controlPlaneUrl = (
+      process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
+    ).replace(/\/$/, '');
+    const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+
+    if (!internalSecret) {
+      return NextResponse.json(
+        { ok: false, error: 'Mail authentication service configuration missing.' },
+        { status: 500 }
+      );
+    }
+
+    // Call Revlet Control Plane /api/mail/v1/auth
+    let res: Response;
+    try {
+      res = await fetch(`${controlPlaneUrl}/api/mail/v1/auth`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${internalSecret}`,
+        },
+        body: JSON.stringify({ email, password }),
+        cache: 'no-store',
+      });
+    } catch (fetchErr: any) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Could not reach authentication control plane: ${fetchErr?.message || 'Network error'}`,
+        },
+        { status: 502 }
+      );
+    }
+
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok || !data.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: data.error || 'Authentication failed. Please check your credentials.',
+        },
+        { status: res.status >= 400 && res.status < 600 ? res.status : 401 }
+      );
+    }
+
+    const sessionPayload: Omit<MailUserSession, 'exp'> = {
+      userId: data.mailbox.id,
+      email: data.mailbox.primaryEmail,
+      displayName: data.mailbox.displayName,
+      firstName: data.mailbox.firstName,
+      lastName: data.mailbox.lastName,
+      orgId: data.organization.id,
+      orgDomain: data.organization.domain,
+      orgName: data.organization.name,
+      aliases: Array.isArray(data.mailbox.aliases) ? data.mailbox.aliases : [],
+      orgUnitPath: data.mailbox.orgUnitPath || '/',
+      isCatchAllTarget: Boolean(data.mailbox.isCatchAllTarget),
+      identities: Array.isArray(data.mailbox.identities) ? data.mailbox.identities : [],
+    };
+
+    const token = createSessionToken(sessionPayload);
+
+    const response = NextResponse.json({
+      ok: true,
+      user: sessionPayload,
+    });
+
+    response.cookies.set({
+      name: SESSION_COOKIE_NAME,
+      value: token,
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: SESSION_COOKIE_MAX_AGE,
+    });
+
+    return response;
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || 'An unexpected authentication error occurred.' },
+      { status: 500 }
+    );
+  }
+}

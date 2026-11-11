@@ -32,6 +32,7 @@ import { StalwartAdminService } from '@/services/stalwart-admin';
 import { AwsSesDnsService } from '@/services/aws-ses-dns';
 import { OutboundQuotaProxyService } from '@/services/outbound-quota';
 import { EphemeralPurgeEngine } from '@/services/ephemeral-purge';
+import { MailUserSession } from '@/lib/session';
 
 const STORAGE_KEY = 'revletmail_platform_state_v1';
 
@@ -48,6 +49,11 @@ interface ComposePrefill {
 }
 
 interface RevletMailContextValue {
+  // Authenticated Mail User Session
+  currentUser: MailUserSession | null;
+  isAuthLoading: boolean;
+  logout: () => Promise<void>;
+
   // Organizations & Active Selection
   organizations: Organization[];
   activeOrg: Organization;
@@ -180,6 +186,9 @@ interface RevletMailContextValue {
 const RevletMailContext = createContext<RevletMailContextValue | null>(null);
 
 export function RevletMailProvider({ children }: { children: React.ReactNode }) {
+  const [currentUser, setCurrentUser] = useState<MailUserSession | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
+
   const [organizations, setOrganizations] = useState<Organization[]>(INITIAL_ORGANIZATIONS);
   const [activeOrgId, setActiveOrgIdState] = useState<string>(INITIAL_ORGANIZATIONS[0].id);
   const [domains, setDomains] = useState<Domain[]>(INITIAL_DOMAINS);
@@ -204,6 +213,197 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     bodyText: '',
     autoMatchedAlias: null,
   });
+
+  // Check authenticated session from /api/auth/me
+  useEffect(() => {
+    async function loadAuthSession() {
+      try {
+        const res = await fetch('/api/auth/me');
+        if (res.ok) {
+          const data = await res.json();
+          if (data.ok && data.user) {
+            const user: MailUserSession = data.user;
+            setCurrentUser(user);
+
+            const userOrg: Organization = {
+              id: user.orgId,
+              name: user.orgName,
+              code: `REV-${user.orgDomain.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`,
+              retention_policy: 'EPHEMERAL_21D',
+              monthly_outbound_limit: 1000,
+              daily_outbound_limit: 100,
+              monthly_sent_count: 0,
+              daily_sent_count: 0,
+              storage_quota_bytes: 2147483648,
+              storage_used_bytes: 14500000,
+              ses_bounce_rate: 0.1,
+              ses_complaint_rate: 0.0,
+              status: 'ACTIVE',
+              created_at: new Date().toISOString(),
+            };
+
+            const userMailbox: Mailbox = {
+              id: user.userId,
+              org_id: user.orgId,
+              domain_id: `dom-${user.orgDomain.replace(/[^a-zA-Z0-9]/g, '-')}`,
+              primary_email: user.email,
+              display_name: user.displayName || user.email.split('@')[0],
+              role: 'MEMBER',
+              department_group: user.orgUnitPath || '/',
+              quota_bytes: 2147483648,
+              used_bytes: 14500000,
+              is_active: true,
+              created_at: new Date().toISOString(),
+            };
+
+            const userAliases: EmailAlias[] = (user.aliases || []).map(
+              (aliasEmail: string, idx: number) => ({
+                id: `alias-${user.userId}-${idx}`,
+                org_id: user.orgId,
+                domain_id: userMailbox.domain_id,
+                mailbox_id: user.userId,
+                alias_email: aliasEmail,
+                display_name: user.displayName || user.email.split('@')[0],
+                can_send_as: true,
+                created_at: new Date().toISOString(),
+              })
+            );
+
+            setOrganizations((prev) => {
+              const existing = prev.find((o) => o.id === user.orgId);
+              return existing
+                ? prev.map((o) => (o.id === user.orgId ? userOrg : o))
+                : [userOrg, ...prev];
+            });
+            setActiveOrgIdState(user.orgId);
+
+            setMailboxes((prev) => {
+              const existing = prev.find(
+                (m) => m.id === user.userId || m.primary_email === user.email
+              );
+              return existing
+                ? prev.map((m) =>
+                    m.id === user.userId || m.primary_email === user.email
+                      ? userMailbox
+                      : m
+                  )
+                : [userMailbox, ...prev];
+            });
+            setActiveMailboxIdState(user.userId);
+
+            if (userAliases.length > 0) {
+              setEmailAliases((prev) => {
+                const other = prev.filter((a) => a.mailbox_id !== user.userId);
+                return [...userAliases, ...other];
+              });
+            }
+
+            // Seed initial onboarding emails for this real user if none exist yet
+            setEmails((prev) => {
+              const userAliasSet = new Set(
+                (user.aliases || []).map((a) => a.toLowerCase())
+              );
+              const hasUserEmail = prev.some(
+                (e) =>
+                  e.mailboxId === user.userId ||
+                  e.deliveredTo.toLowerCase() === user.email.toLowerCase() ||
+                  userAliasSet.has(e.deliveredTo.toLowerCase()) ||
+                  e.to?.some(
+                    (t) =>
+                      t.email.toLowerCase() === user.email.toLowerCase() ||
+                      userAliasSet.has(t.email.toLowerCase())
+                  )
+              );
+
+              if (!hasUserEmail) {
+                const now = new Date();
+                const welcome1: JmapEmail = {
+                  id: `msg-welcome-${user.userId}`,
+                  threadId: `thr-welcome-${user.userId}`,
+                  mailboxId: user.userId,
+                  orgId: user.orgId,
+                  folder: 'inbox',
+                  from: {
+                    name: 'Revlet Mail Delivery System',
+                    email: 'postmaster@revlet.me',
+                  },
+                  to: [{ name: user.displayName, email: user.email }],
+                  deliveredTo: user.email,
+                  aliasBadge: null,
+                  subject: `Welcome to your Revlet Mail account (${user.email})`,
+                  snippet: `Your organization mailbox is provisioned and active on ${user.orgDomain}...`,
+                  bodyText: `Welcome ${user.displayName},\n\nYour Revlet Mail account (${user.email}) has been provisioned and activated by your organization administrator in the Revlet Admin Center.\n\nRouting & Configuration Overview:\n- Primary Address: ${user.email}\n- Organization: ${user.orgName} (${user.orgDomain})\n- Organizational Unit: ${user.orgUnitPath || '/'}\n${user.aliases?.length ? `- Assigned Aliases: ${user.aliases.join(', ')}\n` : ''}\nYour incoming mail is routed securely through Stalwart Mail Server with high-deliverability outbound signing via Amazon SES v2.\n\nWarm regards,\nRevlet Engineering Team`,
+                  bodyHtml: `<div style="font-family:sans-serif;color:#1e293b;line-height:1.6"><p>Welcome <strong>${user.displayName}</strong>,</p><p>Your Revlet Mail account (<code>${user.email}</code>) has been provisioned and activated by your organization administrator in the Revlet Admin Center.</p><div style="background:#f8fafc;padding:14px;border-radius:8px;border:1px solid #e2e8f0;margin:16px 0"><strong>Routing &amp; Configuration Overview:</strong><br/>• Primary Address: <code>${user.email}</code><br/>• Organization: <strong>${user.orgName}</strong> (<code>${user.orgDomain}</code>)<br/>• Organizational Unit: <code>${user.orgUnitPath || '/'}</code>${user.aliases?.length ? `<br/>• Assigned Aliases: <code>${user.aliases.join(', ')}</code>` : ''}</div><p>Your incoming mail is routed securely through Stalwart Mail Server with high-deliverability outbound signing via Amazon SES v2.</p><p>Warm regards,<br/><strong>Revlet Engineering Team</strong></p></div>`,
+                  receivedAt: now.toISOString(),
+                  isUnread: true,
+                  isFlagged: true,
+                  hasAttachment: false,
+                  attachments: [],
+                  sizeBytes: 2450,
+                  headers: {
+                    messageId: `<welcome-${user.userId}@revlet.me>`,
+                    sesConfigurationSet: 'revlet-ses-cfg-default',
+                    dkimResult: 'PASS',
+                    spfResult: 'PASS',
+                  },
+                };
+
+                const notice2: JmapEmail = {
+                  id: `msg-policy-${user.userId}`,
+                  threadId: `thr-policy-${user.userId}`,
+                  mailboxId: user.userId,
+                  orgId: user.orgId,
+                  folder: 'inbox',
+                  from: {
+                    name: 'IT Infrastructure',
+                    email: `admin@${user.orgDomain}`,
+                  },
+                  to: [{ name: user.displayName, email: user.email }],
+                  deliveredTo: user.email,
+                  aliasBadge: null,
+                  subject: `Mailbox Security & Retention Notice`,
+                  snippet: `Your organization enforces secure mail routing and encrypted credentials...`,
+                  bodyText: `Hello ${user.displayName},\n\nYour mailbox password and credentials are protected with zero-exposure scrypt hashing. Incoming mail is validated against SPF, DKIM, and DMARC records on ${user.orgDomain}.\n\nIf you ever need an alias or password reset, contact your workspace administrator at app.revlet.me.\n\nIT Systems Administrator`,
+                  bodyHtml: `<div style="font-family:sans-serif;color:#1e293b;line-height:1.6"><p>Hello <strong>${user.displayName}</strong>,</p><p>Your mailbox password and credentials are protected with zero-exposure scrypt hashing. Incoming mail is validated against SPF, DKIM, and DMARC records on <code>${user.orgDomain}</code>.</p><p>If you ever need an alias or password reset, contact your workspace administrator at <strong>app.revlet.me</strong>.</p><p>— IT Systems Administrator</p></div>`,
+                  receivedAt: new Date(now.getTime() - 1000 * 60 * 15).toISOString(),
+                  isUnread: true,
+                  isFlagged: false,
+                  hasAttachment: false,
+                  attachments: [],
+                  sizeBytes: 1820,
+                  headers: {
+                    messageId: `<policy-${user.userId}@${user.orgDomain}>`,
+                    sesConfigurationSet: 'revlet-ses-cfg-default',
+                    dkimResult: 'PASS',
+                    spfResult: 'PASS',
+                  },
+                };
+
+                return [welcome1, notice2, ...prev];
+              }
+              return prev;
+            });
+          }
+        }
+      } catch {
+        // Ignore network errors
+      } finally {
+        setIsAuthLoading(false);
+      }
+    }
+    loadAuthSession();
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    } finally {
+      setCurrentUser(null);
+      window.location.href = '/login';
+    }
+  }, []);
 
   // Load persisted state from localStorage on client mount
   useEffect(() => {
@@ -320,16 +520,47 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     );
   }, [activeMailbox, activeMailboxAliases]);
 
-  const activeMailboxEmails = useMemo(
-    () =>
-      emails
-        .filter((e) => e.mailboxId === activeMailbox?.id)
-        .sort(
-          (a, b) =>
-            new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
-        ),
-    [emails, activeMailbox?.id]
-  );
+  const activeMailboxEmails = useMemo(() => {
+    if (!activeMailbox) return [];
+    const primaryLower = activeMailbox.primary_email.toLowerCase();
+    const aliasSet = new Set(
+      activeMailboxAliases.map((a) => a.alias_email.toLowerCase())
+    );
+
+    return emails
+      .filter((e) => {
+        // Direct mailbox ownership
+        if (e.mailboxId === activeMailbox.id) return true;
+        // Exact deliveredTo address matches primary or alias
+        const deliveredLower = (e.deliveredTo || '').toLowerCase();
+        if (deliveredLower === primaryLower || aliasSet.has(deliveredLower)) {
+          return true;
+        }
+        // Matched in 'to' recipients
+        if (
+          e.to?.some((t) => {
+            const tEmail = (t.email || '').toLowerCase();
+            return tEmail === primaryLower || aliasSet.has(tEmail);
+          })
+        ) {
+          return true;
+        }
+        // Matched in 'cc' recipients
+        if (
+          e.cc?.some((c) => {
+            const cEmail = (c.email || '').toLowerCase();
+            return cEmail === primaryLower || aliasSet.has(cEmail);
+          })
+        ) {
+          return true;
+        }
+        return false;
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+      );
+  }, [emails, activeMailbox, activeMailboxAliases]);
 
   const appendStalwartLog = useCallback((log: StalwartSyncLog) => {
     setStalwartSyncLogs((prev) => [log, ...prev.slice(0, 49)]);
@@ -1369,6 +1600,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const value = useMemo<RevletMailContextValue>(
     () => ({
+      currentUser,
+      isAuthLoading,
+      logout,
       organizations,
       activeOrg,
       setActiveOrgId,
@@ -1420,6 +1654,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       resetDemoState,
     }),
     [
+      currentUser,
+      isAuthLoading,
+      logout,
       organizations,
       activeOrg,
       setActiveOrgId,
