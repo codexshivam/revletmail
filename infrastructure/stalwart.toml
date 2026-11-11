@@ -48,12 +48,12 @@ directory = "internal"
 subaddressing = true
 catch-all = true
 
-# 4. Outbound Relay via AWS SES v2
+# 4. Outbound Relay via AWS SES v2 (ap-southeast-2 Sydney)
 [queue.outbound]
 next-hop = "aws_ses_v2"
 
 [remote."aws_ses_v2"]
-address = "email-smtp.ap-south-1.amazonaws.com"
+address = "email-smtp.ap-southeast-2.amazonaws.com"
 port = 465
 protocol = "smtp"
 tls.implicit = true

@@ -172,8 +172,8 @@ export class OutboundQuotaProxyService {
       };
     }
 
-    // 4. Increment Counters & Relay via AWS SES v2 (`email-smtp.ap-south-1.amazonaws.com:465`)
-    const sesMessageId = `01020193-${Math.random().toString(16).slice(2, 10)}-ses-ap-south-1.amazonaws.com`;
+    // 4. Increment Counters & Relay via AWS SES v2 (`email-smtp.ap-southeast-2.amazonaws.com:465`)
+    const sesMessageId = `01020193-${Math.random().toString(16).slice(2, 10)}-ses-ap-southeast-2.amazonaws.com`;
     const okMsg = `250 2.0.0 OK <${sesMessageId}> [X-SES-CONFIGURATION-SET: ${sesConfigurationSet}]`;
 
     return {
