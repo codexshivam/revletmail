@@ -446,7 +446,7 @@ export function JmapWebmailClient({
             <button
               type="button"
               onClick={() => setIsIdentitiesModalOpen(true)}
-              className="h-8 w-8 inline-flex items-center justify-center rounded-none text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-[3px] text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition-colors"
               title="Settings"
             >
               <Settings className="w-4 h-4 stroke-[1.8]" />
@@ -457,7 +457,7 @@ export function JmapWebmailClient({
             <button
               type="button"
               onClick={() => openComposeNew()}
-              className="w-full h-10 px-3.5 bg-zinc-950 hover:bg-black text-white font-semibold text-[13px] rounded-none flex items-center justify-start gap-2.5 shadow-xs hover:shadow transition-all tracking-tight"
+              className="w-full h-11 px-4 bg-zinc-950 hover:bg-black text-white font-semibold text-[13px] rounded-[3px] flex items-center justify-start gap-2.5 shadow-xs hover:shadow transition-all tracking-tight"
             >
               <Plus className="w-4 h-4 stroke-[2.25]" />
               <span>Compose</span>
@@ -492,16 +492,16 @@ export function JmapWebmailClient({
                       setSelectedAliasFilter(null);
                     }}
                     className={cn(
-                      'w-full flex items-center justify-between h-9.5 px-3 rounded-none text-[13px] font-medium transition-all group',
+                      'w-full flex items-center justify-between h-11 px-3.5 rounded-[3px] text-[13px] font-medium transition-all group',
                       isActive
                         ? 'bg-zinc-950 text-white shadow-xs [&_svg]:text-white font-semibold'
                         : 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950'
                     )}
                   >
-                    <div className="flex items-center gap-2.5 truncate">
+                    <div className="flex items-center gap-3 truncate">
                       <folder.icon
                         className={cn(
-                          'w-[17px] h-[17px] shrink-0 stroke-[1.8]',
+                          'w-[18px] h-[18px] shrink-0 stroke-[1.8]',
                           isActive ? 'text-white' : 'text-zinc-500 group-hover:text-zinc-800'
                         )}
                       />
@@ -512,7 +512,7 @@ export function JmapWebmailClient({
                       folder.isInbox ? (
                         <span
                           className={cn(
-                            'text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors',
+                            'text-[11px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors',
                             isActive
                               ? 'bg-white/20 text-white border-white/30'
                               : 'bg-blue-50 text-blue-600 border-blue-200/90'
@@ -523,7 +523,7 @@ export function JmapWebmailClient({
                       ) : (
                         <span
                           className={cn(
-                            'text-[10.5px] font-semibold px-2 py-0.5 rounded-full border transition-colors',
+                            'text-[11px] font-semibold px-2 py-0.5 rounded-full border transition-colors',
                             isActive
                               ? 'bg-white/20 text-white border-white/30'
                               : 'bg-zinc-100 text-zinc-600 border-zinc-200/80'
@@ -569,13 +569,13 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : alias.alias_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-8.5 px-3 rounded-none text-xs transition-colors',
+                        'w-full flex items-center justify-between h-9.5 px-3 rounded-[3px] text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                       )}
                     >
-                      <div className="flex items-center gap-2 truncate">
+                      <div className="flex items-center gap-2.5 truncate">
                         <AtSign className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                         <span className="font-mono text-[11px] truncate">
                           {alias.alias_email.split('@')[0]}@
@@ -610,13 +610,13 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : grp.group_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-8.5 px-3 rounded-none text-xs transition-colors',
+                        'w-full flex items-center justify-between h-9.5 px-3 rounded-[3px] text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                       )}
                     >
-                      <div className="flex items-center gap-2 truncate">
+                      <div className="flex items-center gap-2.5 truncate">
                         <Users className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                         <span className="font-mono text-[11px] truncate">
                           {grp.group_email.split('@')[0]}@
