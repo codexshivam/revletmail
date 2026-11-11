@@ -294,6 +294,31 @@ export async function PATCH(req: NextRequest) {
       updatePatch['keywords/$flagged'] = true;
     } else if (action === 'unstar') {
       updatePatch['keywords/$flagged'] = null;
+    } else if (action === 'move' && body.folder) {
+      // Find mailbox id for target role/name in Stalwart
+      const mbRes = await callStalwartJmap([['Mailbox/get', { accountId, ids: null }, 'mb']]);
+      const mbList: any[] = mbRes.find((r: any) => r[0] === 'Mailbox/get')?.[1]?.list || [];
+      const targetRole = String(body.folder).toLowerCase();
+      const targetMb = mbList.find(
+        (m) =>
+          (m.role && m.role.toLowerCase() === targetRole) ||
+          (m.name && m.name.toLowerCase() === targetRole)
+      );
+      if (targetMb) {
+        updatePatch['mailboxIds'] = { [targetMb.id]: true };
+      }
+    } else if (action === 'destroy') {
+      await callStalwartJmap([
+        [
+          'Email/set',
+          {
+            accountId,
+            destroy: [emailId],
+          },
+          '0',
+        ],
+      ]);
+      return NextResponse.json({ ok: true });
     }
 
     if (Object.keys(updatePatch).length > 0) {

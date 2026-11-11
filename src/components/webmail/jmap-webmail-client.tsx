@@ -55,6 +55,8 @@ import {
   User,
   ShieldCheck,
   CheckCircle2,
+  Printer,
+  RotateCcw,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
@@ -214,14 +216,126 @@ export function JmapWebmailClient({
     });
   };
 
-  const handleBatch = (action: 'archive' | 'delete' | 'read' | 'unread' | 'star') => {
+  const handleBatch = (action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'inbox') => {
     const ids = Array.from(checkedIds);
     if (!ids.length) return;
-    batchActionEmails(ids, action);
+    if (action === 'inbox') {
+      ids.forEach((id) => moveEmailToFolder(id, 'inbox'));
+    } else {
+      batchActionEmails(ids, action);
+    }
     setCheckedIds(new Set());
     toast({
       title: `Updated ${ids.length} message${ids.length === 1 ? '' : 's'}`,
     });
+  };
+
+  const escapeHtml = (text: string): string => {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  };
+
+  const downloadMessageAsHtml = (email: JmapEmail) => {
+    const safeSubject = (email.subject || 'message')
+      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+      .trim()
+      .replace(/\s+/g, '_') || 'message';
+
+    const htmlContent = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(email.subject || '(No Subject)')}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 24px; line-height: 1.6; color: #18181b; }
+    .header { border-bottom: 1px solid #e4e4e7; padding-bottom: 20px; margin-bottom: 24px; }
+    .subject { font-size: 22px; font-weight: 600; margin: 0 0 16px 0; color: #09090b; }
+    .meta-row { font-size: 13px; color: #71717a; margin-bottom: 6px; }
+    .meta-label { font-weight: 600; color: #27272a; display: inline-block; width: 60px; }
+    .body-content { font-size: 14px; color: #27272a; margin-top: 24px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="subject">${escapeHtml(email.subject || '(No Subject)')}</div>
+    <div class="meta-row"><span class="meta-label">From:</span> ${escapeHtml(email.from.name || email.from.email)} &lt;${escapeHtml(email.from.email)}&gt;</div>
+    <div class="meta-row"><span class="meta-label">To:</span> ${escapeHtml(email.deliveredTo || email.to.map((t) => t.email).join(', '))}</div>
+    <div class="meta-row"><span class="meta-label">Date:</span> ${new Date(email.receivedAt).toLocaleString()}</div>
+  </div>
+  <div class="body-content">
+    ${email.bodyHtml || `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(email.bodyText)}</pre>`}
+  </div>
+</body>
+</html>`;
+
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeSubject}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast({ title: 'Message downloaded', description: `${safeSubject}.html` });
+  };
+
+  const saveMessageAsPdf = (email: JmapEmail) => {
+    const printWindow = window.open('', '_blank', 'width=800,height=900');
+    if (!printWindow) {
+      toast({
+        title: 'Popup blocked',
+        description: 'Please allow popups to save/print as PDF.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const htmlContent = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(email.subject || '(No Subject)')}</title>
+  <style>
+    @media print {
+      body { margin: 0; padding: 20mm; font-size: 12pt; }
+      @page { margin: 15mm; }
+    }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #18181b; padding: 30px; max-width: 800px; margin: 0 auto; }
+    .header { border-bottom: 2px solid #e4e4e7; padding-bottom: 16px; margin-bottom: 24px; }
+    .subject { font-size: 20pt; font-weight: 700; margin-bottom: 16px; color: #09090b; }
+    .meta-row { font-size: 10pt; color: #52525b; margin-bottom: 6px; }
+    .meta-label { font-weight: 600; color: #18181b; display: inline-block; width: 60px; }
+    .content { font-size: 11pt; color: #27272a; margin-top: 20px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="subject">${escapeHtml(email.subject || '(No Subject)')}</div>
+    <div class="meta-row"><span class="meta-label">From:</span> ${escapeHtml(email.from.name || email.from.email)} &lt;${escapeHtml(email.from.email)}&gt;</div>
+    <div class="meta-row"><span class="meta-label">To:</span> ${escapeHtml(email.deliveredTo || email.to.map((t) => t.email).join(', '))}</div>
+    <div class="meta-row"><span class="meta-label">Date:</span> ${new Date(email.receivedAt).toLocaleString()}</div>
+  </div>
+  <div class="content">
+    ${email.bodyHtml || `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(email.bodyText)}</pre>`}
+  </div>
+  <script>
+    window.onload = function() {
+      setTimeout(function() {
+        window.print();
+      }, 250);
+    };
+  </script>
+</body>
+</html>`;
+
+    printWindow.document.open();
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
   };
 
   // User display name & org display name from database
@@ -545,18 +659,37 @@ export function JmapWebmailClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleBatch('archive')}
+                  onClick={() => handleBatch('star')}
                   className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-zinc-700"
                 >
-                  Archive
+                  Star
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleBatch('delete')}
-                  className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-red-600"
-                >
-                  Trash
-                </button>
+                {activeFolder === 'trash' ? (
+                  <button
+                    type="button"
+                    onClick={() => handleBatch('inbox')}
+                    className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-emerald-700 font-medium"
+                  >
+                    Recover to inbox
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleBatch(activeFolder === 'archive' ? 'inbox' : 'archive')}
+                      className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-zinc-700"
+                    >
+                      {activeFolder === 'archive' ? 'Unarchive' : 'Archive'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBatch('delete')}
+                      className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-100 text-red-600"
+                    >
+                      Trash
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
               <span className="text-[11px] font-normal text-zinc-400 capitalize">
@@ -732,17 +865,15 @@ export function JmapWebmailClient({
 
                 {/* Conversation Header & Action Row */}
                 <div className="flex items-start justify-between gap-4 pb-4 border-b border-zinc-200/80">
-                  <div className="space-y-1 min-w-0">
+                  <div className="min-w-0 flex-1">
                     <h1 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight leading-snug break-words">
                       {selectedEmail.subject || '(No Subject)'}
                     </h1>
-                    <div className="flex items-center gap-2 text-xs text-zinc-500 font-mono">
-                      <span>Folder: {selectedEmail.folder}</span>
-                    </div>
                   </div>
 
                   {/* Message Action Strip */}
                   <div className="flex items-center gap-1 shrink-0">
+                    {/* Reply */}
                     <button
                       type="button"
                       onClick={() => openSmartReply(selectedEmail)}
@@ -752,13 +883,12 @@ export function JmapWebmailClient({
                       <Reply className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Reply</span>
                     </button>
+
+                    {/* Forward */}
                     <button
                       type="button"
                       onClick={() => {
-                        openComposeNew(
-                          undefined,
-                          ''
-                        );
+                        openComposeNew(undefined, '');
                         updateComposeState({
                           subject: `Fwd: ${selectedEmail.subject}`,
                           bodyText: `\n\n---------- Forwarded message ---------\nFrom: ${selectedEmail.from.name || selectedEmail.from.email} <${selectedEmail.from.email}>\nDate: ${new Date(selectedEmail.receivedAt).toLocaleString()}\nSubject: ${selectedEmail.subject}\nTo: ${selectedEmail.deliveredTo}\n\n${selectedEmail.snippet}`,
@@ -770,11 +900,18 @@ export function JmapWebmailClient({
                       <Forward className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Forward</span>
                     </button>
+
+                    {/* Star / Unstar */}
                     <button
                       type="button"
-                      onClick={() => toggleEmailStar(selectedEmail.id)}
+                      onClick={() => {
+                        toggleEmailStar(selectedEmail.id);
+                        toast({
+                          title: selectedEmail.isFlagged ? 'Removed from starred' : 'Starred message',
+                        });
+                      }}
                       className="h-8 w-8 rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 flex items-center justify-center transition-colors"
-                      title="Star"
+                      title={selectedEmail.isFlagged ? 'Unstar' : 'Star'}
                     >
                       <Star
                         className={cn(
@@ -783,28 +920,173 @@ export function JmapWebmailClient({
                         )}
                       />
                     </button>
+
+                    {/* Mark as Unread / Read */}
                     <button
                       type="button"
                       onClick={() => {
-                        moveEmailToFolder(selectedEmail.id, 'archive');
-                        toast({ title: 'Moved to archive' });
+                        const targetReadState = selectedEmail.isUnread;
+                        toggleEmailRead(selectedEmail.id, targetReadState);
+                        toast({
+                          title: targetReadState ? 'Marked as read' : 'Marked as unread',
+                        });
                       }}
                       className="h-8 w-8 rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 flex items-center justify-center transition-colors"
-                      title="Archive"
+                      title={selectedEmail.isUnread ? 'Mark as read' : 'Mark as unread'}
                     >
-                      <Archive className="w-3.5 h-3.5" />
+                      {selectedEmail.isUnread ? (
+                        <MailOpen className="w-3.5 h-3.5" />
+                      ) : (
+                        <Mail className="w-3.5 h-3.5" />
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        moveEmailToFolder(selectedEmail.id, 'trash');
-                        toast({ title: 'Moved to trash' });
-                      }}
-                      className="h-8 w-8 rounded border border-zinc-200 text-zinc-600 hover:text-red-600 hover:bg-zinc-50 flex items-center justify-center transition-colors"
-                      title="Trash"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+
+                    {/* Archive / Unarchive */}
+                    {selectedEmail.folder === 'archive' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          moveEmailToFolder(selectedEmail.id, 'inbox');
+                          toast({ title: 'Moved to inbox (Unarchived)' });
+                        }}
+                        className="h-8 px-2.5 rounded border border-zinc-200 text-xs font-medium text-zinc-700 hover:bg-zinc-50 flex items-center gap-1.5 transition-colors"
+                        title="Move to inbox"
+                      >
+                        <Inbox className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Unarchive</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          moveEmailToFolder(selectedEmail.id, 'archive');
+                          toast({ title: 'Moved to archive' });
+                        }}
+                        className="h-8 w-8 rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 flex items-center justify-center transition-colors"
+                        title="Archive"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {/* Trash / Recover */}
+                    {selectedEmail.folder === 'trash' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          moveEmailToFolder(selectedEmail.id, 'inbox');
+                          toast({ title: 'Restored from trash to inbox' });
+                        }}
+                        className="h-8 px-2.5 rounded border border-zinc-200 text-xs font-medium text-zinc-700 hover:bg-zinc-50 flex items-center gap-1.5 transition-colors text-emerald-700"
+                        title="Restore to inbox"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="hidden sm:inline">Recover</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          moveEmailToFolder(selectedEmail.id, 'trash');
+                          toast({ title: 'Moved to trash' });
+                        }}
+                        className="h-8 w-8 rounded border border-zinc-200 text-zinc-600 hover:text-red-600 hover:bg-zinc-50 flex items-center justify-center transition-colors"
+                        title="Trash"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {/* More Options Dropdown */}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className="h-8 w-8 rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 flex items-center justify-center transition-colors"
+                          title="More options"
+                        >
+                          <MoreVertical className="w-3.5 h-3.5" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-52 bg-white border border-zinc-200 shadow-sm p-1 rounded-lg">
+                        <DropdownMenuItem
+                          onClick={() => {
+                            toggleEmailRead(selectedEmail.id, false);
+                            toast({ title: 'Marked as unread' });
+                          }}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-zinc-700"
+                        >
+                          <Mail className="w-3.5 h-3.5 text-zinc-500" />
+                          <span>Mark as unread</span>
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                          onClick={() => downloadMessageAsHtml(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-zinc-700"
+                        >
+                          <Download className="w-3.5 h-3.5 text-zinc-500" />
+                          <span>Download message (.html)</span>
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                          onClick={() => saveMessageAsPdf(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-zinc-700"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-zinc-500" />
+                          <span>Save as PDF</span>
+                        </DropdownMenuItem>
+
+                        <DropdownMenuSeparator className="my-1 border-zinc-100" />
+
+                        {selectedEmail.folder === 'archive' ? (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              moveEmailToFolder(selectedEmail.id, 'inbox');
+                              toast({ title: 'Moved to inbox' });
+                            }}
+                            className="text-xs cursor-pointer gap-2 py-1.5 text-zinc-700"
+                          >
+                            <Inbox className="w-3.5 h-3.5 text-zinc-500" />
+                            <span>Move to inbox (Unarchive)</span>
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              moveEmailToFolder(selectedEmail.id, 'archive');
+                              toast({ title: 'Moved to archive' });
+                            }}
+                            className="text-xs cursor-pointer gap-2 py-1.5 text-zinc-700"
+                          >
+                            <Archive className="w-3.5 h-3.5 text-zinc-500" />
+                            <span>Archive</span>
+                          </DropdownMenuItem>
+                        )}
+
+                        {selectedEmail.folder === 'trash' ? (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              moveEmailToFolder(selectedEmail.id, 'inbox');
+                              toast({ title: 'Restored from trash' });
+                            }}
+                            className="text-xs cursor-pointer gap-2 py-1.5 text-emerald-700"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Recover from trash</span>
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              moveEmailToFolder(selectedEmail.id, 'trash');
+                              toast({ title: 'Moved to trash' });
+                            }}
+                            className="text-xs cursor-pointer gap-2 py-1.5 text-red-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                            <span>Move to trash</span>
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </div>
 

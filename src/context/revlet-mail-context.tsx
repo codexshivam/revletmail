@@ -1124,6 +1124,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       setEmails((prev) =>
         prev.map((e) => (e.id === emailId ? { ...e, folder } : e))
       );
+      fetch('/api/mail/emails', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emailId, action: 'move', folder }),
+      }).catch(() => {});
     },
     []
   );
@@ -1145,6 +1150,20 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           return e;
         })
       );
+
+      for (const emailId of emailIds) {
+        const patchBody =
+          action === 'archive'
+            ? { emailId, action: 'move', folder: 'archive' }
+            : action === 'delete'
+            ? { emailId, action: 'move', folder: 'trash' }
+            : { emailId, action };
+        fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patchBody),
+        }).catch(() => {});
+      }
     },
     []
   );
