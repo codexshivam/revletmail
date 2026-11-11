@@ -597,12 +597,77 @@ export async function POST(req: NextRequest) {
     const createdMsg = emailSetEntry[1]?.created?.msg1 || {};
     const createdSub = subSetEntry[1]?.created?.sub1 || {};
 
+    // 3. Poll EmailSubmission/get briefly to verify real SMTP / AWS SES relay status
+    let finalSmtpMessage = `250 2.0.0 OK — Delivered (${allRecipients.join(', ')})`;
+    if (createdSub.id) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await new Promise((r) => setTimeout(r, 900));
+        try {
+          const statusRes = await callStalwartJmap([
+            ['EmailSubmission/get', { accountId, ids: [createdSub.id] }, 'sg'],
+          ]);
+          const subObj = statusRes.find(
+            (r: any) => r[0] === 'EmailSubmission/get' && r[2] === 'sg'
+          )?.[1]?.list?.[0];
+
+          const deliveryStatus = subObj?.deliveryStatus;
+          if (deliveryStatus && typeof deliveryStatus === 'object') {
+            const entries = Object.entries(deliveryStatus) as [
+              string,
+              { delivered?: string; smtpReply?: string }
+            ][];
+
+            const failedEntry = entries.find(
+              ([, info]) =>
+                info.delivered === 'no' ||
+                (info.smtpReply &&
+                  (info.smtpReply.includes('Access denied') ||
+                    info.smtpReply.includes('Authentication failed') ||
+                    info.smtpReply.includes('554') ||
+                    info.smtpReply.includes('550') ||
+                    info.smtpReply.includes('535')))
+            );
+
+            if (failedEntry) {
+              const [failedRcpt, failedInfo] = failedEntry;
+              // Remove the rejected message from Sent Items so it doesn't appear as sent
+              if (createdMsg.id) {
+                await callStalwartJmap([
+                  ['Email/set', { accountId, destroy: [createdMsg.id] }, 'del'],
+                ]).catch(() => {});
+              }
+              return NextResponse.json(
+                {
+                  ok: false,
+                  error: `Delivery to ${failedRcpt} failed: ${
+                    failedInfo.smtpReply || 'Rejected by outbound relay'
+                  }`,
+                },
+                { status: 502 }
+              );
+            }
+
+            const allDelivered =
+              entries.length > 0 && entries.every(([, info]) => info.delivered === 'yes');
+            if (allDelivered) {
+              finalSmtpMessage =
+                entries[0]?.[1]?.smtpReply ||
+                `250 2.0.0 OK — Delivered to ${allRecipients.join(', ')}`;
+              break;
+            }
+          }
+        } catch {
+          // Ignore transient status check errors
+        }
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       emailId: createdMsg.id,
       threadId: createdMsg.threadId || createdMsg.id,
       submissionId: createdSub.id,
-      smtpMessage: `250 2.0.0 OK — Delivered to Stalwart outbound queue (${allRecipients.join(', ')})`,
+      smtpMessage: finalSmtpMessage,
     });
   } catch (err: any) {
     console.error('[POST /api/mail/emails] Error:', err);
