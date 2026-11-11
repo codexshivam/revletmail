@@ -263,12 +263,12 @@ export function FloatingComposeModal() {
         <>
           {/* Smart Reply-From Alias Auto-Match Banner (PRD 5.2.3) */}
           {composeState.autoMatchedAlias && (
-            <div className="bg-blue-50/90 border-b border-blue-200/80 px-4 py-2 flex items-center justify-between gap-2 text-xs text-blue-900">
+            <div className="bg-zinc-100/90 border-b border-zinc-200/80 px-4 py-1.5 flex items-center justify-between gap-2 text-xs text-zinc-700">
               <div className="flex items-center gap-2 min-w-0">
-                <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <AtSign className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <span className="truncate">
-                  <strong>Smart Reply-From Matched:</strong> Replying automatically from{' '}
-                  <code className="font-mono font-semibold text-blue-700">
+                  Sending from alias{' '}
+                  <code className="font-mono font-medium text-zinc-900">
                     {composeState.autoMatchedAlias}
                   </code>
                 </span>

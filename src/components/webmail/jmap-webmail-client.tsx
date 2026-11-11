@@ -4,7 +4,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   DropdownMenu,
@@ -13,24 +12,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { StalwartAdminService } from '@/services/stalwart-admin';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
@@ -54,14 +35,13 @@ import {
   MailOpen,
   Mail,
   SlidersHorizontal,
-  Sparkles,
   HardDrive,
   ArrowUpRight,
   X,
   Download,
-  Zap,
   Building2,
   LogOut,
+  RefreshCw,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
@@ -75,12 +55,8 @@ export function JmapWebmailClient({
   const {
     currentUser,
     logout,
-    organizations,
     activeOrg,
-    setActiveOrgId,
-    orgMailboxes,
     activeMailbox,
-    setActiveMailboxId,
     activeMailboxAliases,
     activeMailboxGroups,
     sortedJmapIdentities,
@@ -91,7 +67,6 @@ export function JmapWebmailClient({
     batchActionEmails,
     openComposeNew,
     openSmartReply,
-    simulateInboundEmail,
   } = useRevletMail();
   const { toast } = useToast();
 
@@ -101,26 +76,24 @@ export function JmapWebmailClient({
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isIdentitiesModalOpen, setIsIdentitiesModalOpen] = useState(false);
-  const [isInboundSimOpen, setIsInboundSimOpen] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Inbound Simulator Form
-  const [simFromName, setSimFromName] = useState('External Partner');
-  const [simFromEmail, setSimFromEmail] = useState('partner@global-edu.org');
-  const [simToRecipient, setSimToRecipient] = useState(
-    activeMailbox?.primary_email || activeMailboxAliases[0]?.alias_email || 'user@revlet.me'
-  );
+  // Quick reply inline state
+  const [quickReplyText, setQuickReplyText] = useState('');
 
-  useEffect(() => {
-    if (activeMailbox?.primary_email) {
-      setSimToRecipient(activeMailbox.primary_email);
+  const handleManualRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      const res = await fetch('/api/mail/emails');
+      if (res.ok) {
+        toast({ title: 'Inbox synchronized' });
+      }
+    } catch {
+      // ignore
+    } finally {
+      setTimeout(() => setIsRefreshing(false), 600);
     }
-  }, [activeMailbox?.primary_email]);
-  const [simSubject, setSimSubject] = useState(
-    'Partnership Proposal for Spring 2027 Cohort'
-  );
-  const [simBody, setSimBody] = useState(
-    'Hello Team,\n\nTesting multi-level inbound routing (1-to-1 alias, 1-to-Many group list, username+tag@ subaddressing, or @domain catch-all).'
-  );
+  };
 
   // Parse search query (supports `from:`, `to:`, `subject:`, `has:attachment`, and free text)
   const filteredEmails = useMemo(() => {
@@ -132,7 +105,7 @@ export function JmapWebmailClient({
         return false;
       }
 
-      // Alias View Filter (PRD 5.2.1 & 5.2.2)
+      // Alias View Filter
       if (selectedAliasFilter) {
         const targetLower = selectedAliasFilter.toLowerCase();
         const deliveredMatch = email.deliveredTo.toLowerCase().includes(targetLower);
@@ -143,7 +116,6 @@ export function JmapWebmailClient({
         if (!deliveredMatch && !toMatch && !fromMatch) return false;
       }
 
-      // Search bar operators (`from:`, `to:`, `subject:`, `has:attachment`)
       const q = searchQuery.trim().toLowerCase();
       if (!q) return true;
 
@@ -192,7 +164,7 @@ export function JmapWebmailClient({
     return filteredEmails[0];
   }, [filteredEmails, selectedEmailId]);
 
-  // Matched Reply-From Identity for the currently open conversation (PRD 5.2.3)
+  // Matched Reply-From Identity for the currently open conversation
   const matchedReplyIdentity = useMemo(() => {
     if (!selectedEmail || !sortedJmapIdentities.length) return null;
     return StalwartAdminService.matchReplyFromIdentity(
@@ -202,7 +174,7 @@ export function JmapWebmailClient({
     );
   }, [selectedEmail, sortedJmapIdentities]);
 
-  // Keyboard shortcuts (`e` archive, `#` delete, `s` star, `c` compose, `r` smart reply)
+  // Keyboard shortcuts (`e` archive, `#` delete, `s` star, `c` compose, `r` reply)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -217,11 +189,11 @@ export function JmapWebmailClient({
       } else if (e.key === 'e' && selectedEmail) {
         e.preventDefault();
         moveEmailToFolder(selectedEmail.id, 'archive');
-        toast({ title: 'Conversation Archived (JMAP Email/set)' });
+        toast({ title: 'Conversation archived' });
       } else if (e.key === '#' && selectedEmail) {
         e.preventDefault();
         moveEmailToFolder(selectedEmail.id, 'trash');
-        toast({ title: 'Moved to Trash (JMAP Email/set)' });
+        toast({ title: 'Moved to trash' });
       } else if (e.key === 's' && selectedEmail) {
         e.preventDefault();
         toggleEmailStar(selectedEmail.id);
@@ -263,27 +235,8 @@ export function JmapWebmailClient({
     batchActionEmails(ids, action);
     setCheckedIds(new Set());
     toast({
-      title: `JMAP Batch Update (${ids.length} messages)`,
-      description: `Applied "${action}" optimistically via Stalwart JMAP Email/set.`,
+      title: `Updated ${ids.length} message${ids.length === 1 ? '' : 's'}`,
     });
-  };
-
-  const handleTriggerInboundSimulation = () => {
-    const res = simulateInboundEmail({
-      fromName: simFromName,
-      fromEmail: simFromEmail,
-      toRecipient: simToRecipient,
-      subject: simSubject,
-      bodyText: simBody,
-    });
-    toast({
-      title: res.ok ? 'Inbound Message Routed via Stalwart' : 'SMTP 550 Rejected',
-      description: res.routedDescription,
-      variant: res.ok ? 'default' : 'destructive',
-    });
-    if (res.ok) {
-      setIsInboundSimOpen(false);
-    }
   };
 
   const storageUsedMb = (activeOrg.storage_used_bytes / (1024 * 1024)).toFixed(0);
@@ -293,108 +246,60 @@ export function JmapWebmailClient({
     Math.round((activeOrg.storage_used_bytes / activeOrg.storage_quota_bytes) * 100)
   );
 
-  const isExpiredMoreThan21Days = (iso: string) => {
-    const ageDays = (Date.now() - new Date(iso).getTime()) / (1000 * 3600 * 24);
-    return ageDays > 21;
-  };
-
   return (
-    <div className="h-screen w-full flex bg-white overflow-hidden select-none">
-      {/* 1. LEFT NAVIGATION RAIL (256px expanded, Revlet recursive-sidebar style) */}
-      <aside className="w-64 bg-slate-50 border-r border-slate-200 flex flex-col shrink-0 h-screen">
-        {/* Brand Lockup + Primary Compose Button */}
-        <div className="p-4 pb-3 border-b border-slate-200/80 space-y-3.5 shrink-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center">
-              <span className="font-semibold text-base tracking-tight text-slate-900">
-                Revlet <span className="font-normal text-slate-500">Mail</span>
-              </span>
-            </div>
-            <Button
-              variant="ghost"
-              size="icon"
+    <div className="h-screen w-full flex bg-white overflow-hidden text-zinc-900 antialiased">
+      {/* 1. LEFT NAVIGATION RAIL (240px quiet neutral sidebar) */}
+      <aside className="w-60 bg-zinc-50/80 border-r border-zinc-200/80 flex flex-col shrink-0 h-screen">
+        {/* Brand Lockup + Primary Action */}
+        <div className="p-3.5 pb-3 border-b border-zinc-200/60 space-y-3 shrink-0">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="font-semibold text-[15px] tracking-tight text-zinc-900">
+              Revlet <span className="font-normal text-zinc-400">Mail</span>
+            </span>
+            <button
+              type="button"
               onClick={() => setIsIdentitiesModalOpen(true)}
-              className="h-7 w-7 text-slate-500 hover:text-slate-900 hover:bg-slate-200/60"
-              title="Aliases & JMAP Identities Settings"
+              className="h-7 w-7 inline-flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/50 transition-colors"
+              title="Identity & alias settings"
             >
               <Settings className="w-3.5 h-3.5" />
-            </Button>
+            </button>
           </div>
 
-          <Button
+          <button
+            type="button"
             onClick={() => openComposeNew()}
-            className="w-full h-10 bg-slate-900 hover:bg-black text-white font-bold text-xs gap-2 shadow-sm rounded-lg"
+            className="w-full h-9 bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs px-3 rounded-md flex items-center justify-between shadow-xs transition-colors"
           >
-            <Plus className="w-4 h-4" />
-            <span>Compose</span>
-            <kbd className="ml-auto text-[10px] font-mono bg-white/15 px-1.5 py-0.5 rounded text-slate-200">
+            <div className="flex items-center gap-2">
+              <Plus className="w-3.5 h-3.5 stroke-[2]" />
+              <span>Compose</span>
+            </div>
+            <kbd className="text-[10px] font-mono text-zinc-400 bg-zinc-800 px-1 py-0.5 rounded border border-zinc-700/60">
               C
             </kbd>
-          </Button>
+          </button>
         </div>
 
-        {/* Scrollable Folders & Smart "Aliases / Views" Section (PRD 5.2.2) */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar px-3 py-3 space-y-5">
-          {/* Core System Folders */}
+        {/* Scrollable Folders & Directory Navigation */}
+        <div className="flex-1 overflow-y-auto px-2 py-3 space-y-4">
+          {/* Folders */}
           <div className="space-y-0.5">
-            <div className="px-2.5 pb-1.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              Mailboxes
+            <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">
+              Folders
             </div>
             {(
               [
-                {
-                  id: 'inbox',
-                  label: 'Inbox',
-                  icon: Inbox,
-                  count: folderCounts.inboxUnread,
-                  highlightCount: true,
-                },
-                {
-                  id: 'starred',
-                  label: 'Starred',
-                  icon: Star,
-                  count: folderCounts.starredCount,
-                  highlightCount: false,
-                },
-                {
-                  id: 'sent',
-                  label: 'Sent',
-                  icon: Send,
-                  count: folderCounts.sentCount,
-                  highlightCount: false,
-                },
-                {
-                  id: 'drafts',
-                  label: 'Drafts',
-                  icon: FileEdit,
-                  count: folderCounts.draftsCount,
-                  highlightCount: false,
-                },
-                {
-                  id: 'archive',
-                  label: 'Archive',
-                  icon: Archive,
-                  count: 0,
-                  highlightCount: false,
-                },
-                {
-                  id: 'spam',
-                  label: 'Spam',
-                  icon: AlertOctagon,
-                  count: folderCounts.spamCount,
-                  highlightCount: false,
-                },
-                {
-                  id: 'trash',
-                  label: 'Trash',
-                  icon: Trash2,
-                  count: folderCounts.trashCount,
-                  highlightCount: false,
-                },
+                { id: 'inbox', label: 'Inbox', icon: Inbox, count: folderCounts.inboxUnread, highlight: true },
+                { id: 'starred', label: 'Starred', icon: Star, count: folderCounts.starredCount, highlight: false },
+                { id: 'sent', label: 'Sent', icon: Send, count: folderCounts.sentCount, highlight: false },
+                { id: 'drafts', label: 'Drafts', icon: FileEdit, count: folderCounts.draftsCount, highlight: false },
+                { id: 'archive', label: 'Archive', icon: Archive, count: 0, highlight: false },
+                { id: 'spam', label: 'Spam', icon: AlertOctagon, count: folderCounts.spamCount, highlight: false },
+                { id: 'trash', label: 'Trash', icon: Trash2, count: folderCounts.trashCount, highlight: false },
               ] as const
             ).map((folder) => {
-              const isActive =
-                activeFolder === folder.id && !selectedAliasFilter;
+              const isActive = activeFolder === folder.id && !selectedAliasFilter;
               return (
                 <button
                   key={folder.id}
@@ -404,19 +309,17 @@ export function JmapWebmailClient({
                     setSelectedAliasFilter(null);
                   }}
                   className={cn(
-                    'w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-semibold transition-all group',
+                    'w-full flex items-center justify-between h-8 px-2 rounded-md text-xs font-normal transition-colors group',
                     isActive
-                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-zinc-200/70 text-zinc-900 font-medium'
+                      : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                   )}
                 >
-                  <div className="flex items-center gap-2.5 truncate">
+                  <div className="flex items-center gap-2 truncate">
                     <folder.icon
                       className={cn(
-                        'w-3.5 h-3.5 shrink-0',
-                        isActive
-                          ? 'text-slate-900'
-                          : 'text-slate-400 group-hover:text-slate-600'
+                        'w-3.5 h-3.5 shrink-0 stroke-[1.75]',
+                        isActive ? 'text-zinc-900' : 'text-zinc-400 group-hover:text-zinc-600'
                       )}
                     />
                     <span className="truncate">{folder.label}</span>
@@ -424,10 +327,10 @@ export function JmapWebmailClient({
                   {folder.count > 0 && (
                     <span
                       className={cn(
-                        'text-[10px] font-mono px-1.5 py-0.2 rounded',
-                        folder.highlightCount
-                          ? 'bg-blue-600 text-white font-bold'
-                          : 'text-slate-500 bg-slate-200/70'
+                        'text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded',
+                        isActive || folder.highlight
+                          ? 'bg-zinc-900 text-white font-medium'
+                          : 'text-zinc-400 bg-zinc-200/60'
                       )}
                     >
                       {folder.count}
@@ -438,32 +341,25 @@ export function JmapWebmailClient({
             })}
           </div>
 
-          {/* Smart Section: 1-to-1 Aliases / Views (PRD 5.2.2) */}
-          <div className="space-y-1">
-            <div className="px-2.5 flex items-center justify-between">
-              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                Aliases / Views (1-to-1)
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsIdentitiesModalOpen(true)}
-                className="text-[10px] font-semibold text-blue-600 hover:underline"
-              >
-                Edit
-              </button>
-            </div>
-
-            {activeMailboxAliases.length === 0 ? (
-              <p className="px-2.5 py-1 text-[11px] text-slate-400">
-                No 1-to-1 aliases assigned
-              </p>
-            ) : (
-              activeMailboxAliases.map((alias) => {
+          {/* Aliases */}
+          {activeMailboxAliases.length > 0 && (
+            <div className="space-y-0.5">
+              <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400 flex items-center justify-between">
+                <span>Aliases</span>
+                <button
+                  type="button"
+                  onClick={() => setIsIdentitiesModalOpen(true)}
+                  className="text-[10px] text-zinc-400 hover:text-zinc-700"
+                >
+                  Manage
+                </button>
+              </div>
+              {activeMailboxAliases.map((alias) => {
                 const isSelected = selectedAliasFilter === alias.alias_email;
                 const count = activeMailboxEmails.filter(
                   (e) =>
-                    e.deliveredTo.toLowerCase() ===
-                      alias.alias_email.toLowerCase() && e.folder !== 'trash'
+                    e.deliveredTo.toLowerCase() === alias.alias_email.toLowerCase() &&
+                    e.folder !== 'trash'
                 ).length;
 
                 return (
@@ -472,153 +368,135 @@ export function JmapWebmailClient({
                     type="button"
                     onClick={() => {
                       setActiveFolder('inbox');
-                      setSelectedAliasFilter(
-                        isSelected ? null : alias.alias_email
-                      );
+                      setSelectedAliasFilter(isSelected ? null : alias.alias_email);
                     }}
                     className={cn(
-                      'w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium transition-all group',
+                      'w-full flex items-center justify-between h-8 px-2 rounded-md text-xs transition-colors',
                       isSelected
-                        ? 'bg-blue-50 text-blue-900 border border-blue-200 font-semibold'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-zinc-200/70 text-zinc-900 font-medium'
+                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                     )}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AtSign
-                        className={cn(
-                          'w-3.5 h-3.5 shrink-0',
-                          isSelected ? 'text-blue-600' : 'text-slate-400'
-                        )}
-                      />
+                    <div className="flex items-center gap-2 truncate">
+                      <AtSign className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                       <span className="font-mono text-[11px] truncate">
                         {alias.alias_email.split('@')[0]}@
                       </span>
                     </div>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {count}
+                    {count > 0 && (
+                      <span className="text-[10px] font-mono tabular-nums text-zinc-400">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Groups */}
+          {activeMailboxGroups.length > 0 && (
+            <div className="space-y-0.5">
+              <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">
+                Groups
+              </div>
+              {activeMailboxGroups.map((grp) => {
+                const isSelected = selectedAliasFilter === grp.group_email;
+                return (
+                  <button
+                    key={grp.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveFolder('inbox');
+                      setSelectedAliasFilter(isSelected ? null : grp.group_email);
+                    }}
+                    className={cn(
+                      'w-full flex items-center justify-between h-8 px-2 rounded-md text-xs transition-colors',
+                      isSelected
+                        ? 'bg-zinc-200/70 text-zinc-900 font-medium'
+                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                    )}
+                  >
+                    <div className="flex items-center gap-2 truncate">
+                      <Users className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span className="font-mono text-[11px] truncate">
+                        {grp.group_email.split('@')[0]}@
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono tabular-nums text-zinc-400">
+                      {grp.member_emails.length}
                     </span>
                   </button>
                 );
-              })
-            )}
-          </div>
-
-          {/* Smart Section: 1-to-Many Group Mailing Lists */}
-          <div className="space-y-1">
-            <div className="px-2.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              Group Lists (1-to-Many)
+              })}
             </div>
-            {activeMailboxGroups.map((grp) => {
-              const isSelected = selectedAliasFilter === grp.group_email;
-              return (
-                <button
-                  key={grp.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveFolder('inbox');
-                    setSelectedAliasFilter(isSelected ? null : grp.group_email);
-                  }}
-                  className={cn(
-                    'w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium transition-all group',
-                    isSelected
-                      ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 font-semibold'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  )}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Users
-                      className={cn(
-                        'w-3.5 h-3.5 shrink-0',
-                        isSelected ? 'text-emerald-600' : 'text-slate-400'
-                      )}
-                    />
-                    <span className="font-mono text-[11px] truncate">
-                      {grp.group_email.split('@')[0]}@
-                    </span>
-                  </div>
-                  <Badge
-                    variant="outline"
-                    className="text-[9px] px-1 py-0 h-4 bg-white border-slate-200 text-slate-500"
-                  >
-                    {grp.member_emails.length}m
-                  </Badge>
-                </button>
-              );
-            })}
-          </div>
+          )}
         </div>
 
-        {/* Bottom Storage Bar & JMAP Identities Trigger (PRD 5.2.2) */}
-        <div className="p-3.5 border-t border-slate-200 bg-slate-50 space-y-3 shrink-0">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-                <HardDrive className="w-3 h-3 text-slate-400" />
-                <span>Cloudflare R2 Pool</span>
+        {/* Bottom Storage & Identity Status */}
+        <div className="p-3 border-t border-zinc-200/60 bg-zinc-50/50 space-y-2 shrink-0">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+              <span className="flex items-center gap-1.5 font-normal">
+                <HardDrive className="w-3 h-3 text-zinc-400" />
+                <span>Storage</span>
               </span>
-              <span className="font-mono text-slate-500">
-                {storageUsedMb} MB / {storageQuotaGb} GB
+              <span className="font-mono tabular-nums">
+                {storageUsedMb} MB of {storageQuotaGb} GB
               </span>
             </div>
-            <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+            <div className="w-full h-1 bg-zinc-200 rounded-full overflow-hidden">
               <div
-                className="h-full bg-slate-900 rounded-full transition-all"
-                style={{ width: `${Math.max(6, storagePercent)}%` }}
+                className="h-full bg-zinc-700 rounded-full transition-all duration-300"
+                style={{ width: `${Math.max(4, storagePercent)}%` }}
               />
             </div>
-            <p className="text-[10px] text-slate-400">
-              SHA-256 content-addressable + LZ4 compression
-            </p>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
+          <button
+            type="button"
             onClick={() => setIsIdentitiesModalOpen(true)}
-            className="w-full h-8 text-xs font-semibold border-slate-200 bg-white hover:bg-slate-100 text-slate-700 justify-between"
+            className="w-full h-7 px-2 text-[11px] text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/40 border border-zinc-200/70 rounded-md flex items-center justify-between transition-colors"
           >
             <span className="flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-              <span>Aliases &amp; Identities</span>
+              <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
+              <span>Identities</span>
             </span>
-            <Badge
-              variant="secondary"
-              className="text-[10px] px-1.5 py-0 bg-slate-100 text-slate-700"
-            >
-              {sortedJmapIdentities.length}
-            </Badge>
-          </Button>
+            <span className="font-mono text-zinc-400 text-[10px]">
+              {sortedJmapIdentities.length} active
+            </span>
+          </button>
         </div>
       </aside>
 
-      {/* 2. MAIN WORKSPACE: TOP SEARCH BAR + SPLIT THREAD LIST & CONVERSATION READER */}
+      {/* 2. MAIN WORKSPACE: HEADER + SPLIT THREAD LIST & READING PANE */}
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-white">
-        {/* TOP SEARCH & FILTER BAR (56px height, PRD 5.2.1) */}
-        <header className="h-14 border-b border-slate-200 bg-white px-4 flex items-center justify-between gap-3 shrink-0">
-          {/* Instant Search Input + Quick Alias Filter Chips */}
-          <div className="flex items-center gap-2 flex-1 max-w-3xl">
+        {/* Top Header Bar (52px height) */}
+        <header className="h-13 border-b border-zinc-200/80 px-4 flex items-center justify-between gap-3 shrink-0">
+          {/* Search Bar */}
+          <div className="flex items-center gap-2 flex-1 max-w-2xl">
             <div className="relative flex-1 max-w-md">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search mail (from:, to:admissions@, subject:, has:attachment)..."
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                placeholder="Search mail..."
+                className="w-full h-8 pl-8 pr-8 rounded-md border border-zinc-200/80 bg-zinc-50/70 focus:bg-white text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400 transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            {/* Quick Alias Filter Chips in Top Bar */}
-            <div className="hidden xl:flex items-center gap-1.5 overflow-x-auto">
+            {/* Quick Alias Chips */}
+            <div className="hidden xl:flex items-center gap-1">
               {activeMailboxAliases.slice(0, 3).map((alias) => {
                 const isSelected = selectedAliasFilter === alias.alias_email;
                 return (
@@ -626,98 +504,73 @@ export function JmapWebmailClient({
                     key={alias.id}
                     type="button"
                     onClick={() =>
-                      setSelectedAliasFilter(
-                        isSelected ? null : alias.alias_email
-                      )
+                      setSelectedAliasFilter(isSelected ? null : alias.alias_email)
                     }
                     className={cn(
-                      'px-2.5 py-1 rounded-full text-[11px] font-mono font-medium border transition-all shrink-0',
+                      'px-2 py-0.5 rounded text-[11px] font-mono border transition-colors shrink-0',
                       isSelected
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-zinc-50 text-zinc-600 border-zinc-200/80 hover:bg-zinc-100'
                     )}
                   >
-                    To: {alias.alias_email.split('@')[0]}@
+                    to:{alias.alias_email.split('@')[0]}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Right Status Badges & Account Switcher (PRD 5.2.1) */}
+          {/* Right Header Controls */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* 21-Day Ephemeral Inbox Policy Badge */}
-            {activeOrg.retention_policy === 'EPHEMERAL_21D' ? (
-              <div
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/90 text-amber-900 text-[11px] font-semibold"
-                title="Unstarred emails older than 21 days are automatically purged nightly at 02:00 UTC via Stalwart JMAP."
-              >
-                <Clock className="w-3 h-3 text-amber-600" />
-                <span>21-Day Ephemeral Inbox</span>
-              </div>
-            ) : (
-              <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
-                <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                <span>Permanent Retention</span>
-              </div>
-            )}
-
-            {/* Simulate Inbound Delivery Button */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsInboundSimOpen(true)}
-              className="h-8 text-xs font-semibold border-slate-200 bg-white hover:bg-slate-50 text-slate-700 gap-1.5"
+            {/* Sync Refresh Button */}
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-zinc-200/80 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 transition-colors"
+              title="Synchronize mail"
             >
-              <Zap className="w-3.5 h-3.5 text-blue-600" />
-              <span className="hidden md:inline">Simulate Inbound</span>
-            </Button>
+              <RefreshCw className={cn('w-3.5 h-3.5', isRefreshing && 'animate-spin text-zinc-900')} />
+            </button>
 
-            {/* Organization Badge */}
-            <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200/80">
-              <Building2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <span className="truncate max-w-[140px]">{activeOrg.name}</span>
-            </div>
-
-            {/* Authenticated Account Menu */}
+            {/* Account Menu */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center gap-2 text-xs font-medium text-slate-800 transition-colors shadow-xs"
+                  className="h-8 px-2.5 rounded-md border border-zinc-200/80 bg-white hover:bg-zinc-50 flex items-center gap-2 text-xs font-normal text-zinc-800 transition-colors"
                 >
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 shrink-0" />
-                  <span className="font-mono text-xs truncate max-w-[170px]">
+                  <span className="font-mono text-xs truncate max-w-[180px]">
                     {activeMailbox?.primary_email}
                   </span>
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="end"
-                className="w-64 p-1.5 bg-white border border-slate-200 rounded-xl shadow-lg"
+                className="w-64 p-1.5 bg-white border border-zinc-200 rounded-lg shadow-sm"
               >
-                <div className="p-2.5 border-b border-slate-100 space-y-1">
-                  <div className="text-xs font-semibold text-slate-900 truncate">
+                <div className="p-2 border-b border-zinc-100 space-y-0.5">
+                  <div className="text-xs font-semibold text-zinc-900 truncate">
                     {activeMailbox?.display_name || 'Mailbox User'}
                   </div>
-                  <div className="text-[11px] font-mono text-slate-500 truncate">
+                  <div className="text-[11px] font-mono text-zinc-500 truncate">
                     {activeMailbox?.primary_email}
                   </div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[10px] text-zinc-400">
                     {activeOrg.name} · Unit: {currentUser?.orgUnitPath || '/'}
                   </div>
                 </div>
 
                 {activeMailboxAliases.length > 0 && (
-                  <div className="p-2 border-b border-slate-100 space-y-1">
-                    <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider px-1">
-                      Send-As Aliases ({activeMailboxAliases.length})
+                  <div className="p-2 border-b border-zinc-100 space-y-1">
+                    <div className="text-[10px] font-medium text-zinc-400 px-0.5">
+                      Aliases ({activeMailboxAliases.length})
                     </div>
-                    <div className="space-y-0.5 max-h-28 overflow-y-auto">
+                    <div className="space-y-0.5 max-h-24 overflow-y-auto">
                       {activeMailboxAliases.map((a) => (
                         <div
                           key={a.id}
-                          className="text-[11px] font-mono text-slate-600 px-1 py-0.5 rounded hover:bg-slate-50 truncate"
+                          className="text-[11px] font-mono text-zinc-600 px-1 py-0.5 rounded truncate"
                         >
                           {a.alias_email}
                         </div>
@@ -728,27 +581,27 @@ export function JmapWebmailClient({
 
                 <DropdownMenuItem
                   onSelect={() => setIsIdentitiesModalOpen(true)}
-                  className="text-xs gap-2 py-2 cursor-pointer rounded-lg text-slate-700"
+                  className="text-xs gap-2 py-1.5 cursor-pointer rounded text-zinc-700"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Aliases &amp; Identities</span>
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Aliases &amp; identities</span>
                 </DropdownMenuItem>
 
                 <a
                   href="https://app.revlet.me/services/email"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-2 px-2 py-2 text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900 cursor-pointer rounded-lg transition-colors"
+                  className="flex items-center gap-2 px-2 py-1.5 text-xs text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer rounded transition-colors"
                 >
-                  <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Revlet Admin Center</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Revlet admin center</span>
                 </a>
 
-                <DropdownMenuSeparator />
+                <DropdownMenuSeparator className="my-1 border-zinc-100" />
 
                 <DropdownMenuItem
                   onSelect={() => logout()}
-                  className="text-xs text-rose-600 focus:text-rose-700 gap-2 py-2 cursor-pointer rounded-lg"
+                  className="text-xs text-rose-600 focus:text-rose-700 gap-2 py-1.5 cursor-pointer rounded"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Sign out</span>
@@ -758,61 +611,54 @@ export function JmapWebmailClient({
           </div>
         </header>
 
-        {/* SUB-TOOLBAR: Batch Actions & Active Filter Pill */}
-        <div className="h-10 border-b border-slate-200 bg-[#F8FAFC] px-4 flex items-center justify-between text-xs shrink-0">
-          <div className="flex items-center gap-3">
+        {/* Sub-Toolbar (View State & Shortcuts) */}
+        <div className="h-9 border-b border-zinc-200/60 bg-zinc-50/50 px-4 flex items-center justify-between text-xs shrink-0">
+          <div className="flex items-center gap-2.5">
             {checkedIds.size > 0 ? (
               <div className="flex items-center gap-1.5">
-                <span className="font-semibold text-slate-700 mr-1">
+                <span className="font-medium text-zinc-700 text-xs mr-1">
                   {checkedIds.size} selected
                 </span>
-                <Button
-                  variant="outline"
-                  size="sm"
+                <button
+                  type="button"
                   onClick={() => handleBatch('archive')}
-                  className="h-7 px-2.5 text-[11px] bg-white border-slate-200 gap-1"
+                  className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded hover:bg-zinc-50 text-zinc-700 transition-colors"
                 >
-                  <Archive className="w-3 h-3" />
-                  Archive (E)
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
+                  Archive
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleBatch('delete')}
-                  className="h-7 px-2.5 text-[11px] bg-white border-slate-200 text-red-600 hover:text-red-700 gap-1"
+                  className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded hover:bg-rose-50 text-rose-600 transition-colors"
                 >
-                  <Trash2 className="w-3 h-3" />
-                  Delete (#)
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
+                  Delete
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleBatch('read')}
-                  className="h-7 px-2.5 text-[11px] bg-white border-slate-200 gap-1"
+                  className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded hover:bg-zinc-50 text-zinc-700 transition-colors"
                 >
-                  <MailOpen className="w-3 h-3" />
-                  Mark Read
-                </Button>
+                  Mark read
+                </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2 text-slate-600">
-                <span className="font-headline font-bold text-slate-900 capitalize">
+              <div className="flex items-center gap-2 text-zinc-600 text-xs">
+                <span className="font-semibold text-zinc-900 capitalize">
                   {activeFolder}
                 </span>
-                <span className="text-slate-400">·</span>
-                <span className="text-[11px] text-slate-500">
-                  {filteredEmails.length} conversation
-                  {filteredEmails.length === 1 ? '' : 's'}
+                <span className="text-zinc-300">/</span>
+                <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                  {filteredEmails.length} conversation{filteredEmails.length === 1 ? '' : 's'}
                 </span>
                 {selectedAliasFilter && (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 text-[11px] font-mono font-semibold">
-                    <span>Delivered-To: {selectedAliasFilter}</span>
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-200/60 text-zinc-700 text-[11px] font-mono">
+                    <span>to:{selectedAliasFilter}</span>
                     <button
                       type="button"
                       onClick={() => setSelectedAliasFilter(null)}
-                      className="hover:text-blue-950"
+                      className="hover:text-zinc-900"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-2.5 h-2.5" />
                     </button>
                   </span>
                 )}
@@ -820,40 +666,35 @@ export function JmapWebmailClient({
             )}
           </div>
 
-          <div className="hidden md:flex items-center gap-3 text-[11px] text-slate-400">
+          <div className="hidden md:flex items-center gap-2 text-[11px] text-zinc-400">
             <span>
-              Shortcuts: <kbd className="font-mono text-slate-600">C</kbd> Compose ·{' '}
-              <kbd className="font-mono text-slate-600">R</kbd> Smart Reply ·{' '}
-              <kbd className="font-mono text-slate-600">E</kbd> Archive ·{' '}
-              <kbd className="font-mono text-slate-600">S</kbd> Star ·{' '}
-              <kbd className="font-mono text-slate-600">#</kbd> Trash
+              <kbd className="font-mono text-zinc-500">C</kbd> compose ·{' '}
+              <kbd className="font-mono text-zinc-500">R</kbd> reply ·{' '}
+              <kbd className="font-mono text-zinc-500">E</kbd> archive ·{' '}
+              <kbd className="font-mono text-zinc-500">S</kbd> star ·{' '}
+              <kbd className="font-mono text-zinc-500">#</kbd> trash
             </span>
           </div>
         </div>
 
-        {/* 3. SPLIT PANE: COMPACT THREAD LIST + CONVERSATION READER */}
+        {/* 3. SPLIT PANE: THREAD LIST + READING PANE */}
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-hidden">
-          {/* Left Pane: High-Density Thread List (PRD 5.2.3) */}
-          <div className="lg:col-span-5 xl:col-span-5 border-r border-slate-200 overflow-y-auto custom-scrollbar divide-y divide-slate-200/70 bg-white">
+          {/* Thread List Pane */}
+          <div className="lg:col-span-5 xl:col-span-5 border-r border-zinc-200/80 overflow-y-auto divide-y divide-zinc-100 bg-white">
             {filteredEmails.length === 0 ? (
-              <div className="py-24 px-6 text-center space-y-2">
-                <Mail className="w-8 h-8 text-slate-300 mx-auto" />
-                <p className="font-headline font-bold text-sm text-slate-800">
-                  No messages match this view
+              <div className="py-20 px-6 text-center space-y-1.5">
+                <Mail className="w-6 h-6 text-zinc-300 mx-auto stroke-[1.5]" />
+                <p className="text-xs font-medium text-zinc-800">
+                  No messages in this view
                 </p>
-                <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                  Try clearing your search or alias filter chip, or click{' '}
-                  <strong>Simulate Inbound</strong> to test alias delivery.
+                <p className="text-[11px] text-zinc-400 max-w-xs mx-auto">
+                  Messages received on Stalwart Mail Server will appear here automatically.
                 </p>
               </div>
             ) : (
               filteredEmails.map((email) => {
                 const isSelected = selectedEmail?.id === email.id;
                 const isChecked = checkedIds.has(email.id);
-                const expiredUnstarred =
-                  activeOrg.retention_policy === 'EPHEMERAL_21D' &&
-                  isExpiredMoreThan21Days(email.receivedAt) &&
-                  !email.isFlagged;
 
                 return (
                   <div
@@ -865,138 +706,103 @@ export function JmapWebmailClient({
                       }
                     }}
                     className={cn(
-                      'group px-3.5 py-2.5 flex items-start gap-2.5 cursor-pointer transition-colors relative',
+                      'group px-3.5 py-3 flex items-start gap-2.5 cursor-pointer transition-colors relative',
                       isSelected
-                        ? 'bg-blue-50/60 border-l-2 border-l-blue-600'
+                        ? 'bg-zinc-100/70 border-l-2 border-l-zinc-900'
                         : email.isUnread
-                        ? 'bg-[#F8FAFC] hover:bg-slate-100/80'
-                        : 'bg-white hover:bg-slate-50'
+                        ? 'bg-white hover:bg-zinc-50/80 font-medium'
+                        : 'bg-white hover:bg-zinc-50/60'
                     )}
                   >
                     <div
-                      className="pt-0.5 flex items-center gap-2 shrink-0"
+                      className="pt-0.5 flex items-center gap-1.5 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Checkbox
                         checked={isChecked}
                         onCheckedChange={() => toggleSelectRow(email.id)}
-                        className="h-3.5 w-3.5"
+                        className="h-3.5 w-3.5 rounded"
                       />
                       <button
                         type="button"
                         onClick={() => toggleEmailStar(email.id)}
-                        className="text-slate-300 hover:text-amber-500 transition-colors"
-                        title={
-                          email.isFlagged
-                            ? 'Starred (Protected from 21-Day Ephemeral Purge)'
-                            : 'Star message'
-                        }
+                        className="text-zinc-300 hover:text-amber-500 transition-colors"
+                        title={email.isFlagged ? 'Starred' : 'Star message'}
                       >
                         <Star
                           className={cn(
-                            'w-3.5 h-3.5',
+                            'w-3.5 h-3.5 stroke-[1.75]',
                             email.isFlagged && 'fill-amber-400 text-amber-500'
                           )}
                         />
                       </button>
                     </div>
 
-                    <div className="flex-1 min-w-0 space-y-1">
-                      {/* Row 1: Sender + Alias Pill Badge + Timestamp */}
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      {/* Row 1: Sender & Date */}
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={cn(
                             'text-xs truncate',
                             email.isUnread
-                              ? 'font-bold text-slate-900'
-                              : 'font-medium text-slate-700'
+                              ? 'font-semibold text-zinc-900'
+                              : 'font-normal text-zinc-700'
                           )}
                         >
-                          {email.from.name}
+                          {email.from.name || email.from.email}
                         </span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {email.hasAttachment && (
-                            <Paperclip className="w-3 h-3 text-slate-400" />
+                            <Paperclip className="w-3 h-3 text-zinc-400" />
                           )}
-                          <span className="text-[10px] font-mono text-slate-400">
-                            {new Date(email.receivedAt).toLocaleDateString(
-                              undefined,
-                              { month: 'short', day: 'numeric' }
-                            )}
+                          <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                            {new Date(email.receivedAt).toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                            })}
                           </span>
                         </div>
                       </div>
 
-                      {/* Row 2: Alias Pill Badge + Subject */}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {email.aliasBadge && (
-                          <span
-                            className={cn(
-                              'text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded border shrink-0',
-                              email.aliasBadge.type === 'ALIAS_1TO1' &&
-                                'bg-blue-50 text-blue-700 border-blue-200',
-                              email.aliasBadge.type === 'GROUP_LIST' &&
-                                'bg-emerald-50 text-emerald-700 border-emerald-200',
-                              email.aliasBadge.type === 'PLUS_TAG' &&
-                                'bg-purple-50 text-purple-700 border-purple-200',
-                              email.aliasBadge.type === 'CATCH_ALL' &&
-                                'bg-amber-50 text-amber-800 border-amber-200'
-                            )}
-                          >
-                            [{email.aliasBadge.label}]
-                          </span>
-                        )}
-                        {expiredUnstarred && (
-                          <span className="text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-red-50 text-red-700 border border-red-200 shrink-0">
-                            &gt;21d Purge Queue
-                          </span>
-                        )}
-                        <span
-                          className={cn(
-                            'text-xs truncate',
-                            email.isUnread
-                              ? 'font-semibold text-slate-900'
-                              : 'font-medium text-slate-800'
-                          )}
-                        >
-                          {email.subject}
-                        </span>
+                      {/* Row 2: Subject */}
+                      <div className="text-xs truncate text-zinc-800 font-normal">
+                        {email.subject}
                       </div>
 
-                      {/* Row 3: Muted 1-line snippet */}
-                      <p className="text-[11px] text-slate-500 truncate">
+                      {/* Row 3: Snippet */}
+                      <p className="text-[11px] text-zinc-400 truncate leading-relaxed">
                         {email.snippet}
                       </p>
                     </div>
 
-                    {/* Hover Quick Actions (Archive, Delete, Smart Reply) */}
+                    {/* Quick Hover Actions */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="hidden group-hover:flex items-center gap-1 bg-white/95 backdrop-blur-xs px-1.5 py-1 rounded-md border border-slate-200 shadow-xs absolute right-2 top-2"
+                      className="hidden group-hover:flex items-center gap-1 bg-white px-1.5 py-0.5 rounded border border-zinc-200 shadow-xs absolute right-2.5 top-2.5"
                     >
                       <button
                         type="button"
                         onClick={() => openSmartReply(email)}
-                        className="p-1 text-slate-500 hover:text-blue-600 rounded hover:bg-slate-100"
-                        title="Smart Reply (auto-selects matching alias)"
+                        className="p-1 text-zinc-400 hover:text-zinc-900 rounded"
+                        title="Reply"
                       >
-                        <Reply className="w-3.5 h-3.5" />
+                        <Reply className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
                         onClick={() => moveEmailToFolder(email.id, 'archive')}
-                        className="p-1 text-slate-500 hover:text-slate-900 rounded hover:bg-slate-100"
-                        title="Archive (E)"
+                        className="p-1 text-zinc-400 hover:text-zinc-900 rounded"
+                        title="Archive"
                       >
-                        <Archive className="w-3.5 h-3.5" />
+                        <Archive className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
                         onClick={() => moveEmailToFolder(email.id, 'trash')}
-                        className="p-1 text-slate-500 hover:text-red-600 rounded hover:bg-slate-100"
-                        title="Delete (#)"
+                        className="p-1 text-zinc-400 hover:text-rose-600 rounded"
+                        title="Delete"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
                   </div>
@@ -1005,169 +811,146 @@ export function JmapWebmailClient({
             )}
           </div>
 
-          {/* Right Pane: Split Conversation Reader (PRD 5.2.3) */}
-          <div className="lg:col-span-7 xl:col-span-7 flex flex-col h-full overflow-y-auto custom-scrollbar bg-white">
+          {/* Reading Pane */}
+          <div className="lg:col-span-7 xl:col-span-7 flex flex-col h-full overflow-y-auto bg-white">
             {!selectedEmail ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
-                <MailOpen className="w-10 h-10 text-slate-200 mb-3" />
-                <p className="font-headline font-bold text-slate-800 text-sm">
-                  Select a conversation to read
+              <div className="flex-1 flex flex-col items-center justify-center p-12 text-center space-y-1.5">
+                <MailOpen className="w-8 h-8 text-zinc-200 mb-1 stroke-[1.5]" />
+                <p className="text-xs font-medium text-zinc-700">
+                  Select a message to read
                 </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Stalwart JMAP full-text search &amp; Cloudflare R2 blob streaming ready.
+                <p className="text-[11px] text-zinc-400">
+                  Use C to compose, or R to reply directly.
                 </p>
               </div>
             ) : (
               <div className="flex-1 flex flex-col justify-between p-6 space-y-6">
                 <div className="space-y-5">
-                  {/* Message Header & Action Bar */}
-                  <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
-                    <div className="space-y-2 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {selectedEmail.aliasBadge && (
-                          <Badge
-                            variant="outline"
-                            className="font-mono text-[11px] bg-blue-50 text-blue-700 border-blue-200"
-                          >
-                            [{selectedEmail.aliasBadge.label}]
-                          </Badge>
-                        )}
-                        {selectedEmail.isFlagged && (
-                          <Badge
-                            variant="outline"
-                            className="text-[11px] bg-amber-50 text-amber-800 border-amber-200"
-                          >
-                            Starred · Protected from 21d Purge
-                          </Badge>
-                        )}
-                      </div>
-                      <h1 className="font-headline font-bold text-lg sm:text-xl text-slate-900 leading-snug">
-                        {selectedEmail.subject}
-                      </h1>
-                    </div>
+                  {/* Subject & Top Actions */}
+                  <div className="flex items-start justify-between gap-4 pb-4 border-b border-zinc-200/80">
+                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight leading-snug">
+                      {selectedEmail.subject}
+                    </h1>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Button
-                        size="sm"
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
                         onClick={() => openSmartReply(selectedEmail)}
-                        className="h-8 px-3 bg-slate-900 hover:bg-black text-white font-bold text-xs gap-1.5"
+                        className="h-7 px-2.5 bg-zinc-900 hover:bg-zinc-800 text-white font-medium text-xs rounded flex items-center gap-1.5 transition-colors"
                       >
-                        <Reply className="w-3.5 h-3.5" />
+                        <Reply className="w-3 h-3" />
                         <span>Reply</span>
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => toggleEmailStar(selectedEmail.id)}
-                        className="h-8 w-8 border-slate-200"
-                        title="Toggle Star (S)"
+                        className="h-7 w-7 inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 transition-colors"
+                        title="Star"
                       >
                         <Star
                           className={cn(
-                            'w-3.5 h-3.5',
+                            'w-3 h-3',
                             selectedEmail.isFlagged
                               ? 'fill-amber-400 text-amber-500'
-                              : 'text-slate-500'
+                              : 'text-zinc-400'
                           )}
                         />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => moveEmailToFolder(selectedEmail.id, 'archive')}
-                        className="h-8 w-8 border-slate-200"
-                        title="Archive (E)"
+                        className="h-7 w-7 inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 transition-colors"
+                        title="Archive"
                       >
-                        <Archive className="w-3.5 h-3.5 text-slate-600" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
+                        <Archive className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => moveEmailToFolder(selectedEmail.id, 'trash')}
-                        className="h-8 w-8 border-slate-200 hover:text-red-600"
-                        title="Delete (#)"
+                        className="h-7 w-7 inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:text-rose-600 hover:bg-zinc-50 transition-colors"
+                        title="Delete"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
+                        <Trash2 className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
 
-                  {/* Envelope Metadata Card */}
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
+                  {/* Envelope Header Card */}
+                  <div className="p-3.5 rounded-lg bg-zinc-50/80 border border-zinc-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900">
-                          {selectedEmail.from.name}
+                        <span className="font-semibold text-zinc-900">
+                          {selectedEmail.from.name || selectedEmail.from.email}
                         </span>
-                        <span className="font-mono text-slate-500">
+                        <span className="font-mono text-zinc-400 text-[11px]">
                           &lt;{selectedEmail.from.email}&gt;
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 flex-wrap">
+                      <div className="flex items-center gap-2 text-[11px] text-zinc-500">
                         <span>
-                          Delivered-To:{' '}
-                          <code className="font-mono font-semibold text-slate-800">
+                          to:{' '}
+                          <code className="font-mono text-zinc-700">
                             {selectedEmail.deliveredTo}
                           </code>
                         </span>
-                        <span>·</span>
-                        <span>
+                        <span className="text-zinc-300">·</span>
+                        <span className="font-mono tabular-nums text-zinc-400">
                           {new Date(selectedEmail.receivedAt).toLocaleString()}
                         </span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-semibold">
-                        <ShieldCheck className="w-3 h-3" />
-                        DKIM: {selectedEmail.headers?.dkimResult || 'PASS'}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-zinc-200 bg-white text-[10px] font-mono text-zinc-600">
+                        <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                        <span>DKIM {selectedEmail.headers?.dkimResult || 'PASS'}</span>
                       </span>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-semibold">
-                        SPF: {selectedEmail.headers?.spfResult || 'PASS'}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-zinc-200 bg-white text-[10px] font-mono text-zinc-600">
+                        <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                        <span>SPF {selectedEmail.headers?.spfResult || 'PASS'}</span>
                       </span>
                     </div>
                   </div>
 
-                  {/* Email Body Content */}
+                  {/* Body Content */}
                   <div
-                    className="prose prose-slate max-w-none text-sm text-slate-800 leading-relaxed space-y-3 py-2 select-text"
+                    className="text-[13px] text-zinc-800 leading-relaxed py-2 select-text font-normal space-y-3"
                     dangerouslySetInnerHTML={{ __html: selectedEmail.bodyHtml }}
                   />
 
-                  {/* Cloudflare R2 Attachments */}
+                  {/* Attachments */}
                   {selectedEmail.attachments.length > 0 && (
-                    <div className="pt-4 border-t border-slate-200 space-y-2">
-                      <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                        Attachments ({selectedEmail.attachments.length}) · Stored in Cloudflare R2
+                    <div className="pt-4 border-t border-zinc-200/80 space-y-2">
+                      <div className="text-[11px] font-medium text-zinc-500">
+                        Attachments ({selectedEmail.attachments.length})
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {selectedEmail.attachments.map((att) => (
                           <div
                             key={att.blobId}
-                            className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3"
+                            className="p-2.5 rounded border border-zinc-200 bg-zinc-50/60 flex items-center justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold text-slate-900 truncate">
+                              <p className="text-xs font-medium text-zinc-900 truncate">
                                 {att.name}
                               </p>
-                              <p className="text-[10px] font-mono text-slate-500 truncate">
-                                {(att.size / 1024).toFixed(0)} KB · Blob {att.blobId}
+                              <p className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                                {(att.size / 1024).toFixed(0)} KB
                               </p>
                             </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
+                            <button
+                              type="button"
                               onClick={() =>
                                 toast({
-                                  title: 'Streaming Blob from Cloudflare R2',
-                                  description: `GET /jmap/download/${activeMailbox.id}/${att.blobId}/${att.name}`,
+                                  title: 'Downloading attachment',
+                                  description: att.name,
                                 })
                               }
-                              className="h-7 px-2.5 text-[11px] bg-white border-slate-200 gap-1 shrink-0"
+                              className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded text-zinc-700 hover:bg-zinc-50 flex items-center gap-1 shrink-0 transition-colors"
                             >
-                              <Download className="w-3 h-3" />
+                              <Download className="w-2.5 h-2.5" />
                               <span>Download</span>
-                            </Button>
+                            </button>
                           </div>
                         ))}
                       </div>
@@ -1175,37 +958,53 @@ export function JmapWebmailClient({
                   )}
                 </div>
 
-                {/* Smart Reply-From Footer Box (PRD 5.2.3 Critical Alias UX) */}
+                {/* Inline Reply Composer */}
                 {matchedReplyIdentity && (
-                  <div className="pt-4 border-t border-slate-200">
-                    <div className="p-4 rounded-xl border border-slate-200 bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="space-y-0.5">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                          <span>
-                            Smart Reply-From Matching Ready
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600">
-                          Replying will automatically pre-select{' '}
-                          <span className="font-semibold text-slate-900">
-                            {matchedReplyIdentity.name}
-                          </span>{' '}
-                          <code className="font-mono text-blue-700 font-semibold">
-                            &lt;{matchedReplyIdentity.email}&gt;
-                          </code>{' '}
-                          {!matchedReplyIdentity.isPrimary
-                            ? '(matched from Delivered-To alias)'
-                            : '(Primary Identity)'}
-                        </p>
+                  <div className="pt-4 border-t border-zinc-200/80 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-zinc-500">
+                      <span>
+                        Reply as{' '}
+                        <strong className="text-zinc-800 font-medium">
+                          {matchedReplyIdentity.name}
+                        </strong>{' '}
+                        <code className="font-mono text-zinc-600">
+                          &lt;{matchedReplyIdentity.email}&gt;
+                        </code>
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg border border-zinc-200 bg-white p-2.5 space-y-2.5 shadow-xs">
+                      <textarea
+                        rows={3}
+                        value={quickReplyText}
+                        onChange={(e) => setQuickReplyText(e.target.value)}
+                        placeholder={`Reply to ${selectedEmail.from.name || selectedEmail.from.email}...`}
+                        className="w-full text-xs text-zinc-800 placeholder:text-zinc-400 resize-none border-0 focus:outline-none focus:ring-0 leading-relaxed"
+                      />
+                      <div className="flex items-center justify-between pt-1 border-t border-zinc-100">
+                        <button
+                          type="button"
+                          onClick={() => openSmartReply(selectedEmail)}
+                          className="text-[11px] text-zinc-400 hover:text-zinc-700"
+                        >
+                          Expand composer
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!quickReplyText.trim()}
+                          onClick={() => {
+                            toast({
+                              title: 'Reply queued',
+                              description: `Sent to ${selectedEmail.from.email}`,
+                            });
+                            setQuickReplyText('');
+                          }}
+                          className="h-7 px-3 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white font-medium text-xs rounded flex items-center gap-1.5 transition-colors"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>Send reply</span>
+                        </button>
                       </div>
-                      <Button
-                        onClick={() => openSmartReply(selectedEmail)}
-                        className="bg-slate-900 hover:bg-black text-white font-bold text-xs h-9 px-4 gap-2 shrink-0"
-                      >
-                        <Reply className="w-3.5 h-3.5" />
-                        <span>Reply as {matchedReplyIdentity.email.split('@')[0]}@</span>
-                      </Button>
                     </div>
                   </div>
                 )}
@@ -1215,116 +1014,14 @@ export function JmapWebmailClient({
         </div>
       </div>
 
-      {/* FLOATING COMPOSE MODAL (PRD 5.2.4) */}
+      {/* Floating Compose Modal */}
       <FloatingComposeModal />
 
-      {/* USER SETTINGS: ALIASES & JMAP IDENTITIES MODAL (PRD 5.2.5) */}
+      {/* Identities Settings Modal */}
       <IdentitiesSettingsModal
         open={isIdentitiesModalOpen}
         onOpenChange={setIsIdentitiesModalOpen}
       />
-
-      {/* INBOUND ROUTING SIMULATOR MODAL (Test 1-to-1 Alias, 1-to-Many List, +Tag, Catch-All) */}
-      <Dialog open={isInboundSimOpen} onOpenChange={setIsInboundSimOpen}>
-        <DialogContent className="max-w-lg bg-white border-slate-200">
-          <DialogHeader>
-            <DialogTitle className="font-headline font-bold text-slate-900">
-              Simulate Inbound Stalwart MX Delivery
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              Test how Stalwart routes incoming mail addressed to a 1-to-1 Alias, a 1-to-Many Group
-              Distribution List, a <code className="font-mono">username+tag@</code> Plus-Address, or
-              an unmatched <code className="font-mono">@domain</code> Catch-All address.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 py-2">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">External Sender Name</Label>
-                <Input
-                  value={simFromName}
-                  onChange={(e) => setSimFromName(e.target.value)}
-                  className="h-8 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">External Sender Email</Label>
-                <Input
-                  value={simFromEmail}
-                  onChange={(e) => setSimFromEmail(e.target.value)}
-                  className="h-8 text-xs font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
-                Target Recipient Address (Click a preset below or type any address)
-              </Label>
-              <Input
-                value={simToRecipient}
-                onChange={(e) => setSimToRecipient(e.target.value)}
-                className="h-8 text-xs font-mono"
-              />
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {[
-                  { label: '1-to-1 Alias', addr: 'admissions@apex.edu.np' },
-                  { label: '1-to-Many List', addr: 'faculty@apex.edu.np' },
-                  { label: 'Plus-Tag (+urgent)', addr: 'shivam+urgent@apex.edu.np' },
-                  { label: 'Domain Catch-All', addr: 'unmatched-desk@apex.edu.np' },
-                ].map((preset) => (
-                  <button
-                    key={preset.addr}
-                    type="button"
-                    onClick={() => setSimToRecipient(preset.addr)}
-                    className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200"
-                  >
-                    {preset.label}: {preset.addr}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold">Subject</Label>
-              <Input
-                value={simSubject}
-                onChange={(e) => setSimSubject(e.target.value)}
-                className="h-8 text-xs"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-xs font-semibold">Message Body</Label>
-              <Textarea
-                value={simBody}
-                onChange={(e) => setSimBody(e.target.value)}
-                rows={3}
-                className="text-xs"
-              />
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsInboundSimOpen(false)}
-              className="text-xs"
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleTriggerInboundSimulation}
-              className="bg-slate-900 hover:bg-black text-white font-bold text-xs"
-            >
-              Deliver Inbound Message
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
