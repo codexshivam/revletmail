@@ -7,16 +7,24 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Check, AtSign, ShieldCheck, Sparkles } from 'lucide-react';
+import { Check, AtSign, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function IdentitiesSettingsModal({
@@ -26,20 +34,26 @@ export function IdentitiesSettingsModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { sortedJmapIdentities, updateIdentityProfile, activeMailbox } =
-    useRevletMail();
+  const { sortedJmapIdentities, updateIdentityProfile } = useRevletMail();
   const { toast } = useToast();
 
   const [selectedId, setSelectedId] = useState<string>('');
   const [displayName, setDisplayName] = useState('');
   const [signatureHtml, setSignatureHtml] = useState('');
 
+  // Track original values to detect unsaved edits
+  const [initialDisplayName, setInitialDisplayName] = useState('');
+  const [initialSignatureHtml, setInitialSignatureHtml] = useState('');
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+
   useEffect(() => {
     if (sortedJmapIdentities.length > 0 && !selectedId) {
       const first = sortedJmapIdentities[0];
       setSelectedId(first.id);
-      setDisplayName(first.name);
-      setSignatureHtml(first.htmlSignature);
+      setDisplayName(first.name || '');
+      setSignatureHtml(first.htmlSignature || '');
+      setInitialDisplayName(first.name || '');
+      setInitialSignatureHtml(first.htmlSignature || '');
     }
   }, [sortedJmapIdentities, selectedId]);
 
@@ -47,13 +61,41 @@ export function IdentitiesSettingsModal({
     sortedJmapIdentities.find((i) => i.id === selectedId) ||
     sortedJmapIdentities[0];
 
+  const hasUnsavedChanges =
+    displayName !== initialDisplayName || signatureHtml !== initialSignatureHtml;
+
   const handleSelectIdentity = (id: string) => {
+    if (hasUnsavedChanges) {
+      // Prompt before switching if changes exist
+      if (!window.confirm('You have unsaved changes. Switch mailbox without saving?')) {
+        return;
+      }
+    }
     setSelectedId(id);
     const found = sortedJmapIdentities.find((i) => i.id === id);
     if (found) {
-      setDisplayName(found.name);
-      setSignatureHtml(found.htmlSignature);
+      setDisplayName(found.name || '');
+      setSignatureHtml(found.htmlSignature || '');
+      setInitialDisplayName(found.name || '');
+      setInitialSignatureHtml(found.htmlSignature || '');
     }
+  };
+
+  const handleAttemptClose = () => {
+    if (hasUnsavedChanges) {
+      setShowDiscardConfirm(true);
+    } else {
+      onOpenChange(false);
+    }
+  };
+
+  const handleConfirmDiscard = () => {
+    setShowDiscardConfirm(false);
+    if (currentIdentity) {
+      setDisplayName(initialDisplayName);
+      setSignatureHtml(initialSignatureHtml);
+    }
+    onOpenChange(false);
   };
 
   const handleSave = () => {
@@ -65,167 +107,180 @@ export function IdentitiesSettingsModal({
       displayName,
       signatureHtml,
     });
+    setInitialDisplayName(displayName);
+    setInitialSignatureHtml(signatureHtml);
     toast({
-      title: 'JMAP Identity Updated (Identity/set)',
-      description: `Saved custom display name & signature for <${currentIdentity.email}>.`,
+      title: 'Settings saved',
+      description: `Updated profile for <${currentIdentity.email}>.`,
     });
+    onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl p-0 overflow-hidden bg-white border-slate-200">
-        <DialogHeader className="px-6 py-4 bg-slate-50 border-b border-slate-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <DialogTitle className="font-headline text-lg font-bold text-slate-900">
-                Aliases &amp; JMAP Send-As Identities
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                Customize the Display Name and Email Signature independently for your Primary Email (
-                <code className="font-mono text-slate-700">{activeMailbox?.primary_email}</code>) and
-                each assigned 1-to-1 Alias via Stalwart JMAP <code className="font-mono">Identity/set</code>.
-              </DialogDescription>
-            </div>
-            <Badge
-              variant="outline"
-              className="bg-blue-50 text-blue-700 border-blue-200 text-[11px] font-mono"
-            >
-              RFC 8621 Identity/set
-            </Badge>
-          </div>
-        </DialogHeader>
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            handleAttemptClose();
+          } else {
+            onOpenChange(true);
+          }
+        }}
+      >
+        <DialogContent className="max-w-2xl p-0 overflow-hidden bg-white border-zinc-200 shadow-md">
+          <DialogHeader className="px-5 py-3.5 border-b border-zinc-200 flex flex-row items-center justify-between">
+            <DialogTitle className="text-sm font-semibold text-zinc-900">
+              Settings
+            </DialogTitle>
+          </DialogHeader>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 min-h-[380px]">
-          {/* Left Rail: Sorted JMAP Identities List */}
-          <div className="md:col-span-5 border-r border-slate-200 bg-slate-50/60 p-3 space-y-1.5">
-            <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              Active Mailbox Identities ({sortedJmapIdentities.length})
-            </div>
-            {sortedJmapIdentities.map((identity) => {
-              const isSelected = currentIdentity?.id === identity.id;
-              return (
-                <button
-                  key={identity.id}
-                  type="button"
-                  onClick={() => handleSelectIdentity(identity.id)}
-                  className={cn(
-                    'w-full text-left p-2.5 rounded-lg border transition-all flex flex-col gap-1',
-                    isSelected
-                      ? 'bg-white border-slate-300 shadow-xs'
-                      : 'border-transparent hover:bg-slate-100/80'
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 truncate">
-                      {identity.name}
-                    </span>
-                    <span
-                      className={cn(
-                        'text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0',
-                        identity.isPrimary
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-blue-50 text-blue-700 border border-blue-200'
+          <div className="grid grid-cols-1 md:grid-cols-12 min-h-[340px]">
+            {/* Left Rail: Mailboxes list */}
+            <div className="md:col-span-5 border-r border-zinc-200 bg-zinc-50/70 p-3 space-y-1.5">
+              <div className="px-2 py-1 text-[11px] font-medium text-zinc-400">
+                Active Mailboxes
+              </div>
+              {sortedJmapIdentities.map((identity) => {
+                const isSelected = currentIdentity?.id === identity.id;
+                return (
+                  <button
+                    key={identity.id}
+                    type="button"
+                    onClick={() => handleSelectIdentity(identity.id)}
+                    className={cn(
+                      'w-full text-left p-2.5 rounded-md border transition-colors flex flex-col gap-1',
+                      isSelected
+                        ? 'bg-white border-zinc-300 shadow-xs'
+                        : 'border-transparent hover:bg-zinc-200/50'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-zinc-900 truncate">
+                        {identity.name || identity.email}
+                      </span>
+                      {identity.isPrimary && (
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white shrink-0">
+                          Primary
+                        </span>
                       )}
-                    >
-                      {identity.isPrimary ? 'Primary Default' : '1-to-1 Alias'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500 truncate">
-                    <AtSign className="w-3 h-3 text-slate-400 shrink-0" />
-                    <span className="truncate">{identity.email}</span>
-                  </div>
-                </button>
-              );
-            })}
-
-            <div className="mt-4 p-2.5 rounded-lg bg-blue-50/70 border border-blue-200/70 text-[11px] text-blue-900 space-y-1">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <span>Stalwart Reverse-ID Sort Active</span>
-              </div>
-              <p className="text-blue-800/90 leading-relaxed">
-                Identities are automatically sorted so your primary address matching{' '}
-                <code className="font-mono">session.username</code> is always the default &ldquo;From&rdquo; identity.
-              </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 truncate">
+                      <AtSign className="w-3 h-3 text-zinc-400 shrink-0" />
+                      <span className="truncate">{identity.email}</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
+
+            {/* Right Form: Display Name & Email Signature */}
+            {currentIdentity && (
+              <div className="md:col-span-7 p-5 space-y-4 flex flex-col justify-between">
+                <div className="space-y-4">
+                  {/* Email Address */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-700">
+                      Email Address
+                    </Label>
+                    <div className="h-9 px-3 rounded-md border border-zinc-200 bg-zinc-50/70 flex items-center text-xs font-mono text-zinc-700">
+                      <span>{currentIdentity.email}</span>
+                    </div>
+                  </div>
+
+                  {/* Account Name */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-700">
+                      Account Name
+                    </Label>
+                    <Input
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="e.g. John Doe"
+                      className="h-9 text-xs bg-white border-zinc-200"
+                    />
+                  </div>
+
+                  {/* Email Signature */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-700">
+                      Email Signature
+                    </Label>
+                    <Textarea
+                      value={signatureHtml}
+                      onChange={(e) => setSignatureHtml(e.target.value)}
+                      rows={4}
+                      placeholder="Add an optional email signature..."
+                      className="text-xs font-normal bg-white border-zinc-200 resize-none leading-relaxed"
+                    />
+                  </div>
+
+                  {/* Optional Live Signature Preview (only if signature is present) */}
+                  {signatureHtml.trim() && (
+                    <div className="space-y-1.5 pt-1">
+                      <span className="text-[10px] font-medium text-zinc-400">
+                        Signature Preview
+                      </span>
+                      <div
+                        className="p-3 rounded border border-zinc-200 bg-zinc-50 text-xs text-zinc-700"
+                        dangerouslySetInnerHTML={{ __html: signatureHtml }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <DialogFooter className="pt-4 border-t border-zinc-100 flex items-center justify-between sm:justify-between">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAttemptClose}
+                    className="h-8 text-xs text-zinc-700"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleSave}
+                    className="h-8 bg-zinc-900 hover:bg-black text-white font-medium text-xs px-4"
+                  >
+                    Save
+                  </Button>
+                </DialogFooter>
+              </div>
+            )}
           </div>
+        </DialogContent>
+      </Dialog>
 
-          {/* Right Form: Display Name & HTML Signature Editor */}
-          {currentIdentity && (
-            <div className="md:col-span-7 p-5 space-y-4 flex flex-col justify-between">
-              <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-slate-700">
-                    Envelope From Address (Verified in Stalwart Principal Directory)
-                  </Label>
-                  <div className="h-9 px-3 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-mono text-slate-600">
-                    <span>{currentIdentity.email}</span>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-sans font-semibold">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      DKIM &amp; SES Verified
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-slate-700">
-                    Sender Display Name (Shown in Recipient Inbox)
-                  </Label>
-                  <Input
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g. Office of the Principal"
-                    className="h-9 text-xs bg-white border-slate-200"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-slate-700">
-                    Identity Email Signature (HTML / Rich Text)
-                  </Label>
-                  <Textarea
-                    value={signatureHtml}
-                    onChange={(e) => setSignatureHtml(e.target.value)}
-                    rows={4}
-                    className="text-xs font-mono bg-white border-slate-200"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    Live Signature Render Preview
-                  </span>
-                  <div
-                    className="p-3 rounded-lg border border-slate-200 bg-slate-50/60 text-xs"
-                    dangerouslySetInnerHTML={{ __html: signatureHtml }}
-                  />
-                </div>
-              </div>
-
-              <DialogFooter className="pt-4 border-t border-slate-100 flex items-center justify-between">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onOpenChange(false)}
-                  className="text-xs"
-                >
-                  Close
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleSave}
-                  className="bg-slate-900 hover:bg-black text-white font-bold text-xs gap-1.5"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Save Identity Settings</span>
-                </Button>
-              </DialogFooter>
-            </div>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
+      {/* Discard confirmation popup */}
+      <AlertDialog open={showDiscardConfirm} onOpenChange={setShowDiscardConfirm}>
+        <AlertDialogContent className="bg-white border-zinc-200 max-w-sm p-5">
+          <AlertDialogHeader className="space-y-1.5">
+            <AlertDialogTitle className="text-sm font-semibold text-zinc-900">
+              Discard unsaved changes?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-zinc-500">
+              You have unsaved changes to your account settings. Are you sure you want to discard them?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="pt-3 gap-2 sm:gap-2">
+            <AlertDialogCancel
+              onClick={() => setShowDiscardConfirm(false)}
+              className="h-8 text-xs font-normal"
+            >
+              Continue editing
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmDiscard}
+              className="h-8 text-xs font-medium bg-red-600 hover:bg-red-700 text-white"
+            >
+              Discard
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
