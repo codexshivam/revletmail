@@ -438,7 +438,7 @@ export function JmapWebmailClient({
       {/* 1. LEFT NAVIGATION RAIL */}
       <aside className="w-64 bg-[#fafafa] border-r border-zinc-200 flex flex-col shrink-0 h-screen select-none">
         {/* Brand Lockup + Primary Action */}
-        <div className="p-4 pb-3.5 border-b border-zinc-200/80 space-y-3.5 shrink-0 bg-white">
+        <div className="p-4 pb-3.5 border-b border-zinc-200/80 space-y-4 shrink-0 bg-white">
           <div className="flex items-center justify-between px-0.5">
             <span className="text-[19px] font-bold tracking-tight text-zinc-950 font-headline">
               Revlet<span className="font-semibold text-zinc-600">Mail</span>
@@ -453,20 +453,22 @@ export function JmapWebmailClient({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => openComposeNew()}
-            className="w-full h-10.5 px-4 py-2.5 bg-zinc-950 hover:bg-black text-white font-semibold text-[13px] rounded-xl flex items-center justify-center gap-2.5 shadow-xs hover:shadow transition-all tracking-tight"
-          >
-            <Plus className="w-4 h-4 stroke-[2.25]" />
-            <span>New</span>
-          </button>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => openComposeNew()}
+              className="w-full h-10 px-3.5 bg-zinc-950 hover:bg-black text-white font-semibold text-[13px] rounded-xl flex items-center justify-start gap-2.5 shadow-xs hover:shadow transition-all tracking-tight"
+            >
+              <Plus className="w-4 h-4 stroke-[2.25]" />
+              <span>Compose</span>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Folders & Navigation */}
-        <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-1">
+        <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-0.5">
           {/* Folders List with Hairline Dividers */}
-          <div className="space-y-0.5">
+          <div>
             {(
               [
                 { id: 'inbox', label: 'Inbox', icon: Inbox, count: folderCounts.inboxUnread, isInbox: true },
@@ -482,7 +484,7 @@ export function JmapWebmailClient({
               const showBadge = folder.id !== 'sent' && folder.count > 0;
 
               return (
-                <div key={folder.id} className="border-b border-zinc-200/60 pb-1 pt-1 first:pt-0 last:border-b-0">
+                <div key={folder.id} className="border-b border-zinc-200/50 py-0.5 last:border-b-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -490,16 +492,16 @@ export function JmapWebmailClient({
                       setSelectedAliasFilter(null);
                     }}
                     className={cn(
-                      'w-full flex items-center justify-between h-10 px-3 rounded-lg text-[13px] font-medium transition-all group',
+                      'w-full flex items-center justify-between h-8.5 px-2.5 rounded-lg text-xs font-medium transition-all group',
                       isActive
                         ? 'bg-zinc-950 text-white shadow-xs [&_svg]:text-white font-semibold'
                         : 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950'
                     )}
                   >
-                    <div className="flex items-center gap-3 truncate">
+                    <div className="flex items-center gap-2.5 truncate">
                       <folder.icon
                         className={cn(
-                          'w-[18px] h-[18px] shrink-0 stroke-[1.8]',
+                          'w-4 h-4 shrink-0 stroke-[1.8]',
                           isActive ? 'text-white' : 'text-zinc-500 group-hover:text-zinc-800'
                         )}
                       />
@@ -510,7 +512,7 @@ export function JmapWebmailClient({
                       folder.isInbox ? (
                         <span
                           className={cn(
-                            'text-[11px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors',
+                            'text-[10px] font-semibold px-2 py-0.5 rounded-full border transition-colors',
                             isActive
                               ? 'bg-white/20 text-white border-white/30'
                               : 'bg-blue-50 text-blue-600 border-blue-200/90'
@@ -521,7 +523,7 @@ export function JmapWebmailClient({
                       ) : (
                         <span
                           className={cn(
-                            'text-[11px] font-semibold px-2 py-0.5 rounded-full border transition-colors',
+                            'text-[10px] font-semibold px-1.5 py-0.5 rounded-full border transition-colors',
                             isActive
                               ? 'bg-white/20 text-white border-white/30'
                               : 'bg-zinc-100 text-zinc-600 border-zinc-200/80'
@@ -539,8 +541,8 @@ export function JmapWebmailClient({
 
           {/* Aliases */}
           {activeMailboxAliases.length > 0 && (
-            <div className="pt-3 space-y-1">
-              <div className="px-3 pb-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+            <div className="pt-2.5 space-y-0.5">
+              <div className="px-2.5 pb-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
                 <span>Aliases</span>
                 <button
                   type="button"
@@ -559,7 +561,7 @@ export function JmapWebmailClient({
                 ).length;
 
                 return (
-                  <div key={alias.id} className="border-b border-zinc-200/50 pb-0.5 pt-0.5 last:border-b-0">
+                  <div key={alias.id} className="border-b border-zinc-200/40 py-0.5 last:border-b-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -567,13 +569,13 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : alias.alias_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-9 px-3 rounded-lg text-xs transition-colors',
+                        'w-full flex items-center justify-between h-8 px-2.5 rounded-lg text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                       )}
                     >
-                      <div className="flex items-center gap-2.5 truncate">
+                      <div className="flex items-center gap-2 truncate">
                         <AtSign className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                         <span className="font-mono text-[11px] truncate">
                           {alias.alias_email.split('@')[0]}@
@@ -593,14 +595,14 @@ export function JmapWebmailClient({
 
           {/* Groups */}
           {activeMailboxGroups.length > 0 && (
-            <div className="pt-3 space-y-1">
-              <div className="px-3 pb-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+            <div className="pt-2.5 space-y-0.5">
+              <div className="px-2.5 pb-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
                 Groups
               </div>
               {activeMailboxGroups.map((grp) => {
                 const isSelected = selectedAliasFilter === grp.group_email;
                 return (
-                  <div key={grp.id} className="border-b border-zinc-200/50 pb-0.5 pt-0.5 last:border-b-0">
+                  <div key={grp.id} className="border-b border-zinc-200/40 py-0.5 last:border-b-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -608,13 +610,13 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : grp.group_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-9 px-3 rounded-lg text-xs transition-colors',
+                        'w-full flex items-center justify-between h-8 px-2.5 rounded-lg text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                       )}
                     >
-                      <div className="flex items-center gap-2.5 truncate">
+                      <div className="flex items-center gap-2 truncate">
                         <Users className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                         <span className="font-mono text-[11px] truncate">
                           {grp.group_email.split('@')[0]}@
