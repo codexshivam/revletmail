@@ -128,17 +128,22 @@ export function IdentitiesSettingsModal({
           }
         }}
       >
-        <DialogContent className="max-w-2xl p-0 overflow-hidden bg-white border-zinc-200 shadow-md">
-          <DialogHeader className="px-5 py-3.5 border-b border-zinc-200 flex flex-row items-center justify-between">
-            <DialogTitle className="text-sm font-semibold text-zinc-900">
-              Settings
-            </DialogTitle>
+        <DialogContent className="max-w-2xl p-0 overflow-hidden bg-white border-slate-200 shadow-xl rounded-xl">
+          <DialogHeader className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-row items-center justify-between">
+            <div>
+              <DialogTitle className="text-base font-bold text-slate-950 tracking-tight">
+                Account Settings
+              </DialogTitle>
+              <p className="text-xs text-slate-500 font-medium mt-0.5">
+                Manage your mailbox identities, display names, and email signatures
+              </p>
+            </div>
           </DialogHeader>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 min-h-[340px]">
+          <div className="grid grid-cols-1 md:grid-cols-12 min-h-[360px]">
             {/* Left Rail: Mailboxes list */}
-            <div className="md:col-span-5 border-r border-zinc-200 bg-zinc-50/70 p-3 space-y-1.5">
-              <div className="px-2 py-1 text-[11px] font-medium text-zinc-400">
+            <div className="md:col-span-5 border-r border-slate-200 bg-slate-50/80 p-3.5 space-y-2">
+              <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 Active Mailboxes
               </div>
               {sortedJmapIdentities.map((identity) => {
@@ -149,24 +154,24 @@ export function IdentitiesSettingsModal({
                     type="button"
                     onClick={() => handleSelectIdentity(identity.id)}
                     className={cn(
-                      'w-full text-left p-2.5 rounded-md border transition-colors flex flex-col gap-1',
+                      'w-full text-left p-3 rounded-lg border transition-all flex flex-col gap-1',
                       isSelected
-                        ? 'bg-white border-zinc-300 shadow-xs'
-                        : 'border-transparent hover:bg-zinc-200/50'
+                        ? 'bg-white border-blue-600 shadow-xs ring-1 ring-blue-600/20'
+                        : 'border-slate-200/80 bg-white/70 hover:bg-white hover:border-slate-300'
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-zinc-900 truncate">
+                      <span className="text-xs font-semibold text-slate-950 truncate">
                         {identity.name || identity.email}
                       </span>
                       {identity.isPrimary && (
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white shrink-0">
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-600 text-white shrink-0">
                           Primary
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 truncate">
-                      <AtSign className="w-3 h-3 text-zinc-400 shrink-0" />
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-600 font-medium truncate">
+                      <AtSign className="w-3 h-3 text-slate-400 shrink-0" />
                       <span className="truncate">{identity.email}</span>
                     </div>
                   </button>
@@ -176,34 +181,34 @@ export function IdentitiesSettingsModal({
 
             {/* Right Form: Display Name & Email Signature */}
             {currentIdentity && (
-              <div className="md:col-span-7 p-5 space-y-4 flex flex-col justify-between">
+              <div className="md:col-span-7 p-6 space-y-4 flex flex-col justify-between">
                 <div className="space-y-4">
                   {/* Email Address */}
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium text-zinc-700">
+                    <Label className="text-xs font-semibold text-slate-800">
                       Email Address
                     </Label>
-                    <div className="h-9 px-3 rounded-md border border-zinc-200 bg-zinc-50/70 flex items-center text-xs font-mono text-zinc-700">
+                    <div className="h-9 px-3 rounded-lg border border-slate-300 bg-slate-100/70 flex items-center text-xs font-mono font-medium text-slate-800">
                       <span>{currentIdentity.email}</span>
                     </div>
                   </div>
 
                   {/* Account Name */}
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium text-zinc-700">
+                    <Label className="text-xs font-semibold text-slate-800">
                       Account Name
                     </Label>
                     <Input
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="e.g. John Doe"
-                      className="h-9 text-xs bg-white border-zinc-200"
+                      className="h-9 text-xs font-medium bg-white border-slate-300 focus:border-blue-600 focus:ring-1 focus:ring-blue-600/30 rounded-lg text-slate-950"
                     />
                   </div>
 
                   {/* Email Signature */}
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium text-zinc-700">
+                    <Label className="text-xs font-semibold text-slate-800">
                       Email Signature
                     </Label>
                     <Textarea
@@ -211,31 +216,31 @@ export function IdentitiesSettingsModal({
                       onChange={(e) => setSignatureHtml(e.target.value)}
                       rows={4}
                       placeholder="Add an optional email signature..."
-                      className="text-xs font-normal bg-white border-zinc-200 resize-none leading-relaxed"
+                      className="text-xs font-normal bg-white border-slate-300 focus:border-blue-600 focus:ring-1 focus:ring-blue-600/30 rounded-lg text-slate-950 resize-none leading-relaxed"
                     />
                   </div>
 
                   {/* Optional Live Signature Preview (only if signature is present) */}
                   {signatureHtml.trim() && (
                     <div className="space-y-1.5 pt-1">
-                      <span className="text-[10px] font-medium text-zinc-400">
+                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                         Signature Preview
                       </span>
                       <div
-                        className="p-3 rounded border border-zinc-200 bg-zinc-50 text-xs text-zinc-700"
+                        className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800"
                         dangerouslySetInnerHTML={{ __html: signatureHtml }}
                       />
                     </div>
                   )}
                 </div>
 
-                <DialogFooter className="pt-4 border-t border-zinc-100 flex items-center justify-between sm:justify-between">
+                <DialogFooter className="pt-4 border-t border-slate-200 flex items-center justify-between sm:justify-between">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={handleAttemptClose}
-                    className="h-8 text-xs text-zinc-700"
+                    className="h-9 text-xs font-semibold border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-950 rounded-lg px-4"
                   >
                     Cancel
                   </Button>
@@ -243,7 +248,7 @@ export function IdentitiesSettingsModal({
                     type="button"
                     size="sm"
                     onClick={handleSave}
-                    className="h-8 bg-zinc-900 hover:bg-black text-white font-medium text-xs px-4"
+                    className="h-9 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-5 rounded-lg shadow-xs transition-all"
                   >
                     Save
                   </Button>
