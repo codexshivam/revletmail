@@ -492,7 +492,7 @@ export function JmapWebmailClient({
                       setSelectedAliasFilter(null);
                     }}
                     className={cn(
-                      'w-full flex items-center justify-between h-8.5 px-2.5 rounded-lg text-xs font-medium transition-all group',
+                      'w-full flex items-center justify-between h-9.5 px-3 rounded-lg text-[13px] font-medium transition-all group',
                       isActive
                         ? 'bg-zinc-950 text-white shadow-xs [&_svg]:text-white font-semibold'
                         : 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950'
@@ -501,7 +501,7 @@ export function JmapWebmailClient({
                     <div className="flex items-center gap-2.5 truncate">
                       <folder.icon
                         className={cn(
-                          'w-4 h-4 shrink-0 stroke-[1.8]',
+                          'w-[17px] h-[17px] shrink-0 stroke-[1.8]',
                           isActive ? 'text-white' : 'text-zinc-500 group-hover:text-zinc-800'
                         )}
                       />
@@ -512,7 +512,7 @@ export function JmapWebmailClient({
                       folder.isInbox ? (
                         <span
                           className={cn(
-                            'text-[10px] font-semibold px-2 py-0.5 rounded-full border transition-colors',
+                            'text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors',
                             isActive
                               ? 'bg-white/20 text-white border-white/30'
                               : 'bg-blue-50 text-blue-600 border-blue-200/90'
@@ -523,7 +523,7 @@ export function JmapWebmailClient({
                       ) : (
                         <span
                           className={cn(
-                            'text-[10px] font-semibold px-1.5 py-0.5 rounded-full border transition-colors',
+                            'text-[10.5px] font-semibold px-2 py-0.5 rounded-full border transition-colors',
                             isActive
                               ? 'bg-white/20 text-white border-white/30'
                               : 'bg-zinc-100 text-zinc-600 border-zinc-200/80'
@@ -569,7 +569,7 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : alias.alias_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-8 px-2.5 rounded-lg text-xs transition-colors',
+                        'w-full flex items-center justify-between h-8.5 px-3 rounded-lg text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
@@ -610,7 +610,7 @@ export function JmapWebmailClient({
                         setSelectedAliasFilter(isSelected ? null : grp.group_email);
                       }}
                       className={cn(
-                        'w-full flex items-center justify-between h-8 px-2.5 rounded-lg text-xs transition-colors',
+                        'w-full flex items-center justify-between h-8.5 px-3 rounded-lg text-xs transition-colors',
                         isSelected
                           ? 'bg-zinc-200/80 text-zinc-950 font-semibold'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
