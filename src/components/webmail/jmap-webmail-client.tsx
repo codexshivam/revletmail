@@ -1367,9 +1367,9 @@ export function JmapWebmailClient({
                         <button
                           type="button"
                           disabled={!quickReplyText.trim()}
-                          onClick={() => {
+                          onClick={async () => {
                             if (!quickReplyText.trim() || !matchedReplyIdentity) return;
-                            const res = sendOutboundEmail({
+                            const res = await sendOutboundEmail({
                               fromIdentityId: matchedReplyIdentity.id,
                               to: [selectedEmail.from.email],
                               subject: selectedEmail.subject.startsWith('Re:')
@@ -1391,7 +1391,7 @@ export function JmapWebmailClient({
                               });
                             }
                           }}
-                          className="h-7 px-3 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white font-medium text-xs rounded flex items-center gap-1.5 transition-colors"
+                          className="h-7 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-semibold text-xs rounded flex items-center gap-1.5 transition-colors"
                         >
                           <Send className="w-3 h-3" />
                           <span>Send reply</span>

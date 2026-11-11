@@ -31,6 +31,7 @@ async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, s
         using: [
           'urn:ietf:params:jmap:core',
           'urn:ietf:params:jmap:mail',
+          'urn:ietf:params:jmap:submission',
           'urn:stalwart:jmap',
         ],
         methodCalls,
@@ -72,16 +73,30 @@ async function resolveStalwartAccountId(email: string): Promise<string | null> {
     const list: any[] = accResponse[1].list;
     const prefix = cleanEmail.split('@')[0];
 
-    const match = list.find((a) => {
-      const aEmail = (a.emailAddress || '').toLowerCase();
-      if (aEmail === cleanEmail) return true;
-      if (a.name?.toLowerCase() === prefix) return true;
-      if (a.aliases && typeof a.aliases === 'object') {
-        const aliasKeys = Object.keys(a.aliases).map((k) => k.toLowerCase());
-        if (aliasKeys.includes(cleanEmail)) return true;
-      }
-      return false;
-    });
+    // 1. Exact primary emailAddress match first
+    let match = list.find(
+      (a) => (a.emailAddress || '').toLowerCase() === cleanEmail
+    );
+
+    // 2. Exact alias match second
+    if (!match) {
+      match = list.find((a) => {
+        if (a.aliases && typeof a.aliases === 'object') {
+          const aliasKeys = Object.keys(a.aliases).map((k) => k.toLowerCase());
+          if (aliasKeys.includes(cleanEmail)) return true;
+        }
+        return false;
+      });
+    }
+
+    // 3. Fallback to account name match only if no email/alias matched
+    if (!match) {
+      match = list.find(
+        (a) =>
+          a.name?.toLowerCase() === cleanEmail ||
+          (a.name?.toLowerCase() === prefix && !a.emailAddress)
+      );
+    }
 
     if (match && match.id) {
       accountIdCache.set(cleanEmail, { id: match.id, cachedAt: Date.now() });
@@ -224,7 +239,10 @@ export async function GET(req: NextRequest) {
         to: toAddresses,
         cc: ccAddresses,
         bcc: bccAddresses,
-        deliveredTo: session.email,
+        deliveredTo:
+          folder === 'sent'
+            ? toAddresses[0]?.email || session.email
+            : session.email,
         aliasBadge: null,
         subject: e.subject || '(No Subject)',
         snippet: (e.preview || bodyText || '').slice(0, 140),
@@ -340,6 +358,258 @@ export async function PATCH(req: NextRequest) {
   } catch (err: any) {
     console.error('[PATCH /api/mail/emails] Error:', err);
     return NextResponse.json({ ok: false, error: err?.message || 'Update failed' }, { status: 500 });
+  }
+}
+
+/**
+ * POST /api/mail/emails
+ * Creates an email in the user's Sent mailbox and submits it for delivery via Stalwart JMAP
+ * (Email/set + EmailSubmission/set).
+ */
+export async function POST(req: NextRequest) {
+  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const session = verifySessionToken(token);
+  if (!session) {
+    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json().catch(() => ({}));
+    const rawTo: string[] = Array.isArray(body.to) ? body.to : [];
+    const rawCc: string[] = Array.isArray(body.cc) ? body.cc : [];
+    const rawBcc: string[] = Array.isArray(body.bcc) ? body.bcc : [];
+
+    const cleanTo = Array.from(
+      new Set(
+        rawTo
+          .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+          .filter((e) => e.includes('@'))
+      )
+    );
+    const cleanCc = Array.from(
+      new Set(
+        rawCc
+          .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+          .filter((e) => e.includes('@'))
+      )
+    );
+    const cleanBcc = Array.from(
+      new Set(
+        rawBcc
+          .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+          .filter((e) => e.includes('@'))
+      )
+    );
+
+    if (cleanTo.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: 'At least one valid recipient email address is required.' },
+        { status: 400 }
+      );
+    }
+
+    const allowedSenders = new Set([
+      session.email.toLowerCase(),
+      ...(session.aliases || []).map((a) => a.toLowerCase()),
+    ]);
+    const requestedFrom =
+      typeof body.fromEmail === 'string' ? body.fromEmail.trim().toLowerCase() : '';
+    const senderEmail =
+      requestedFrom && allowedSenders.has(requestedFrom)
+        ? requestedFrom
+        : session.email.toLowerCase();
+    const senderName =
+      (typeof body.fromName === 'string' && body.fromName.trim()) ||
+      session.displayName ||
+      senderEmail.split('@')[0];
+
+    const finalSubject =
+      typeof body.subject === 'string' && body.subject.trim()
+        ? body.subject.trim()
+        : '(No Subject)';
+    const finalText = typeof body.bodyText === 'string' ? body.bodyText : '';
+    const finalHtml =
+      typeof body.bodyHtml === 'string' && body.bodyHtml.trim()
+        ? body.bodyHtml
+        : `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a; white-space: pre-wrap;">${escapeHtml(
+            finalText
+          )}</div>`;
+
+    const accountId = await resolveStalwartAccountId(session.email);
+    if (!accountId) {
+      return NextResponse.json(
+        { ok: false, error: `Mailbox (${session.email}) not found on mail server.` },
+        { status: 404 }
+      );
+    }
+
+    // 1. Discover the user's Sent mailbox ID and JMAP Identity ID on Stalwart
+    const metaResponses = await callStalwartJmap([
+      ['Mailbox/get', { accountId, ids: null }, 'mb'],
+      ['Identity/get', { accountId, ids: null }, 'id'],
+    ]);
+
+    const mbList: any[] =
+      metaResponses.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1]?.list || [];
+    const idList: any[] =
+      metaResponses.find((r: any) => r[0] === 'Identity/get' && r[2] === 'id')?.[1]?.list || [];
+
+    const sentMb =
+      mbList.find((m) => (m.role || '').toLowerCase() === 'sent') ||
+      mbList.find((m) => (m.name || '').toLowerCase().includes('sent')) ||
+      mbList.find((m) => (m.role || '').toLowerCase() === 'inbox') ||
+      mbList[0];
+
+    const sentMailboxId = sentMb?.id || 'e';
+
+    let matchedIdentity = idList.find(
+      (i) => (i.email || '').toLowerCase() === senderEmail
+    );
+
+    // If sending as an authorized alias that doesn't yet have a JMAP Identity object, create one
+    if (!matchedIdentity && senderEmail) {
+      try {
+        const createIdRes = await callStalwartJmap([
+          [
+            'Identity/set',
+            {
+              accountId,
+              create: {
+                newId: {
+                  name: senderName,
+                  email: senderEmail,
+                },
+              },
+            },
+            'cid',
+          ],
+        ]);
+        const createdIdObj = createIdRes.find(
+          (r: any) => r[0] === 'Identity/set' && r[2] === 'cid'
+        )?.[1]?.created?.newId;
+        if (createdIdObj?.id) {
+          matchedIdentity = { id: createdIdObj.id, email: senderEmail, name: senderName };
+        }
+      } catch {
+        // Fallback to primary identity if Identity/set fails
+      }
+    }
+
+    const identityId = matchedIdentity?.id || idList[0]?.id || 'b';
+
+    const toObjs = cleanTo.map((email) => ({ name: email.split('@')[0], email }));
+    const ccObjs =
+      cleanCc.length > 0
+        ? cleanCc.map((email) => ({ name: email.split('@')[0], email }))
+        : undefined;
+    const bccObjs =
+      cleanBcc.length > 0
+        ? cleanBcc.map((email) => ({ name: email.split('@')[0], email }))
+        : undefined;
+    const allRecipients = Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc]));
+
+    // 2. Create the message in Sent Items and submit via JMAP EmailSubmission/set
+    const submitResponses = await callStalwartJmap([
+      [
+        'Email/set',
+        {
+          accountId,
+          create: {
+            msg1: {
+              mailboxIds: { [sentMailboxId]: true },
+              keywords: { $seen: true },
+              from: [{ name: senderName, email: senderEmail }],
+              to: toObjs,
+              ...(ccObjs ? { cc: ccObjs } : {}),
+              ...(bccObjs ? { bcc: bccObjs } : {}),
+              subject: finalSubject,
+              bodyValues: {
+                text: { value: finalText },
+                html: { value: finalHtml },
+              },
+              textBody: [{ partId: 'text', type: 'text/plain' }],
+              htmlBody: [{ partId: 'html', type: 'text/html' }],
+            },
+          },
+        },
+        'c1',
+      ],
+      [
+        'EmailSubmission/set',
+        {
+          accountId,
+          create: {
+            sub1: {
+              emailId: '#msg1',
+              identityId,
+              envelope: {
+                mailFrom: { email: senderEmail, parameters: null },
+                rcptTo: allRecipients.map((email) => ({ email, parameters: null })),
+              },
+            },
+          },
+        },
+        's1',
+      ],
+    ]);
+
+    const emailSetEntry = submitResponses.find((r: any) => r[2] === 'c1');
+    if (!emailSetEntry || emailSetEntry[0] === 'error') {
+      const desc =
+        emailSetEntry?.[1]?.description || 'Failed to create message on mail server.';
+      return NextResponse.json({ ok: false, error: desc }, { status: 502 });
+    }
+
+    const notCreatedMsg = emailSetEntry[1]?.notCreated?.msg1;
+    if (notCreatedMsg) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: notCreatedMsg.description || `Email creation rejected (${notCreatedMsg.type})`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const subSetEntry = submitResponses.find((r: any) => r[2] === 's1');
+    if (!subSetEntry || subSetEntry[0] === 'error') {
+      const desc =
+        subSetEntry?.[1]?.description || 'Failed to submit message for outbound delivery.';
+      return NextResponse.json({ ok: false, error: desc }, { status: 502 });
+    }
+
+    const notCreatedSub = subSetEntry[1]?.notCreated?.sub1;
+    if (notCreatedSub) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            notCreatedSub.description || `Outbound submission rejected (${notCreatedSub.type})`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const createdMsg = emailSetEntry[1]?.created?.msg1 || {};
+    const createdSub = subSetEntry[1]?.created?.sub1 || {};
+
+    return NextResponse.json({
+      ok: true,
+      emailId: createdMsg.id,
+      threadId: createdMsg.threadId || createdMsg.id,
+      submissionId: createdSub.id,
+      smtpMessage: `250 2.0.0 OK — Delivered to Stalwart outbound queue (${allRecipients.join(', ')})`,
+    });
+  } catch (err: any) {
+    console.error('[POST /api/mail/emails] Error:', err);
+    return NextResponse.json(
+      { ok: false, error: err?.message || 'Failed to send email' },
+      { status: 500 }
+    );
   }
 }
 

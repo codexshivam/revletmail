@@ -49,6 +49,7 @@ export function FloatingComposeModal() {
   const [bccInput, setBccInput] = useState('');
   const [attachments, setAttachments] = useState<JmapAttachment[]>([]);
   const [showDirectorySuggestions, setShowDirectorySuggestions] = useState(false);
+  const [isSending, setIsSending] = useState(false);
 
   const selectedIdentity = useMemo(() => {
     return (
@@ -125,11 +126,14 @@ export function FloatingComposeModal() {
     });
   };
 
-  const handleSend = () => {
-    const finalTo = [...composeState.to];
-    if (recipientInput.trim().includes('@')) {
-      finalTo.push(recipientInput.trim().toLowerCase());
-    }
+  const handleSend = async () => {
+    if (isSending) return;
+
+    const extraTo = recipientInput
+      .split(/[,;\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.includes('@'));
+    const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
 
     if (finalTo.length === 0) {
       toast({
@@ -141,43 +145,48 @@ export function FloatingComposeModal() {
     }
 
     const ccList = ccInput
-      .split(',')
+      .split(/[,;\s]+/)
       .map((s) => s.trim().toLowerCase())
       .filter((s) => s.includes('@'));
     const bccList = bccInput
-      .split(',')
+      .split(/[,;\s]+/)
       .map((s) => s.trim().toLowerCase())
       .filter((s) => s.includes('@'));
 
-    const result = sendOutboundEmail({
-      fromIdentityId: selectedIdentity.id,
-      to: finalTo,
-      cc: ccList,
-      bcc: bccList,
-      subject: composeState.subject || '(No Subject)',
-      bodyText: composeState.bodyText,
-      attachments,
-    });
-
-    if (!result.ok) {
-      toast({
-        title: 'Message could not be sent',
-        description: result.smtpMessage,
-        variant: 'destructive',
+    setIsSending(true);
+    try {
+      const result = await sendOutboundEmail({
+        fromIdentityId: selectedIdentity.id,
+        to: finalTo,
+        cc: ccList,
+        bcc: bccList,
+        subject: composeState.subject || '(No Subject)',
+        bodyText: composeState.bodyText,
+        attachments,
       });
-      return;
+
+      if (!result.ok) {
+        toast({
+          title: 'Message could not be sent',
+          description: result.smtpMessage,
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      toast({
+        title: 'Message sent',
+        description: `Sent from ${selectedIdentity.email} to ${finalTo.join(', ')}`,
+      });
+
+      setRecipientInput('');
+      setCcInput('');
+      setBccInput('');
+      setAttachments([]);
+      closeCompose();
+    } finally {
+      setIsSending(false);
     }
-
-    toast({
-      title: 'Message sent',
-      description: `Sent from ${selectedIdentity.email}`,
-    });
-
-    setRecipientInput('');
-    setCcInput('');
-    setBccInput('');
-    setAttachments([]);
-    closeCompose();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -487,11 +496,12 @@ export function FloatingComposeModal() {
             <div className="flex items-center gap-2">
               <Button
                 type="button"
+                disabled={isSending}
                 onClick={handleSend}
-                className="h-8 px-4 bg-zinc-900 hover:bg-black text-white font-medium text-xs gap-1.5 shadow-xs"
+                className="h-8 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 shadow-xs"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Send</span>
+                <span>{isSending ? 'Sending...' : 'Send'}</span>
               </Button>
               <Button
                 type="button"

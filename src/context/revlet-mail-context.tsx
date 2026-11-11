@@ -155,7 +155,7 @@ interface RevletMailContextValue {
     subject: string;
     bodyText: string;
     attachments?: JmapAttachment[];
-  }) => { ok: boolean; smtpMessage: string };
+  }) => Promise<{ ok: boolean; smtpMessage: string }>;
   simulateInboundEmail: (input: {
     fromName: string;
     fromEmail: string;
@@ -504,10 +504,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     purgeReports,
   ]);
 
-  const activeOrg = useMemo(
-    () => organizations.find((o) => o.id === activeOrgId) || organizations[0],
-    [organizations, activeOrgId]
-  );
+  const activeOrg = useMemo(() => {
+    if (currentUser) {
+      const userOrg = organizations.find((o) => o.id === currentUser.orgId);
+      if (userOrg) return userOrg;
+    }
+    return organizations.find((o) => o.id === activeOrgId) || organizations[0];
+  }, [organizations, activeOrgId, currentUser]);
 
   const orgDomains = useMemo(
     () => domains.filter((d) => d.org_id === activeOrg.id),
@@ -520,9 +523,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   );
 
   const activeMailbox = useMemo(() => {
+    if (currentUser) {
+      const userMb = mailboxes.find(
+        (m) =>
+          m.id === currentUser.userId ||
+          m.primary_email.toLowerCase() === currentUser.email.toLowerCase()
+      );
+      if (userMb) return userMb;
+    }
     const found = orgMailboxes.find((m) => m.id === activeMailboxId);
     return found || orgMailboxes[0] || mailboxes[0];
-  }, [orgMailboxes, activeMailboxId, mailboxes]);
+  }, [orgMailboxes, activeMailboxId, mailboxes, currentUser]);
 
   const orgEmailAliases = useMemo(
     () => emailAliases.filter((a) => a.org_id === activeOrg.id),
@@ -567,6 +578,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       .filter((e) => {
         // Direct mailbox ownership
         if (e.mailboxId === activeMailbox.id) return true;
+        // Sent from primary or alias
+        const fromLower = (e.from?.email || '').toLowerCase();
+        if (fromLower === primaryLower || aliasSet.has(fromLower)) {
+          return true;
+        }
         // Exact deliveredTo address matches primary or alias
         const deliveredLower = (e.deliveredTo || '').toLowerCase();
         if (deliveredLower === primaryLower || aliasSet.has(deliveredLower)) {
@@ -1173,9 +1189,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     []
   );
 
-  // Outbound Email Submission via Quota & Alias Verification Proxy
+  // Outbound Email Submission via Quota & Alias Verification Proxy + Stalwart JMAP Submission
   const sendOutboundEmail = useCallback(
-    (input: {
+    async (input: {
       fromIdentityId: string;
       to: string[];
       cc?: string[];
@@ -1183,10 +1199,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       subject: string;
       bodyText: string;
       attachments?: JmapAttachment[];
-    }) => {
+    }): Promise<{ ok: boolean; smtpMessage: string }> => {
       const selectedIdentity =
         sortedJmapIdentities.find((id) => id.id === input.fromIdentityId) ||
-        sortedJmapIdentities[0];
+        sortedJmapIdentities[0] || {
+          id: 'id-primary',
+          name: currentUser?.displayName || activeMailbox.display_name,
+          email: currentUser?.email || activeMailbox.primary_email,
+          isPrimary: true,
+          htmlSignature: '',
+        };
 
       const relayResult = OutboundQuotaProxyService.verifyAndRelayOutbound({
         org: activeOrg,
@@ -1209,6 +1231,56 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         };
       }
 
+      const hasSig = Boolean(
+        selectedIdentity.htmlSignature && selectedIdentity.htmlSignature.trim()
+      );
+      const composedBodyHtml = `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0F172A; white-space: pre-wrap;">${input.bodyText}</div>${
+        hasSig
+          ? `<hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 16px 0;"/>${selectedIdentity.htmlSignature}`
+          : ''
+      }`;
+
+      let serverEmailId = `msg-sent-${Date.now()}`;
+      let serverThreadId = `thr-sent-${Date.now()}`;
+      let serverSmtpMessage = relayResult.smtpMessage;
+
+      // Transmit message through Stalwart JMAP Submission when authenticated
+      if (currentUser) {
+        try {
+          const res = await fetch('/api/mail/emails', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fromEmail: selectedIdentity.email,
+              fromName: selectedIdentity.name,
+              to: input.to,
+              cc: input.cc || [],
+              bcc: input.bcc || [],
+              subject: input.subject || '(No Subject)',
+              bodyText: input.bodyText,
+              bodyHtml: composedBodyHtml,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            return {
+              ok: false,
+              smtpMessage:
+                data.error || 'Failed to submit message to Stalwart Mail Server.',
+            };
+          }
+          if (data.emailId) serverEmailId = data.emailId;
+          if (data.threadId) serverThreadId = data.threadId;
+          if (data.smtpMessage) serverSmtpMessage = data.smtpMessage;
+        } catch (err: any) {
+          return {
+            ok: false,
+            smtpMessage:
+              err?.message || 'Network error while connecting to mail server.',
+          };
+        }
+      }
+
       // Update Redis-mirrored daily & monthly outbound quota counters on the org
       setOrganizations((prev) =>
         prev.map((o) =>
@@ -1223,8 +1295,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       );
 
       const newSentMessage: JmapEmail = {
-        id: `msg-sent-${Date.now()}`,
-        threadId: `thr-sent-${Date.now()}`,
+        id: serverEmailId,
+        threadId: serverThreadId,
         mailboxId: activeMailbox.id,
         orgId: activeOrg.id,
         folder: 'sent',
@@ -1245,7 +1317,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         subject: input.subject || '(No Subject)',
         snippet: input.bodyText.slice(0, 140),
         bodyText: input.bodyText,
-        bodyHtml: `<div style="font-family: Inter, sans-serif; font-size: 14px; color: #0F172A; white-space: pre-wrap;">${input.bodyText}</div><hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 16px 0;"/>${selectedIdentity.htmlSignature}`,
+        bodyHtml: composedBodyHtml,
         receivedAt: new Date().toISOString(),
         isUnread: false,
         isFlagged: false,
@@ -1260,7 +1332,14 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         },
       };
 
-      setEmails((prev) => [newSentMessage, ...prev]);
+      setEmails((prev) => {
+        const filtered = prev.filter((e) => e.id !== newSentMessage.id);
+        return [newSentMessage, ...filtered];
+      });
+
+      if (currentUser) {
+        fetchLiveEmails();
+      }
 
       // If recipient is an internal alias, group list, plus-address, or catch-all in our org, also deliver inbound copy!
       input.to.forEach((recipientRaw) => {
@@ -1296,16 +1375,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
       return {
         ok: true,
-        smtpMessage: relayResult.smtpMessage,
+        smtpMessage: serverSmtpMessage,
       };
     },
     [
       sortedJmapIdentities,
+      currentUser,
       activeOrg,
       activeMailbox,
       activeMailboxAliases,
       orgGroupAliases,
       orgMailboxes,
+      fetchLiveEmails,
     ]
   );
 
