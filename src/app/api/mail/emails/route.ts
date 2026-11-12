@@ -165,12 +165,13 @@ export async function GET(req: NextRequest) {
     const mailboxRoleMap = new Map<string, JmapFolderRole>();
     for (const mb of mailboxes) {
       const role = (mb.role || '').toLowerCase();
-      if (role === 'inbox') mailboxRoleMap.set(mb.id, 'inbox');
-      else if (role === 'sent') mailboxRoleMap.set(mb.id, 'sent');
-      else if (role === 'drafts') mailboxRoleMap.set(mb.id, 'drafts');
-      else if (role === 'trash') mailboxRoleMap.set(mb.id, 'trash');
-      else if (role === 'junk') mailboxRoleMap.set(mb.id, 'spam');
-      else if (role === 'archive') mailboxRoleMap.set(mb.id, 'archive');
+      const name = (mb.name || '').toLowerCase();
+      if (role === 'inbox' || name === 'inbox') mailboxRoleMap.set(mb.id, 'inbox');
+      else if (role === 'sent' || name === 'sent' || name.includes('sent')) mailboxRoleMap.set(mb.id, 'sent');
+      else if (role === 'drafts' || name === 'drafts' || name.includes('draft')) mailboxRoleMap.set(mb.id, 'drafts');
+      else if (role === 'trash' || name === 'trash' || name.includes('deleted')) mailboxRoleMap.set(mb.id, 'trash');
+      else if (role === 'junk' || role === 'spam' || name === 'junk' || name.includes('junk') || name.includes('spam')) mailboxRoleMap.set(mb.id, 'spam');
+      else if (role === 'archive' || name === 'archive' || name.includes('archive')) mailboxRoleMap.set(mb.id, 'archive');
       else mailboxRoleMap.set(mb.id, 'inbox');
     }
 
@@ -278,6 +279,7 @@ export async function GET(req: NextRequest) {
 /**
  * PATCH /api/mail/emails
  * Mutates email state (star, read/unread, move to folder) via Stalwart JMAP Email/set.
+ * Supports single emailId or batch emailIds.
  */
 export async function PATCH(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -292,14 +294,35 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json().catch(() => ({}));
-    const { emailId, action } = body;
-    if (!emailId || typeof emailId !== 'string') {
-      return NextResponse.json({ ok: false, error: 'Missing emailId' }, { status: 400 });
+    const rawIds = Array.isArray(body.emailIds)
+      ? body.emailIds
+      : body.emailId
+      ? [body.emailId]
+      : [];
+    const emailIds = rawIds.filter((id: unknown): id is string => typeof id === 'string' && Boolean(id));
+
+    if (emailIds.length === 0) {
+      return NextResponse.json({ ok: false, error: 'Missing emailId or emailIds' }, { status: 400 });
     }
 
+    const { action } = body;
     const accountId = await resolveStalwartAccountId(session.email);
     if (!accountId) {
       return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
+    }
+
+    if (action === 'destroy') {
+      await callStalwartJmap([
+        [
+          'Email/set',
+          {
+            accountId,
+            destroy: emailIds,
+          },
+          '0',
+        ],
+      ]);
+      return NextResponse.json({ ok: true });
     }
 
     const updatePatch: Record<string, unknown> = {};
@@ -316,45 +339,102 @@ export async function PATCH(req: NextRequest) {
       // Find mailbox id for target role/name in Stalwart
       const mbRes = await callStalwartJmap([['Mailbox/get', { accountId, ids: null }, 'mb']]);
       const mbList: any[] = mbRes.find((r: any) => r[0] === 'Mailbox/get')?.[1]?.list || [];
-      const targetRole = String(body.folder).toLowerCase();
-      const targetMb = mbList.find(
-        (m) =>
-          (m.role && m.role.toLowerCase() === targetRole) ||
-          (m.name && m.name.toLowerCase() === targetRole)
-      );
-      if (targetMb) {
-        updatePatch['mailboxIds'] = { [targetMb.id]: true };
+      const targetFolder = String(body.folder).toLowerCase();
+
+      let targetMb: any = null;
+      if (targetFolder === 'spam' || targetFolder === 'junk') {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && (m.role.toLowerCase() === 'junk' || m.role.toLowerCase() === 'spam')) ||
+            (m.name && (m.name.toLowerCase().includes('junk') || m.name.toLowerCase().includes('spam')))
+        );
+        updatePatch['keywords/$junk'] = true;
+        updatePatch['keywords/$notjunk'] = null;
+      } else if (targetFolder === 'inbox') {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && m.role.toLowerCase() === 'inbox') ||
+            (m.name && m.name.toLowerCase() === 'inbox')
+        );
+        updatePatch['keywords/$junk'] = null;
+        updatePatch['keywords/$notjunk'] = true;
+      } else if (targetFolder === 'archive') {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && m.role.toLowerCase() === 'archive') ||
+            (m.name && m.name.toLowerCase().includes('archive'))
+        );
+        if (!targetMb) {
+          // Provision Archive mailbox on the fly in Stalwart if it does not exist
+          const createMbRes = await callStalwartJmap([
+            [
+              'Mailbox/set',
+              {
+                accountId,
+                create: {
+                  arch: { name: 'Archive', role: 'archive' },
+                },
+              },
+              'mset',
+            ],
+          ]);
+          const createdArch = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.arch;
+          if (createdArch?.id) {
+            targetMb = { id: createdArch.id };
+          }
+        }
+      } else if (targetFolder === 'trash') {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && m.role.toLowerCase() === 'trash') ||
+            (m.name && (m.name.toLowerCase().includes('deleted') || m.name.toLowerCase().includes('trash')))
+        );
+      } else if (targetFolder === 'drafts') {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && m.role.toLowerCase() === 'drafts') ||
+            (m.name && m.name.toLowerCase().includes('draft'))
+        );
+      } else if (targetFolder === 'sent') {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && m.role.toLowerCase() === 'sent') ||
+            (m.name && m.name.toLowerCase().includes('sent'))
+        );
+      } else {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && m.role.toLowerCase() === targetFolder) ||
+            (m.name && m.name.toLowerCase() === targetFolder)
+        );
       }
-    } else if (action === 'destroy') {
-      await callStalwartJmap([
-        [
-          'Email/set',
-          {
-            accountId,
-            destroy: [emailId],
-          },
-          '0',
-        ],
-      ]);
-      return NextResponse.json({ ok: true });
+
+      if (targetMb && targetMb.id) {
+        updatePatch['mailboxIds'] = { [targetMb.id]: true };
+      } else {
+        console.warn(`[PATCH /api/mail/emails] Target mailbox for folder "${targetFolder}" not resolved.`);
+      }
     }
 
     if (Object.keys(updatePatch).length > 0) {
+      const updateMap: Record<string, Record<string, unknown>> = {};
+      for (const id of emailIds) {
+        updateMap[id] = updatePatch;
+      }
+
       await callStalwartJmap([
         [
           'Email/set',
           {
             accountId,
-            update: {
-              [emailId]: updatePatch,
-            },
+            update: updateMap,
           },
           '0',
         ],
       ]);
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, count: emailIds.length });
   } catch (err: any) {
     console.error('[PATCH /api/mail/emails] Error:', err);
     return NextResponse.json({ ok: false, error: err?.message || 'Update failed' }, { status: 500 });
@@ -659,6 +739,17 @@ export async function POST(req: NextRequest) {
         } catch {
           // Ignore transient status check errors
         }
+      }
+    }
+
+    // 4. If sending was initiated from a saved draft, clean up the draft from Stalwart
+    if (typeof body.draftId === 'string' && body.draftId.trim()) {
+      try {
+        await callStalwartJmap([
+          ['Email/set', { accountId, destroy: [body.draftId.trim()] }, 'delDraft'],
+        ]);
+      } catch (err) {
+        console.warn('[POST /api/mail/emails] Failed to destroy draft after sending:', err);
       }
     }
 

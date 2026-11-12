@@ -38,6 +38,7 @@ const STORAGE_KEY = 'revletmail_platform_state_v1';
 
 interface ComposePrefill {
   isOpen: boolean;
+  draftId?: string | null;
   fromIdentityId?: string;
   to: string[];
   cc: string[];
@@ -164,10 +165,21 @@ interface RevletMailContextValue {
     bodyText: string;
   }) => { ok: boolean; routedDescription: string };
 
-  // Compose Modal State (including Smart Reply-From Matching)
+  // Compose Modal State (including Smart Reply-From Matching & Drafts)
   composeState: ComposePrefill;
   openComposeNew: (defaultFromIdentityId?: string, prefillTo?: string) => void;
   openSmartReply: (email: JmapEmail) => void;
+  openComposeDraft: (draftEmail: JmapEmail) => void;
+  saveDraft: (draft: {
+    draftId?: string | null;
+    to: string[];
+    cc?: string[];
+    bcc?: string[];
+    subject: string;
+    bodyText: string;
+    fromIdentityId?: string;
+  }) => Promise<{ ok: boolean; draftId?: string }>;
+  discardDraft: (draftId: string) => Promise<{ ok: boolean }>;
   closeCompose: () => void;
   updateComposeState: (updates: Partial<ComposePrefill>) => void;
 
@@ -206,6 +218,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const [composeState, setComposeState] = useState<ComposePrefill>({
     isOpen: false,
+    draftId: null,
     to: [],
     cc: [],
     bcc: [],
@@ -214,20 +227,90 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     autoMatchedAlias: null,
   });
 
+  // Track pending optimistic user mutations (flags, folder) with a short TTL
+  // so background polling never overwrites in-flight user actions.
+  const pendingMutationsRef = React.useRef<
+    Map<
+      string,
+      {
+        isFlagged?: boolean;
+        isUnread?: boolean;
+        folder?: JmapFolderRole;
+        timestamp: number;
+      }
+    >
+  >(new Map());
+
   const fetchLiveEmails = useCallback(async () => {
     try {
       const res = await fetch('/api/mail/emails');
       if (!res.ok) return;
       const data = await res.json();
       if (data.ok && Array.isArray(data.emails)) {
+        const now = Date.now();
+        // Merge server response with any recent local pending user mutations
+        const mergedLive: JmapEmail[] = data.emails.map((e: JmapEmail) => {
+          const pending = pendingMutationsRef.current.get(e.id);
+          if (!pending) return e;
+
+          // Discard mutation if older than 15s
+          if (now - pending.timestamp > 15000) {
+            pendingMutationsRef.current.delete(e.id);
+            return e;
+          }
+
+          let stillPending = false;
+          let nextFlagged = e.isFlagged;
+          let nextUnread = e.isUnread;
+          let nextFolder = e.folder;
+
+          if (pending.isFlagged !== undefined) {
+            if (pending.isFlagged === e.isFlagged) {
+              pending.isFlagged = undefined;
+            } else {
+              nextFlagged = pending.isFlagged;
+              stillPending = true;
+            }
+          }
+
+          if (pending.isUnread !== undefined) {
+            if (pending.isUnread === e.isUnread) {
+              pending.isUnread = undefined;
+            } else {
+              nextUnread = pending.isUnread;
+              stillPending = true;
+            }
+          }
+
+          if (pending.folder !== undefined) {
+            if (pending.folder === e.folder) {
+              pending.folder = undefined;
+            } else {
+              nextFolder = pending.folder;
+              stillPending = true;
+            }
+          }
+
+          if (!stillPending) {
+            pendingMutationsRef.current.delete(e.id);
+          }
+
+          return {
+            ...e,
+            isFlagged: nextFlagged,
+            isUnread: nextUnread,
+            folder: nextFolder,
+          };
+        });
+
         setEmails((prev) => {
-          const liveIds = new Set(data.emails.map((e: JmapEmail) => e.id));
+          const liveIds = new Set(mergedLive.map((e: JmapEmail) => e.id));
           const preserved = prev.filter(
             (p) =>
               !liveIds.has(p.id) &&
               (p.id.startsWith('msg-welcome-') || p.id.startsWith('msg-policy-'))
           );
-          return [...data.emails, ...preserved];
+          return [...mergedLive, ...preserved];
         });
       }
     } catch (err) {
@@ -1103,90 +1186,163 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [groupAliases, activeOrg.id, appendStalwartLog]
   );
 
-  // JMAP Email Optimistic Actions
-  const toggleEmailStar = useCallback((emailId: string) => {
-    let nextFlagged = false;
-    setEmails((prev) =>
-      prev.map((e) => {
-        if (e.id === emailId) {
-          nextFlagged = !e.isFlagged;
-          return { ...e, isFlagged: nextFlagged };
-        }
-        return e;
-      })
-    );
-    fetch('/api/mail/emails', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ emailId, action: nextFlagged ? 'star' : 'unstar' }),
-    }).catch(() => {});
-  }, []);
-
-  const toggleEmailRead = useCallback((emailId: string, forceRead?: boolean) => {
-    let targetUnread = false;
-    setEmails((prev) =>
-      prev.map((e) => {
-        if (e.id === emailId) {
-          targetUnread = forceRead !== undefined ? !forceRead : !e.isUnread;
-          return { ...e, isUnread: targetUnread };
-        }
-        return e;
-      })
-    );
-    fetch('/api/mail/emails', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ emailId, action: targetUnread ? 'unread' : 'read' }),
-    }).catch(() => {});
-  }, []);
-
-  const moveEmailToFolder = useCallback(
-    (emailId: string, folder: JmapFolderRole) => {
-      setEmails((prev) =>
-        prev.map((e) => (e.id === emailId ? { ...e, folder } : e))
-      );
-      fetch('/api/mail/emails', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ emailId, action: 'move', folder }),
-      }).catch(() => {});
-    },
-    []
-  );
-
-  const batchActionEmails = useCallback(
-    (
-      emailIds: string[],
-      action: 'archive' | 'delete' | 'read' | 'unread' | 'star'
-    ) => {
-      const idSet = new Set(emailIds);
+  // JMAP Email Optimistic Actions with Pending State Protection
+  const toggleEmailStar = useCallback(
+    async (emailId: string) => {
+      let nextFlagged = false;
       setEmails((prev) =>
         prev.map((e) => {
-          if (!idSet.has(e.id)) return e;
-          if (action === 'archive') return { ...e, folder: 'archive' };
-          if (action === 'delete') return { ...e, folder: 'trash' };
-          if (action === 'read') return { ...e, isUnread: false };
-          if (action === 'unread') return { ...e, isUnread: true };
-          if (action === 'star') return { ...e, isFlagged: true };
+          if (e.id === emailId) {
+            nextFlagged = !e.isFlagged;
+            return { ...e, isFlagged: nextFlagged };
+          }
           return e;
         })
       );
 
-      for (const emailId of emailIds) {
+      const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
+      pendingMutationsRef.current.set(emailId, {
+        ...existing,
+        isFlagged: nextFlagged,
+        timestamp: Date.now(),
+      });
+
+      try {
+        await fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailId, action: nextFlagged ? 'star' : 'unstar' }),
+        });
+      } catch (err) {
+        console.warn('[toggleEmailStar] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    },
+    [fetchLiveEmails]
+  );
+
+  const toggleEmailRead = useCallback(
+    async (emailId: string, forceRead?: boolean) => {
+      let targetUnread = false;
+      setEmails((prev) =>
+        prev.map((e) => {
+          if (e.id === emailId) {
+            targetUnread = forceRead !== undefined ? !forceRead : !e.isUnread;
+            return { ...e, isUnread: targetUnread };
+          }
+          return e;
+        })
+      );
+
+      const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
+      pendingMutationsRef.current.set(emailId, {
+        ...existing,
+        isUnread: targetUnread,
+        timestamp: Date.now(),
+      });
+
+      try {
+        await fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailId, action: targetUnread ? 'unread' : 'read' }),
+        });
+      } catch (err) {
+        console.warn('[toggleEmailRead] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    },
+    [fetchLiveEmails]
+  );
+
+  const moveEmailToFolder = useCallback(
+    async (emailId: string, folder: JmapFolderRole) => {
+      setEmails((prev) =>
+        prev.map((e) => (e.id === emailId ? { ...e, folder } : e))
+      );
+
+      const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
+      pendingMutationsRef.current.set(emailId, {
+        ...existing,
+        folder,
+        timestamp: Date.now(),
+      });
+
+      try {
+        await fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailId, action: 'move', folder }),
+        });
+      } catch (err) {
+        console.warn('[moveEmailToFolder] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    },
+    [fetchLiveEmails]
+  );
+
+  const batchActionEmails = useCallback(
+    async (
+      emailIds: string[],
+      action: 'archive' | 'delete' | 'read' | 'unread' | 'star'
+    ) => {
+      if (!emailIds.length) return;
+      const idSet = new Set(emailIds);
+      const targetFolder: JmapFolderRole | undefined =
+        action === 'archive' ? 'archive' : action === 'delete' ? 'trash' : undefined;
+      const targetUnread: boolean | undefined =
+        action === 'read' ? false : action === 'unread' ? true : undefined;
+      const targetFlagged: boolean | undefined =
+        action === 'star' ? true : undefined;
+
+      setEmails((prev) =>
+        prev.map((e) => {
+          if (!idSet.has(e.id)) return e;
+          return {
+            ...e,
+            ...(targetFolder ? { folder: targetFolder } : {}),
+            ...(targetUnread !== undefined ? { isUnread: targetUnread } : {}),
+            ...(targetFlagged !== undefined ? { isFlagged: targetFlagged } : {}),
+          };
+        })
+      );
+
+      const now = Date.now();
+      for (const id of emailIds) {
+        const existing = pendingMutationsRef.current.get(id) || { timestamp: now };
+        pendingMutationsRef.current.set(id, {
+          ...existing,
+          ...(targetFolder ? { folder: targetFolder } : {}),
+          ...(targetUnread !== undefined ? { isUnread: targetUnread } : {}),
+          ...(targetFlagged !== undefined ? { isFlagged: targetFlagged } : {}),
+          timestamp: now,
+        });
+      }
+
+      try {
         const patchBody =
           action === 'archive'
-            ? { emailId, action: 'move', folder: 'archive' }
+            ? { emailIds, action: 'move', folder: 'archive' }
             : action === 'delete'
-            ? { emailId, action: 'move', folder: 'trash' }
-            : { emailId, action };
-        fetch('/api/mail/emails', {
+            ? { emailIds, action: 'move', folder: 'trash' }
+            : { emailIds, action };
+
+        await fetch('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(patchBody),
-        }).catch(() => {});
+        });
+      } catch (err) {
+        console.warn('[batchActionEmails] Error:', err);
+      } finally {
+        fetchLiveEmails();
       }
     },
-    []
+    [fetchLiveEmails]
   );
 
   // Outbound Email Submission via Quota & Alias Verification Proxy + Stalwart JMAP Submission
@@ -1259,6 +1415,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               subject: input.subject || '(No Subject)',
               bodyText: input.bodyText,
               bodyHtml: composedBodyHtml,
+              draftId: composeState.draftId || undefined,
             }),
           });
           const data = await res.json().catch(() => ({}));
@@ -1272,6 +1429,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           if (data.emailId) serverEmailId = data.emailId;
           if (data.threadId) serverThreadId = data.threadId;
           if (data.smtpMessage) serverSmtpMessage = data.smtpMessage;
+
+          // Clear draftId now that message was submitted
+          if (composeState.draftId) {
+            setComposeState((prev) => ({ ...prev, draftId: null }));
+          }
         } catch (err: any) {
           return {
             ok: false,
@@ -1661,6 +1823,90 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [sortedJmapIdentities]
   );
 
+  const openComposeDraft = useCallback(
+    (draftEmail: JmapEmail) => {
+      const matchedIdentity =
+        sortedJmapIdentities.find(
+          (i) => i.email.toLowerCase() === draftEmail.from.email.toLowerCase()
+        ) || sortedJmapIdentities[0];
+
+      setComposeState({
+        isOpen: true,
+        draftId: draftEmail.id,
+        fromIdentityId: matchedIdentity?.id,
+        to: (draftEmail.to || []).map((t) => t.email),
+        cc: (draftEmail.cc || []).map((c) => c.email),
+        bcc: (draftEmail.bcc || []).map((b) => b.email),
+        subject: draftEmail.subject === '(No Subject)' ? '' : draftEmail.subject,
+        bodyText: draftEmail.bodyText || '',
+        autoMatchedAlias: null,
+      });
+    },
+    [sortedJmapIdentities]
+  );
+
+  const saveDraft = useCallback(
+    async (draft: {
+      draftId?: string | null;
+      to: string[];
+      cc?: string[];
+      bcc?: string[];
+      subject: string;
+      bodyText: string;
+      fromIdentityId?: string;
+    }): Promise<{ ok: boolean; draftId?: string }> => {
+      const selectedId =
+        sortedJmapIdentities.find((id) => id.id === draft.fromIdentityId) ||
+        sortedJmapIdentities[0];
+
+      try {
+        const res = await fetch('/api/mail/drafts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            draftId: draft.draftId,
+            fromEmail: selectedId?.email,
+            fromName: selectedId?.name,
+            to: draft.to,
+            cc: draft.cc || [],
+            bcc: draft.bcc || [],
+            subject: draft.subject,
+            bodyText: draft.bodyText,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data.ok && data.draftId) {
+          setComposeState((prev) => ({ ...prev, draftId: data.draftId }));
+          fetchLiveEmails();
+          return { ok: true, draftId: data.draftId };
+        }
+        return { ok: false };
+      } catch (err) {
+        console.warn('[saveDraft] Error saving draft:', err);
+        return { ok: false };
+      }
+    },
+    [sortedJmapIdentities, fetchLiveEmails]
+  );
+
+  const discardDraft = useCallback(
+    async (draftId: string): Promise<{ ok: boolean }> => {
+      try {
+        setEmails((prev) => prev.filter((e) => e.id !== draftId));
+        await fetch('/api/mail/drafts', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ draftId }),
+        });
+        fetchLiveEmails();
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    },
+    [fetchLiveEmails]
+  );
+
   const closeCompose = useCallback(() => {
     setComposeState((prev) => ({ ...prev, isOpen: false }));
   }, []);
@@ -1797,6 +2043,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       composeState,
       openComposeNew,
       openSmartReply,
+      openComposeDraft,
+      saveDraft,
+      discardDraft,
       closeCompose,
       updateComposeState,
       stalwartSyncLogs,
@@ -1851,6 +2100,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       composeState,
       openComposeNew,
       openSmartReply,
+      openComposeDraft,
+      saveDraft,
+      discardDraft,
       closeCompose,
       updateComposeState,
       stalwartSyncLogs,

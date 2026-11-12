@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +24,8 @@ import {
   Users,
   FileText,
   Trash2,
+  Save,
+  Check,
 } from 'lucide-react';
 import { JmapAttachment } from '@/types/schema';
 import { cn } from '@/lib/utils';
@@ -38,6 +40,8 @@ export function FloatingComposeModal() {
     orgEmailAliases,
     orgGroupAliases,
     sendOutboundEmail,
+    saveDraft,
+    discardDraft,
   } = useRevletMail();
   const { toast } = useToast();
 
@@ -50,6 +54,32 @@ export function FloatingComposeModal() {
   const [attachments, setAttachments] = useState<JmapAttachment[]>([]);
   const [showDirectorySuggestions, setShowDirectorySuggestions] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+
+  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const latestDraftRef = useRef({
+    draftId: composeState.draftId,
+    subject: composeState.subject,
+    bodyText: composeState.bodyText,
+    to: composeState.to,
+    fromIdentityId: composeState.fromIdentityId,
+  });
+
+  useEffect(() => {
+    latestDraftRef.current = {
+      draftId: composeState.draftId,
+      subject: composeState.subject,
+      bodyText: composeState.bodyText,
+      to: composeState.to,
+      fromIdentityId: composeState.fromIdentityId,
+    };
+  }, [
+    composeState.draftId,
+    composeState.subject,
+    composeState.bodyText,
+    composeState.to,
+    composeState.fromIdentityId,
+  ]);
 
   const selectedIdentity = useMemo(() => {
     return (
@@ -57,6 +87,81 @@ export function FloatingComposeModal() {
       sortedJmapIdentities[0]
     );
   }, [sortedJmapIdentities, composeState.fromIdentityId]);
+
+  const triggerSaveDraft = useCallback(
+    async (isManual = false) => {
+      const cur = latestDraftRef.current;
+      const extraTo = recipientInput
+        .split(/[,;\s]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.includes('@'));
+      const combinedTo = Array.from(new Set([...cur.to, ...extraTo]));
+
+      // Only save if there is actually some content
+      const hasContent =
+        combinedTo.length > 0 ||
+        (cur.subject && cur.subject.trim()) ||
+        (cur.bodyText && cur.bodyText.trim());
+
+      if (!hasContent) return;
+
+      setDraftStatus('saving');
+      const res = await saveDraft({
+        draftId: cur.draftId,
+        fromIdentityId: cur.fromIdentityId,
+        to: combinedTo,
+        subject: cur.subject,
+        bodyText: cur.bodyText,
+      });
+
+      if (res.ok) {
+        setDraftStatus('saved');
+        if (isManual) {
+          toast({ title: 'Draft saved' });
+        }
+      } else {
+        setDraftStatus('idle');
+      }
+    },
+    [recipientInput, saveDraft, toast]
+  );
+
+  // Auto-save debounce (1800ms) on compose edits
+  useEffect(() => {
+    if (!composeState.isOpen) return;
+
+    const hasAnyContent =
+      composeState.to.length > 0 ||
+      recipientInput.trim().length > 0 ||
+      composeState.subject.trim().length > 0 ||
+      composeState.bodyText.trim().length > 0;
+
+    if (!hasAnyContent) {
+      setDraftStatus('idle');
+      return;
+    }
+
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+
+    debounceTimerRef.current = setTimeout(() => {
+      triggerSaveDraft(false);
+    }, 1800);
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [
+    composeState.isOpen,
+    composeState.subject,
+    composeState.bodyText,
+    composeState.to,
+    recipientInput,
+    triggerSaveDraft,
+  ]);
 
   const directorySuggestions = useMemo(() => {
     const q = recipientInput.trim().toLowerCase();
@@ -104,6 +209,39 @@ export function FloatingComposeModal() {
     updateComposeState({
       to: composeState.to.filter((t) => t !== email),
     });
+  };
+
+  const handleCloseModal = async () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    const cur = latestDraftRef.current;
+    const hasContent =
+      cur.to.length > 0 ||
+      recipientInput.trim().length > 0 ||
+      cur.subject.trim().length > 0 ||
+      cur.bodyText.trim().length > 0;
+
+    if (hasContent) {
+      await triggerSaveDraft(false);
+      toast({ title: 'Draft saved in Drafts' });
+    }
+    closeCompose();
+  };
+
+  const handleDiscardDraft = async () => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    if (composeState.draftId) {
+      await discardDraft(composeState.draftId);
+      toast({ title: 'Draft discarded' });
+    }
+    setRecipientInput('');
+    setCcInput('');
+    setBccInput('');
+    setAttachments([]);
+    closeCompose();
   };
 
   const handleAttachSampleFile = () => {
@@ -251,7 +389,7 @@ export function FloatingComposeModal() {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              closeCompose();
+              handleCloseModal();
             }}
             className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors"
             title="Close"
@@ -512,6 +650,40 @@ export function FloatingComposeModal() {
               >
                 <Paperclip className="w-3.5 h-3.5 text-zinc-500" />
                 <span>Attach file</span>
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => triggerSaveDraft(true)}
+                disabled={draftStatus === 'saving'}
+                className="h-8 px-2.5 text-xs text-zinc-600 hover:text-zinc-900 gap-1.5"
+                title="Save draft"
+              >
+                <Save className="w-3.5 h-3.5 text-zinc-500" />
+                <span className="hidden sm:inline">Save draft</span>
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {draftStatus === 'saving' && (
+                <span className="text-[11px] text-zinc-400 italic">Saving draft...</span>
+              )}
+              {draftStatus === 'saved' && (
+                <span className="text-[11px] text-zinc-500 flex items-center gap-1">
+                  <Check className="w-3 h-3 text-emerald-600" />
+                  <span>Saved in Drafts</span>
+                </span>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={handleDiscardDraft}
+                className="h-8 w-8 text-zinc-400 hover:text-red-600 hover:bg-red-50"
+                title="Discard draft"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
               </Button>
             </div>
           </div>

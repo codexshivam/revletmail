@@ -83,6 +83,7 @@ export function JmapWebmailClient({
     batchActionEmails,
     openComposeNew,
     openSmartReply,
+    openComposeDraft,
     sendOutboundEmail,
     updateComposeState,
   } = useRevletMail();
@@ -864,6 +865,10 @@ export function JmapWebmailClient({
                   <div
                     key={email.id}
                     onClick={() => {
+                      if (email.folder === 'drafts' || activeFolder === 'drafts') {
+                        openComposeDraft(email);
+                        return;
+                      }
                       setSelectedEmailId(email.id);
                       if (email.isUnread) {
                         toggleEmailRead(email.id, true);
@@ -1003,33 +1008,48 @@ export function JmapWebmailClient({
 
                   {/* Message Action Strip */}
                   <div className="flex items-center gap-1 shrink-0">
-                    {/* Reply */}
-                    <button
-                      type="button"
-                      onClick={() => openSmartReply(selectedEmail)}
-                      className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 hover:text-slate-950 flex items-center gap-1.5 transition-colors shadow-2xs"
-                      title="Reply"
-                    >
-                      <Reply className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Reply</span>
-                    </button>
+                    {/* Resume Draft or Reply / Forward */}
+                    {selectedEmail.folder === 'drafts' ? (
+                      <button
+                        type="button"
+                        onClick={() => openComposeDraft(selectedEmail)}
+                        className="h-8 px-2.5 rounded border border-blue-300 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 flex items-center gap-1.5 transition-colors shadow-2xs"
+                        title="Resume draft"
+                      >
+                        <FileEdit className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Resume Draft</span>
+                      </button>
+                    ) : (
+                      <>
+                        {/* Reply */}
+                        <button
+                          type="button"
+                          onClick={() => openSmartReply(selectedEmail)}
+                          className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 hover:text-slate-950 flex items-center gap-1.5 transition-colors shadow-2xs"
+                          title="Reply"
+                        >
+                          <Reply className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Reply</span>
+                        </button>
 
-                    {/* Forward */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        openComposeNew(undefined, '');
-                        updateComposeState({
-                          subject: `Fwd: ${selectedEmail.subject}`,
-                          bodyText: `\n\n---------- Forwarded message ---------\nFrom: ${selectedEmail.from.name || selectedEmail.from.email} <${selectedEmail.from.email}>\nDate: ${new Date(selectedEmail.receivedAt).toLocaleString()}\nSubject: ${selectedEmail.subject}\nTo: ${selectedEmail.deliveredTo}\n\n${selectedEmail.snippet}`,
-                        });
-                      }}
-                      className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 hover:text-slate-950 flex items-center gap-1.5 transition-colors shadow-2xs"
-                      title="Forward"
-                    >
-                      <Forward className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Forward</span>
-                    </button>
+                        {/* Forward */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openComposeNew(undefined, '');
+                            updateComposeState({
+                              subject: `Fwd: ${selectedEmail.subject}`,
+                              bodyText: `\n\n---------- Forwarded message ---------\nFrom: ${selectedEmail.from.name || selectedEmail.from.email} <${selectedEmail.from.email}>\nDate: ${new Date(selectedEmail.receivedAt).toLocaleString()}\nSubject: ${selectedEmail.subject}\nTo: ${selectedEmail.deliveredTo}\n\n${selectedEmail.snippet}`,
+                            });
+                          }}
+                          className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 hover:text-slate-950 flex items-center gap-1.5 transition-colors shadow-2xs"
+                          title="Forward"
+                        >
+                          <Forward className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Forward</span>
+                        </button>
+                      </>
+                    )}
 
                     {/* Star / Unstar */}
                     <button
