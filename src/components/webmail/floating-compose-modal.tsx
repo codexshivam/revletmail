@@ -406,7 +406,12 @@ export function FloatingComposeModal() {
     // Close compose immediately to provide seamless instant UX
     closeCompose();
 
-    // 6-second cancellable Undo Send queue window
+    // User-configured cancellable Undo Send queue window (default 10s)
+    const undoSeconds = typeof window !== 'undefined'
+      ? parseInt(localStorage.getItem('revlet_setting_undosend') || '10', 10) || 10
+      : 10;
+    const undoDelayMs = undoSeconds * 1000;
+
     let isCancelled = false;
     const timer = setTimeout(async () => {
       if (isCancelled) return;
@@ -432,13 +437,13 @@ export function FloatingComposeModal() {
       } finally {
         setIsSending(false);
       }
-    }, 6000);
+    }, undoDelayMs);
 
     undoTimeoutRef.current = timer;
 
     toast({
       title: 'Message queued for dispatch',
-      description: `Sending to ${finalTo.join(', ')} in 6 seconds...`,
+      description: `Sending to ${finalTo.join(', ')} in ${undoSeconds} seconds...`,
       action: (
         <Button
           size="sm"

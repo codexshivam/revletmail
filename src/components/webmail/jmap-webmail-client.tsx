@@ -75,39 +75,6 @@ import { SieveRuleBuilderModal } from './sieve-rule-builder-modal';
 import { SecurityDetailsModal } from './security-details-modal';
 import { SandboxedEmailBody } from './sandboxed-email-body';
 
-const AVATAR_BG_COLORS = [
-  'bg-blue-600',
-  'bg-emerald-600',
-  'bg-purple-600',
-  'bg-amber-600',
-  'bg-rose-600',
-  'bg-indigo-600',
-  'bg-teal-600',
-  'bg-cyan-600',
-  'bg-violet-600',
-];
-
-function getAvatarColor(str: string): string {
-  let hash = 0;
-  for (let i = 0; i < (str || '').length; i++) {
-    hash = str.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return AVATAR_BG_COLORS[Math.abs(hash) % AVATAR_BG_COLORS.length];
-}
-
-function getSenderInitial(nameOrEmail: string): string {
-  const clean = (nameOrEmail || '').trim();
-  if (!clean) return '?';
-  if (clean.includes('@')) {
-    return clean[0].toUpperCase();
-  }
-  const parts = clean.split(/\s+/);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return clean[0].toUpperCase();
-}
-
 export function JmapWebmailClient({
   initialEmails,
 }: {
@@ -176,7 +143,6 @@ export function JmapWebmailClient({
   const [filterDate, setFilterDate] = useState('');
   const [filterFolder, setFilterFolder] = useState('all');
   const [filterHasAttachment, setFilterHasAttachment] = useState(false);
-  const [filterDontIncludeChats, setFilterDontIncludeChats] = useState(false);
 
   // Quick reply inline state
   const [quickReplyText, setQuickReplyText] = useState('');
@@ -329,7 +295,6 @@ export function JmapWebmailClient({
     setFilterDate('');
     setFilterFolder('all');
     setFilterHasAttachment(false);
-    setFilterDontIncludeChats(false);
     setSearchQuery('');
   };
 
@@ -514,6 +479,12 @@ export function JmapWebmailClient({
         return;
       }
 
+      // Check if user disabled keyboard shortcuts in settings
+      const shortcutsEnabled = typeof window !== 'undefined'
+        ? localStorage.getItem('revlet_setting_shortcuts') !== 'false'
+        : true;
+      if (!shortcutsEnabled) return;
+
       // '?' -> Shortcuts help
       if (e.key === '?') {
         e.preventDefault();
@@ -641,22 +612,37 @@ export function JmapWebmailClient({
     });
   };
 
-  const PAGE_SIZE = 25;
+  const [pageSize, setPageSize] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('revlet_setting_pagesize');
+      if (saved) return parseInt(saved, 10) || 25;
+    }
+    return 25;
+  });
+
+  // Re-read page size whenever settings modal closes
+  useEffect(() => {
+    if (!isSettingsModalOpen && typeof window !== 'undefined') {
+      const saved = localStorage.getItem('revlet_setting_pagesize');
+      if (saved) setPageSize(parseInt(saved, 10) || 25);
+    }
+  }, [isSettingsModalOpen]);
+
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Reset pagination on filter change
+  // Reset pagination on filter or page size change
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeFolder, selectedAliasFilter, searchQuery]);
+  }, [activeFolder, selectedAliasFilter, searchQuery, pageSize]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredEmails.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredEmails.length / pageSize));
   const paginatedEmails = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
-    return filteredEmails.slice(start, start + PAGE_SIZE);
-  }, [filteredEmails, currentPage]);
+    const start = (currentPage - 1) * pageSize;
+    return filteredEmails.slice(start, start + pageSize);
+  }, [filteredEmails, currentPage, pageSize]);
 
-  const startIdx = filteredEmails.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
-  const endIdx = Math.min(currentPage * PAGE_SIZE, filteredEmails.length);
+  const startIdx = filteredEmails.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const endIdx = Math.min(currentPage * pageSize, filteredEmails.length);
   const folderTitle =
     activeFolder === 'inbox'
       ? 'Inbox'
@@ -1345,8 +1331,8 @@ export function JmapWebmailClient({
                   </div>
                 </div>
 
-                {/* Checkboxes: Has attachment & Don't include chats */}
-                <div className="pt-4 flex items-center gap-8">
+                {/* Checkbox: Has attachment */}
+                <div className="pt-4 flex items-center">
                   <label className="flex items-center gap-3 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -1355,15 +1341,6 @@ export function JmapWebmailClient({
                       className="w-4 h-4 rounded-xs border-2 border-[#5f6368] text-[#1a73e8] focus:ring-0 focus:ring-offset-0 cursor-pointer accent-[#1a73e8]"
                     />
                     <span className="text-[14px] text-[#202124] font-normal">Has attachment</span>
-                  </label>
-                  <label className="flex items-center gap-3 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={filterDontIncludeChats}
-                      onChange={(e) => setFilterDontIncludeChats(e.target.checked)}
-                      className="w-4 h-4 rounded-xs border-2 border-[#5f6368] text-[#1a73e8] focus:ring-0 focus:ring-offset-0 cursor-pointer accent-[#1a73e8]"
-                    />
-                    <span className="text-[14px] text-[#202124] font-normal">Don't include chats</span>
                   </label>
                 </div>
 
@@ -1679,26 +1656,6 @@ export function JmapWebmailClient({
                         onCheckedChange={() => toggleSelectRow(email.id)}
                         className="h-3.5 w-3.5 rounded border-zinc-300 data-[state=checked]:bg-zinc-900 data-[state=checked]:border-zinc-900"
                       />
-                    </div>
-
-                    {/* Sender Profile Photo / Avatar */}
-                    <div className="shrink-0 pt-0.5">
-                      {email.from.avatar ? (
-                        <img
-                          src={email.from.avatar}
-                          alt={email.from.name || email.from.email}
-                          className="w-7 h-7 rounded-full object-cover ring-1 ring-slate-200"
-                        />
-                      ) : (
-                        <div
-                          className={cn(
-                            "w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shadow-2xs select-none",
-                            getAvatarColor(email.from.email || email.from.name)
-                          )}
-                        >
-                          {getSenderInitial(email.from.name || email.from.email)}
-                        </div>
-                      )}
                     </div>
 
                     <div className="flex-1 min-w-0 space-y-1">

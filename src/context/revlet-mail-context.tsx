@@ -2144,11 +2144,33 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         ? email.subject
         : `Re: ${email.subject}`;
 
+      // Respect Default reply behavior (Reply vs Reply all) from user preferences
+      const defaultReplyPref = typeof window !== 'undefined'
+        ? localStorage.getItem('revlet_setting_default_reply')
+        : 'reply';
+      const isReplyAll = defaultReplyPref === 'reply_all';
+
+      const replyCc: string[] = [];
+      if (isReplyAll) {
+        (email.to || []).forEach((addr) => {
+          const eLow = addr.email.toLowerCase();
+          if (eLow !== matchedIdentity.email.toLowerCase() && eLow !== email.from.email.toLowerCase()) {
+            if (!replyCc.includes(addr.email)) replyCc.push(addr.email);
+          }
+        });
+        (email.cc || []).forEach((addr) => {
+          const eLow = addr.email.toLowerCase();
+          if (eLow !== matchedIdentity.email.toLowerCase() && eLow !== email.from.email.toLowerCase()) {
+            if (!replyCc.includes(addr.email)) replyCc.push(addr.email);
+          }
+        });
+      }
+
       setComposeState({
         isOpen: true,
         fromIdentityId: matchedIdentity.id,
         to: [email.from.email],
-        cc: [],
+        cc: replyCc,
         bcc: [],
         subject: reSubject,
         bodyText: `\n\n--- On ${new Date(email.receivedAt).toLocaleString()}, ${email.from.name} <${email.from.email}> wrote: ---\n> ${email.bodyText.split('\n').join('\n> ')}`,

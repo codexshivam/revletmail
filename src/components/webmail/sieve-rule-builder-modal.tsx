@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { VisualSieveRule, JmapFolderRole } from '@/types/schema';
-import { Sliders, Plus, Trash2, Code2, Check, ArrowRight } from 'lucide-react';
+import { Sliders, Plus, Trash2, Check, ArrowRight, X } from 'lucide-react';
 
 interface SieveRuleBuilderModalProps {
   isOpen: boolean;
@@ -179,24 +179,34 @@ export function SieveRuleBuilderModal({ isOpen, onClose }: SieveRuleBuilderModal
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
-        <DialogHeader>
-          <div className="flex items-center space-x-2.5">
-            <div className="p-2 bg-purple-100 rounded-lg text-purple-700">
-              <Sliders className="w-5 h-5" />
+      <DialogContent className="w-[92vw] max-w-3xl h-[75vh] max-h-[75vh] flex flex-col p-0 overflow-hidden bg-white text-zinc-900 border border-slate-200 shadow-2xl rounded-2xl [&>button]:hidden">
+        {/* Header with Title and Prominent X Close Button */}
+        <div className="px-6 py-4 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
+          <div className="flex items-center space-x-3">
+            <div className="p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100">
+              <Sliders className="w-5 h-5 stroke-[2.25]" />
             </div>
             <div>
-              <DialogTitle className="text-base font-semibold text-zinc-900">
-                Visual Sieve Rule Builder
+              <DialogTitle className="text-base font-bold text-slate-900 font-headline">
+                Email Filter Rules
               </DialogTitle>
-              <DialogDescription className="text-xs text-zinc-500">
-                Configure automated server-side email filtering, routing, and flagging for Stalwart.
+              <DialogDescription className="text-xs text-slate-500 font-normal">
+                Create automated rules to organize, star, or archive incoming emails.
               </DialogDescription>
             </div>
           </div>
-        </DialogHeader>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            title="Close (Esc)"
+          >
+            <X className="w-5 h-5" />
+            <span className="sr-only">Close</span>
+          </button>
+        </div>
 
-        <div className="flex-1 overflow-y-auto space-y-4 py-2 pr-1">
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {/* Rules List Header */}
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wider">
@@ -206,7 +216,7 @@ export function SieveRuleBuilderModal({ isOpen, onClose }: SieveRuleBuilderModal
               <Button
                 size="sm"
                 onClick={() => setIsCreating(true)}
-                className="h-7 text-xs bg-purple-600 hover:bg-purple-700 text-white"
+                className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
               >
                 <Plus className="w-3.5 h-3.5 mr-1" />
                 Add New Rule
@@ -375,17 +385,6 @@ export function SieveRuleBuilderModal({ isOpen, onClose }: SieveRuleBuilderModal
                 </div>
               </div>
             ))}
-          </div>
-
-          {/* Sieve Script Preview Accordion */}
-          <div className="space-y-1.5 pt-2">
-            <div className="flex items-center space-x-1 text-zinc-600 text-xs font-semibold">
-              <Code2 className="w-3.5 h-3.5" />
-              <span>Compiled Stalwart Sieve Script (RFC 5228)</span>
-            </div>
-            <pre className="p-3 bg-zinc-900 text-emerald-400 text-[11px] font-mono rounded-lg overflow-x-auto max-h-36">
-              {generatedSieveScript}
-            </pre>
           </div>
         </div>
       </DialogContent>
