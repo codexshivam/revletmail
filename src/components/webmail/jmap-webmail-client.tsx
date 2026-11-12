@@ -68,15 +68,45 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
-import { IdentitiesSettingsModal } from './identities-settings-modal';
+import { GmailSettingsModal } from './gmail-settings-modal';
 import { CommandPalette } from './command-palette';
 import { ShortcutsHelpModal } from './shortcuts-help-modal';
 import { SieveRuleBuilderModal } from './sieve-rule-builder-modal';
 import { SecurityDetailsModal } from './security-details-modal';
 import { SandboxedEmailBody } from './sandboxed-email-body';
-import { CalendarInviteCard } from './calendar-invite-card';
-import { ProductivitySidebar } from './productivity-sidebar';
-import { ExternalSyncModal } from './external-sync-modal';
+
+const AVATAR_BG_COLORS = [
+  'bg-blue-600',
+  'bg-emerald-600',
+  'bg-purple-600',
+  'bg-amber-600',
+  'bg-rose-600',
+  'bg-indigo-600',
+  'bg-teal-600',
+  'bg-cyan-600',
+  'bg-violet-600',
+];
+
+function getAvatarColor(str: string): string {
+  let hash = 0;
+  for (let i = 0; i < (str || '').length; i++) {
+    hash = str.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  return AVATAR_BG_COLORS[Math.abs(hash) % AVATAR_BG_COLORS.length];
+}
+
+function getSenderInitial(nameOrEmail: string): string {
+  const clean = (nameOrEmail || '').trim();
+  if (!clean) return '?';
+  if (clean.includes('@')) {
+    return clean[0].toUpperCase();
+  }
+  const parts = clean.split(/\s+/);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return clean[0].toUpperCase();
+}
 
 export function JmapWebmailClient({
   initialEmails,
@@ -115,7 +145,7 @@ export function JmapWebmailClient({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
-  const [isIdentitiesModalOpen, setIsIdentitiesModalOpen] = useState(false);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -124,7 +154,6 @@ export function JmapWebmailClient({
   const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
-  const [isExternalSyncOpen, setIsExternalSyncOpen] = useState(false);
   const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
 
   // Collapsible sidebar sections
@@ -134,6 +163,7 @@ export function JmapWebmailClient({
   // Gmail-style advanced search filter popover
   const [isSearchFilterOpen, setIsSearchFilterOpen] = useState(false);
   const searchFilterRef = React.useRef<HTMLDivElement>(null);
+  const filterButtonRef = React.useRef<HTMLButtonElement>(null);
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
   const [filterSubject, setFilterSubject] = useState('');
@@ -221,9 +251,13 @@ export function JmapWebmailClient({
   // Close search filter popover when clicking outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
+      const target = event.target as Node;
+      if (filterButtonRef.current && filterButtonRef.current.contains(target)) {
+        return; // Clicked on the toggle button; let the button's onClick handle toggling
+      }
       if (
         searchFilterRef.current &&
-        !searchFilterRef.current.contains(event.target as Node)
+        !searchFilterRef.current.contains(target)
       ) {
         setIsSearchFilterOpen(false);
       }
@@ -949,7 +983,7 @@ export function JmapWebmailClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsIdentitiesModalOpen(true)}
+                  onClick={() => setIsSettingsModalOpen(true)}
                   className="text-[10px] text-slate-400 hover:text-slate-700 lowercase"
                 >
                   Manage
@@ -1063,15 +1097,6 @@ export function JmapWebmailClient({
         <div className="p-3 border-t border-slate-200 space-y-1 bg-slate-50 shrink-0 mt-auto">
           <button
             type="button"
-            onClick={() => setIsExternalSyncOpen(true)}
-            className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
-            title="Sync with Apple Mail/Calendar/Contacts, Android (DAVx⁵) & Thunderbird via CalDAV/CardDAV"
-          >
-            <Smartphone className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-emerald-600 transition-all" />
-            <span>Sync Phone/App</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setIsRulesModalOpen(true)}
             className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
             title="Configure Visual Sieve Filters"
@@ -1091,8 +1116,9 @@ export function JmapWebmailClient({
           </button>
           <button
             type="button"
-            onClick={() => setIsIdentitiesModalOpen(true)}
+            onClick={() => setIsSettingsModalOpen(true)}
             className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
+            title="RevletMail Settings"
           >
             <Settings className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-slate-950 group-hover:rotate-45 transition-all stroke-[2]" />
             <span>Settings</span>
@@ -1142,8 +1168,9 @@ export function JmapWebmailClient({
                 </button>
                 {/* Gmail-Style Filter Trailing Button */}
                 <button
+                  ref={filterButtonRef}
                   type="button"
-                  onClick={() => setIsSearchFilterOpen(!isSearchFilterOpen)}
+                  onClick={() => setIsSearchFilterOpen((prev) => !prev)}
                   className={cn(
                     "p-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-slate-200/70 transition-colors",
                     isSearchFilterOpen && "bg-slate-200 text-slate-950 font-semibold"
@@ -1155,220 +1182,214 @@ export function JmapWebmailClient({
               </div>
             </div>
 
-            {/* Gmail-Style Advanced Search Filter Dropdown Menu */}
+            {/* Gmail-Style Advanced Search Filter Dropdown Menu (Exact Parity with Google Mail) */}
             {isSearchFilterOpen && (
               <div
                 ref={searchFilterRef}
-                className="absolute left-0 right-0 top-full mt-2 z-50 bg-white border border-slate-300 rounded-xl shadow-2xl p-5 text-xs space-y-3.5 min-w-[320px] sm:min-w-[540px] select-none"
+                className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-[#dadce0] rounded-lg shadow-[0_4px_16px_rgba(0,0,0,0.18)] p-6 space-y-3.5 min-w-[320px] sm:min-w-[580px] select-none text-[#202124]"
               >
                 {/* From */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">From</label>
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">From</label>
                   <input
                     type="text"
                     value={filterFrom}
                     onChange={(e) => setFilterFrom(e.target.value)}
-                    placeholder="e.g. sender@example.com"
-                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
                   />
                 </div>
 
                 {/* To */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">To</label>
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">To</label>
                   <input
                     type="text"
                     value={filterTo}
                     onChange={(e) => setFilterTo(e.target.value)}
-                    placeholder="e.g. billing@revlet.me"
-                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
                   />
                 </div>
 
                 {/* Subject */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">Subject</label>
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Subject</label>
                   <input
                     type="text"
                     value={filterSubject}
                     onChange={(e) => setFilterSubject(e.target.value)}
-                    placeholder="e.g. invoice, project proposal"
-                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
                   />
                 </div>
 
                 {/* Has the words */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">Has the words</label>
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Has the words</label>
                   <input
                     type="text"
                     value={filterHasWords}
                     onChange={(e) => setFilterHasWords(e.target.value)}
-                    placeholder="e.g. urgent contract signature"
-                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
                   />
                 </div>
 
                 {/* Doesn't have */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">Doesn't have</label>
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Doesn't have</label>
                   <input
                     type="text"
                     value={filterDoesntHave}
                     onChange={(e) => setFilterDoesntHave(e.target.value)}
-                    placeholder="e.g. unsubscribe promotion"
-                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
                   />
                 </div>
 
                 {/* Size */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">Size</label>
-                  <div className="flex-1 flex items-center gap-2">
-                    <select
-                      value={filterSizeOp}
-                      onChange={(e) => setFilterSizeOp(e.target.value as 'greater' | 'less')}
-                      className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                    >
-                      <option value="greater">greater than</option>
-                      <option value="less">less than</option>
-                    </select>
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Size</label>
+                  <div className="flex-1 flex items-center gap-4">
+                    <div className="relative w-40 sm:w-44">
+                      <select
+                        value={filterSizeOp}
+                        onChange={(e) => setFilterSizeOp(e.target.value as 'greater' | 'less')}
+                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-6 cursor-pointer"
+                      >
+                        <option value="greater">greater than</option>
+                        <option value="less">less than</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-1 top-2 pointer-events-none" />
+                    </div>
                     <input
                       type="number"
                       value={filterSizeVal}
                       onChange={(e) => setFilterSizeVal(e.target.value)}
-                      placeholder="e.g. 10"
-                      className="w-20 h-8 px-2.5 rounded-md border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                      className="flex-1 min-w-[60px] bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 text-left"
                     />
-                    <select
-                      value={filterSizeUnit}
-                      onChange={(e) => setFilterSizeUnit(e.target.value as 'MB' | 'KB' | 'Bytes')}
-                      className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                    >
-                      <option value="MB">MB</option>
-                      <option value="KB">KB</option>
-                      <option value="Bytes">Bytes</option>
-                    </select>
+                    <div className="relative w-24 sm:w-28">
+                      <select
+                        value={filterSizeUnit}
+                        onChange={(e) => setFilterSizeUnit(e.target.value as 'MB' | 'KB' | 'Bytes')}
+                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-6 cursor-pointer"
+                      >
+                        <option value="MB">MB</option>
+                        <option value="KB">KB</option>
+                        <option value="Bytes">Bytes</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-1 top-2 pointer-events-none" />
+                    </div>
                   </div>
                 </div>
 
                 {/* Date within */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">Date within</label>
-                  <div className="flex-1 flex items-center gap-2">
-                    <select
-                      value={filterDateWithin}
-                      onChange={(e) => setFilterDateWithin(e.target.value)}
-                      className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Date within</label>
+                  <div className="flex-1 flex items-center gap-4">
+                    <div className="relative w-40 sm:w-44">
+                      <select
+                        value={filterDateWithin}
+                        onChange={(e) => setFilterDateWithin(e.target.value)}
+                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-6 cursor-pointer"
+                      >
+                        <option value="1 day">1 day</option>
+                        <option value="3 days">3 days</option>
+                        <option value="1 week">1 week</option>
+                        <option value="2 weeks">2 weeks</option>
+                        <option value="1 month">1 month</option>
+                        <option value="2 months">2 months</option>
+                        <option value="6 months">6 months</option>
+                        <option value="1 year">1 year</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-1 top-2 pointer-events-none" />
+                    </div>
+                    <div
+                      className="relative flex-1 cursor-pointer"
+                      onClick={(e) => {
+                        const input = e.currentTarget.querySelector('input');
+                        if (input && 'showPicker' in input) {
+                          try {
+                            (input as HTMLInputElement).showPicker();
+                          } catch {
+                            // ignore fallback
+                          }
+                        }
+                      }}
                     >
-                      <option value="1 day">1 day</option>
-                      <option value="3 days">3 days</option>
-                      <option value="1 week">1 week</option>
-                      <option value="2 weeks">2 weeks</option>
-                      <option value="1 month">1 month</option>
-                      <option value="2 months">2 months</option>
-                      <option value="6 months">6 months</option>
-                      <option value="1 year">1 year</option>
-                    </select>
-                    <input
-                      type="date"
-                      value={filterDate}
-                      onChange={(e) => setFilterDate(e.target.value)}
-                      className="h-8 px-2.5 rounded-md border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                    />
+                      <input
+                        type="date"
+                        value={filterDate}
+                        onChange={(e) => setFilterDate(e.target.value)}
+                        className="w-full bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-7 cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
+                      />
+                      <Calendar className="w-4 h-4 text-[#5f6368] absolute right-1 top-2 pointer-events-none" />
+                    </div>
                   </div>
                 </div>
 
-                {/* Search in folder */}
+                {/* Search */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 text-slate-600 font-medium shrink-0">Search</label>
-                  <select
-                    value={filterFolder}
-                    onChange={(e) => setFilterFolder(e.target.value)}
-                    className="flex-1 h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="all">All Mail</option>
-                    <option value="inbox">Inbox</option>
-                    <option value="starred">Starred</option>
-                    <option value="sent">Sent</option>
-                    <option value="drafts">Drafts</option>
-                    <option value="spam">Spam</option>
-                    <option value="trash">Trash</option>
-                  </select>
+                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Search</label>
+                  <div className="relative flex-1">
+                    <select
+                      value={filterFolder}
+                      onChange={(e) => setFilterFolder(e.target.value)}
+                      className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-6 cursor-pointer"
+                    >
+                      <option value="all">All Mail</option>
+                      <option value="inbox">Inbox</option>
+                      <option value="starred">Starred</option>
+                      <option value="sent">Sent Mail</option>
+                      <option value="drafts">Drafts</option>
+                      <option value="spam">Spam</option>
+                      <option value="trash">Trash</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-1 top-2 pointer-events-none" />
+                  </div>
                 </div>
 
                 {/* Checkboxes: Has attachment & Don't include chats */}
-                <div className="pt-2 border-t border-slate-100 flex items-center gap-6">
-                  <label className="flex items-center gap-2 cursor-pointer">
+                <div className="pt-4 flex items-center gap-8">
+                  <label className="flex items-center gap-3 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={filterHasAttachment}
                       onChange={(e) => setFilterHasAttachment(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
+                      className="w-4 h-4 rounded-xs border-2 border-[#5f6368] text-[#1a73e8] focus:ring-0 focus:ring-offset-0 cursor-pointer accent-[#1a73e8]"
                     />
-                    <span className="text-slate-700 font-medium">Has attachment</span>
+                    <span className="text-[14px] text-[#202124] font-normal">Has attachment</span>
                   </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
+                  <label className="flex items-center gap-3 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={filterDontIncludeChats}
                       onChange={(e) => setFilterDontIncludeChats(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
+                      className="w-4 h-4 rounded-xs border-2 border-[#5f6368] text-[#1a73e8] focus:ring-0 focus:ring-offset-0 cursor-pointer accent-[#1a73e8]"
                     />
-                    <span className="text-slate-700 font-medium">Don't include chats</span>
+                    <span className="text-[14px] text-[#202124] font-normal">Don't include chats</span>
                   </label>
                 </div>
 
-                {/* Bottom Action Footer */}
-                <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                {/* Bottom Action Row (Create filter & Search pill) */}
+                <div className="pt-4 flex items-center justify-end gap-3">
                   <button
                     type="button"
                     onClick={handleCreateFilterRule}
-                    className="text-xs text-slate-600 hover:text-blue-600 font-medium transition-colors"
+                    className="text-[14px] text-[#5f6368] hover:text-[#202124] font-normal px-4 py-2 rounded hover:bg-zinc-100 transition-colors"
                   >
                     Create filter
                   </button>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleResetFilter}
-                      className="px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-slate-800 transition-colors"
-                    >
-                      Reset
-                    </button>
-                    <Button
-                      type="button"
-                      onClick={handleApplyFilterSearch}
-                      className="h-8 px-6 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs shadow-xs"
-                    >
-                      Search
-                    </Button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplyFilterSearch}
+                    className="h-9 px-7 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-[14px] font-medium transition-colors shadow-none hover:shadow-xs cursor-pointer"
+                  >
+                    Search
+                  </button>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Right Header Controls: Calendar & People to left side of Sync Button */}
+          {/* Right Header Controls */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Calendar App Link */}
-            <Link
-              href="/calendar"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50 transition-colors"
-              title="Open Calendar"
-            >
-              <Calendar className="w-4 h-4 text-slate-700" />
-            </Link>
-
-            {/* People / Contacts App Link */}
-            <Link
-              href="/contacts"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50 transition-colors"
-              title="Open Contacts"
-            >
-              <Users className="w-4 h-4 text-slate-700" />
-            </Link>
-
             {/* Sync Refresh Button */}
             <button
               type="button"
@@ -1647,7 +1668,7 @@ export function JmapWebmailClient({
 
                     {/* Selection Checkbox */}
                     <div
-                      className="pt-0.5 shrink-0"
+                      className="pt-1 shrink-0"
                       onClick={(e) => {
                         e.stopPropagation();
                         toggleSelectRow(email.id);
@@ -1658,6 +1679,26 @@ export function JmapWebmailClient({
                         onCheckedChange={() => toggleSelectRow(email.id)}
                         className="h-3.5 w-3.5 rounded border-zinc-300 data-[state=checked]:bg-zinc-900 data-[state=checked]:border-zinc-900"
                       />
+                    </div>
+
+                    {/* Sender Profile Photo / Avatar */}
+                    <div className="shrink-0 pt-0.5">
+                      {email.from.avatar ? (
+                        <img
+                          src={email.from.avatar}
+                          alt={email.from.name || email.from.email}
+                          className="w-7 h-7 rounded-full object-cover ring-1 ring-slate-200"
+                        />
+                      ) : (
+                        <div
+                          className={cn(
+                            "w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shadow-2xs select-none",
+                            getAvatarColor(email.from.email || email.from.name)
+                          )}
+                        >
+                          {getSenderInitial(email.from.name || email.from.email)}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex-1 min-w-0 space-y-1">
@@ -2047,16 +2088,6 @@ export function JmapWebmailClient({
                               <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
                               <span>Save as PDF</span>
                             </DropdownMenuItem>
-
-                            <DropdownMenuItem asChild>
-                              <Link
-                                href={`/calendar?prefillEmail=${encodeURIComponent(selectedEmail.from.email)}&prefillSubject=${encodeURIComponent(selectedEmail.subject)}`}
-                                className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 flex items-center"
-                              >
-                                <Calendar className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                                <span>Create calendar event</span>
-                              </Link>
-                            </DropdownMenuItem>
                             <DropdownMenuSeparator className="my-1 border-slate-100" />
                             <DropdownMenuItem
                               onClick={() => {
@@ -2097,16 +2128,6 @@ export function JmapWebmailClient({
                             >
                               <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
                               <span>Save as PDF</span>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuItem asChild>
-                              <Link
-                                href={`/calendar?prefillEmail=${encodeURIComponent(selectedEmail.from.email)}&prefillSubject=${encodeURIComponent(selectedEmail.subject)}`}
-                                className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 flex items-center"
-                              >
-                                <Calendar className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                                <span>Create calendar event</span>
-                              </Link>
                             </DropdownMenuItem>
 
                             <DropdownMenuItem
@@ -2210,26 +2231,9 @@ export function JmapWebmailClient({
                         <span className="font-mono tabular-nums text-zinc-600 font-medium">
                           {formatFullDate(selectedEmail.receivedAt)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSecurityEmail(selectedEmail);
-                            setIsSecurityModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-full transition-colors ml-1 cursor-pointer"
-                          title="Verified security: SPF & DKIM Pass, TLS Encrypted"
-                        >
-                          <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                          <span>TLS 1.3 &middot; Verified</span>
-                        </button>
                       </div>
                     </div>
                   </div>
-
-                  {/* Calendar Invitation Card if present */}
-                  {selectedEmail.calendarInvite && (
-                    <CalendarInviteCard invite={selectedEmail.calendarInvite} />
-                  )}
 
                   {/* Sandboxed Email Body with Tracker Blocking */}
                   <div className="py-2">
@@ -2349,22 +2353,17 @@ export function JmapWebmailClient({
               </div>
             )}
           </div>
-
-          {/* Right Productivity Dock / Sidebar */}
-          <ProductivitySidebar
-            selectedEmail={selectedEmail}
-            allEmails={activeMailboxEmails}
-          />
         </div>
       </div>
 
       {/* Floating Compose Modal */}
       <FloatingComposeModal />
 
-      {/* Settings Modal */}
-      <IdentitiesSettingsModal
-        open={isIdentitiesModalOpen}
-        onOpenChange={setIsIdentitiesModalOpen}
+      {/* Google Mail-Style Comprehensive Settings Modal */}
+      <GmailSettingsModal
+        isOpen={isSettingsModalOpen}
+        onClose={() => setIsSettingsModalOpen(false)}
+        onOpenRules={() => setIsRulesModalOpen(true)}
       />
 
       {/* User Database Details Modal */}
@@ -2451,7 +2450,7 @@ export function JmapWebmailClient({
                 type="button"
                 onClick={() => {
                   setIsProfileModalOpen(false);
-                  setIsIdentitiesModalOpen(true);
+                  setIsSettingsModalOpen(true);
                 }}
                 className="w-full h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors"
               >
@@ -2486,6 +2485,7 @@ export function JmapWebmailClient({
         onOpenCompose={() => openComposeNew()}
         onOpenRules={() => setIsRulesModalOpen(true)}
         onOpenShortcuts={() => setIsShortcutsHelpOpen(true)}
+        onOpenSettings={() => setIsSettingsModalOpen(true)}
         onRefresh={handleManualRefresh}
         onEmptyTrash={() => {
           const trashIds = activeMailboxEmails
@@ -2518,13 +2518,6 @@ export function JmapWebmailClient({
           setIsSecurityModalOpen(false);
           setSecurityEmail(null);
         }}
-      />
-
-      {/* External Sync Settings Modal (CalDAV & CardDAV) */}
-      <ExternalSyncModal
-        isOpen={isExternalSyncOpen}
-        onClose={() => setIsExternalSyncOpen(false)}
-        userEmail={currentUser?.email || activeMailbox?.primary_email}
       />
     </div>
   );

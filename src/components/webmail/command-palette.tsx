@@ -26,10 +26,8 @@ import {
   ShieldCheck,
   RefreshCw,
   AtSign,
-  Calendar,
-  User,
+  Settings,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -38,6 +36,7 @@ interface CommandPaletteProps {
   onOpenCompose: () => void;
   onOpenRules: () => void;
   onOpenShortcuts: () => void;
+  onOpenSettings?: () => void;
   onRefresh: () => void;
   onEmptyTrash: () => void;
   aliases: string[];
@@ -51,13 +50,12 @@ export function CommandPalette({
   onOpenCompose,
   onOpenRules,
   onOpenShortcuts,
+  onOpenSettings,
   onRefresh,
   onEmptyTrash,
   aliases,
   onSelectAlias,
 }: CommandPaletteProps) {
-  const router = useRouter();
-
   const handleFolderSelect = (folder: JmapFolderRole) => {
     onSelectFolder(folder);
     onClose();
@@ -100,27 +98,7 @@ export function CommandPalette({
         <CommandEmpty>No results found.</CommandEmpty>
 
         {/* Quick Actions */}
-        <CommandGroup heading="Actions & Apps">
-          <CommandItem
-            onSelect={() => {
-              router.push('/calendar');
-              onClose();
-            }}
-            className="cursor-pointer"
-          >
-            <Calendar className="mr-2 h-4 w-4 text-emerald-600" />
-            <span>Open Calendar</span>
-          </CommandItem>
-          <CommandItem
-            onSelect={() => {
-              router.push('/contacts');
-              onClose();
-            }}
-            className="cursor-pointer"
-          >
-            <User className="mr-2 h-4 w-4 text-purple-600" />
-            <span>Open Contacts</span>
-          </CommandItem>
+        <CommandGroup heading="Actions">
           <CommandItem onSelect={handleCompose} className="cursor-pointer">
             <Plus className="mr-2 h-4 w-4 text-blue-600" />
             <span>Compose New Message</span>
@@ -128,6 +106,21 @@ export function CommandPalette({
               C
             </span>
           </CommandItem>
+          {onOpenSettings && (
+            <CommandItem
+              onSelect={() => {
+                onOpenSettings();
+                onClose();
+              }}
+              className="cursor-pointer"
+            >
+              <Settings className="mr-2 h-4 w-4 text-slate-600" />
+              <span>Open Settings</span>
+              <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 px-1.5 py-0.5 rounded">
+                ⌘,
+              </span>
+            </CommandItem>
+          )}
           <CommandItem onSelect={handleRefresh} className="cursor-pointer">
             <RefreshCw className="mr-2 h-4 w-4 text-emerald-600" />
             <span>Synchronize Mailbox</span>

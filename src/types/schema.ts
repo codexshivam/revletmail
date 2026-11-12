@@ -147,6 +147,7 @@ export type JmapFolderRole =
 export interface JmapEmailAddress {
   name: string;
   email: string;
+  avatar?: string;
 }
 
 export interface JmapAttachment {
