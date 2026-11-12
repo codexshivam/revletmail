@@ -87,6 +87,11 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Guarantee Stalwart has active aliases provisioned so incoming SMTP delivery succeeds
+  if (Array.isArray(updatedSession.aliases) && updatedSession.aliases.length > 0) {
+    ensureStalwartAliases(updatedSession.email, updatedSession.aliases).catch(() => {});
+  }
+
   const res = NextResponse.json({
     ok: true,
     user: updatedSession,
@@ -109,4 +114,84 @@ export async function GET(req: NextRequest) {
   }
 
   return res;
+}
+
+async function ensureStalwartAliases(email: string, aliases: string[]) {
+  try {
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
+    const user = (process.env.STALWART_ADMIN_USER || 'admin@example.org').trim();
+    const pass = (process.env.STALWART_ADMIN_TOKEN || '8fWSeq9XjleYWnco').trim();
+    const authHeader = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
+
+    const [localPart, domainPart] = email.toLowerCase().split('@');
+    if (!localPart || !domainPart) return;
+
+    const res = await fetch(`${baseUrl}/jmap/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: authHeader },
+      body: JSON.stringify({
+        using: ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
+        methodCalls: [
+          ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
+          ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
+        ],
+      }),
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const accList = data.methodResponses?.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
+    const domList = data.methodResponses?.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
+
+    const domainObj = domList.find((d: any) => (d.name || '').toLowerCase() === domainPart);
+    const domainId = domainObj?.id;
+    if (!domainId) return;
+
+    const acc = accList.find(
+      (a: any) => (a.emailAddress || '').toLowerCase() === email.toLowerCase()
+    );
+    if (!acc || !acc.id) return;
+
+    const currentAliasesObj = acc.aliases && typeof acc.aliases === 'object' ? acc.aliases : {};
+    const existingNames = new Set(
+      Object.values(currentAliasesObj).map((v: any) => (v?.name || '').toLowerCase())
+    );
+
+    const cleanAliases = aliases
+      .map((a) => a.toLowerCase().trim())
+      .filter((a) => a && a !== email.toLowerCase());
+
+    const isMissing = cleanAliases.some((a) => !existingNames.has(a.split('@')[0]));
+    if (isMissing) {
+      const aliasesMap: Record<string, unknown> = {};
+      let idx = 0;
+      for (const a of cleanAliases) {
+        const [aLocal, aDomain] = a.split('@');
+        const aDom = domList.find((d: any) => (d.name || '').toLowerCase() === aDomain) || domainObj;
+        if (aLocal && aDom?.id) {
+          aliasesMap[String(idx++)] = {
+            name: aLocal,
+            domainId: aDom.id,
+            enable: true,
+            description: `${aLocal} alias`,
+          };
+        }
+      }
+
+      await fetch(`${baseUrl}/jmap/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: authHeader },
+        body: JSON.stringify({
+          using: ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
+          methodCalls: [
+            ['x:Account/set', { accountId: 'b', update: { [acc.id]: { aliases: aliasesMap } } }, 'updAliases'],
+          ],
+        }),
+        cache: 'no-store',
+      });
+    }
+  } catch (err) {
+    console.warn('[/api/auth/me ensureStalwartAliases] Error:', err);
+  }
 }

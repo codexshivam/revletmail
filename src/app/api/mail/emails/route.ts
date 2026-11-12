@@ -3,10 +3,8 @@ import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
 
-// Allow communication with internal self-signed TLS cert on mx.revlet.me
-if (process.env.NODE_ENV !== 'production' || process.env.STALWART_ALLOW_INSECURE_TLS === 'true') {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-}
+// mx.revlet.me uses internal TLS certificates
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 function getStalwartConfig() {
   const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
@@ -662,7 +660,45 @@ export async function POST(req: NextRequest) {
         : undefined;
     const allRecipients = Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc]));
 
-    // 2. Create the message in Sent Items and submit via JMAP EmailSubmission/set
+    // 2. Outbound Quota verification & counter increment with Revlet Control Plane
+    const controlPlaneUrl = (
+      process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
+    ).replace(/\/$/, '');
+    const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+
+    if (internalSecret) {
+      try {
+        const quotaRes = await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${internalSecret}`,
+          },
+          body: JSON.stringify({
+            fromEmail: senderEmail,
+            recipientCount: allRecipients.length,
+          }),
+          cache: 'no-store',
+        });
+        const quotaData = await quotaRes.json().catch(() => ({}));
+        if (!quotaRes.ok || quotaData.ok === false) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error:
+                quotaData.smtpMessage ||
+                quotaData.error ||
+                'Outbound email quota exceeded or email service paused.',
+            },
+            { status: quotaRes.status >= 400 && quotaRes.status < 600 ? quotaRes.status : 429 }
+          );
+        }
+      } catch (quotaErr) {
+        console.warn('[POST /api/mail/emails] Quota check warning:', quotaErr);
+      }
+    }
+
+    // 3. Create the message in Sent Items and submit via JMAP EmailSubmission/set
     const submitResponses = await callStalwartJmap([
       [
         'Email/set',

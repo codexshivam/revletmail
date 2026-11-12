@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
 
-if (process.env.NODE_ENV !== 'production' || process.env.STALWART_ALLOW_INSECURE_TLS === 'true') {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-}
+// mx.revlet.me uses internal TLS certificates
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
 function getStalwartConfig() {
   const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
