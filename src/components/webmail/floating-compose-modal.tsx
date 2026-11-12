@@ -444,6 +444,7 @@ export function FloatingComposeModal() {
     toast({
       title: 'Message queued for dispatch',
       description: `Sending to ${finalTo.join(', ')} in ${undoSeconds} seconds...`,
+      duration: undoDelayMs + 2000,
       action: (
         <Button
           size="sm"

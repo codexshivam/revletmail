@@ -62,6 +62,9 @@ export function GmailSettingsModal({
   const [selectedIdentityId, setSelectedIdentityId] = useState<string>('');
   const [signatureName, setSignatureName] = useState('');
   const [signatureHtml, setSignatureHtml] = useState('');
+  const [identityDrafts, setIdentityDrafts] = useState<
+    Record<string, { displayName: string; signatureHtml: string }>
+  >({});
   const [isSaving, setIsSaving] = useState(false);
 
   // Password Update State
@@ -83,9 +86,18 @@ export function GmailSettingsModal({
   useEffect(() => {
     if (sortedJmapIdentities.length > 0 && !selectedIdentityId) {
       const first = sortedJmapIdentities[0];
+      const savedSig =
+        typeof window !== 'undefined'
+          ? localStorage.getItem(`revlet_signature_${first.email.toLowerCase()}`) ?? first.htmlSignature ?? ''
+          : first.htmlSignature ?? '';
+      const savedName =
+        typeof window !== 'undefined'
+          ? localStorage.getItem(`revlet_display_name_${first.email.toLowerCase()}`) ?? first.name ?? ''
+          : first.name ?? '';
+
       setSelectedIdentityId(first.id);
-      setSignatureName(first.name || '');
-      setSignatureHtml(first.htmlSignature || '');
+      setSignatureName(savedName);
+      setSignatureHtml(savedSig);
     }
   }, [sortedJmapIdentities, selectedIdentityId]);
 
@@ -118,12 +130,38 @@ export function GmailSettingsModal({
     }
   }, []);
 
-  const handleIdentityChange = (id: string) => {
-    setSelectedIdentityId(id);
-    const found = sortedJmapIdentities.find((i) => i.id === id);
-    if (found) {
-      setSignatureName(found.name || '');
-      setSignatureHtml(found.htmlSignature || '');
+  const handleIdentityChange = (nextId: string) => {
+    // 1. Stash current working edits for selectedIdentityId
+    if (selectedIdentityId) {
+      setIdentityDrafts((prev) => ({
+        ...prev,
+        [selectedIdentityId]: {
+          displayName: signatureName,
+          signatureHtml,
+        },
+      }));
+    }
+
+    // 2. Switch to nextId and populate its current values or cached draft
+    setSelectedIdentityId(nextId);
+    const draft = identityDrafts[nextId];
+    if (draft) {
+      setSignatureName(draft.displayName);
+      setSignatureHtml(draft.signatureHtml);
+    } else {
+      const found = sortedJmapIdentities.find((i) => i.id === nextId);
+      if (found) {
+        const savedSig =
+          typeof window !== 'undefined'
+            ? localStorage.getItem(`revlet_signature_${found.email.toLowerCase()}`) ?? found.htmlSignature ?? ''
+            : found.htmlSignature ?? '';
+        const savedName =
+          typeof window !== 'undefined'
+            ? localStorage.getItem(`revlet_display_name_${found.email.toLowerCase()}`) ?? found.name ?? ''
+            : found.name ?? '';
+        setSignatureName(savedName);
+        setSignatureHtml(savedSig);
+      }
     }
   };
 
@@ -137,16 +175,34 @@ export function GmailSettingsModal({
       localStorage.setItem('revlet_setting_shortcuts', String(keyboardShortcuts));
       localStorage.setItem('revlet_blocked_senders', JSON.stringify(blockedSenders));
 
-      // 2. Save identity signature to Stalwart JMAP
-      if (selectedIdentityId) {
-        const found = sortedJmapIdentities.find((i) => i.id === selectedIdentityId);
-        await updateIdentityProfile({
-          identityId: selectedIdentityId,
-          isPrimary: found?.isPrimary ?? false,
-          aliasId: found?.aliasId,
-          displayName: signatureName.trim(),
-          signatureHtml: signatureHtml.trim(),
-        });
+      // 2. Save identity signatures to localStorage & sync via updateIdentityProfile
+      const allDrafts = {
+        ...identityDrafts,
+        ...(selectedIdentityId
+          ? { [selectedIdentityId]: { displayName: signatureName, signatureHtml } }
+          : {}),
+      };
+
+      for (const [idKey, draft] of Object.entries(allDrafts)) {
+        const found = sortedJmapIdentities.find((i) => i.id === idKey);
+        if (found) {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(`revlet_signature_${found.email.toLowerCase()}`, draft.signatureHtml);
+            localStorage.setItem(`revlet_display_name_${found.email.toLowerCase()}`, draft.displayName);
+          }
+          await updateIdentityProfile({
+            identityId: found.id,
+            isPrimary: found.isPrimary ?? false,
+            aliasId: found.aliasId,
+            displayName: draft.displayName.trim(),
+            signatureHtml: draft.signatureHtml.trim(),
+          });
+        }
+      }
+
+      // Notify the app so thread list pagination, shortcuts, and senders update instantly
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('revlet_settings_updated'));
       }
 
       toast({
@@ -154,10 +210,10 @@ export function GmailSettingsModal({
         description: 'Your preferences and signatures have been successfully updated.',
       });
       onClose();
-    } catch {
+    } catch (err: any) {
       toast({
         title: 'Error saving settings',
-        description: 'Could not save signature to mail server.',
+        description: err?.message || 'Could not save signature to mail server.',
         variant: 'destructive',
       });
     } finally {
@@ -165,8 +221,8 @@ export function GmailSettingsModal({
     }
   };
 
-  const handleUpdatePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleUpdatePassword = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setPasswordError(null);
     setPasswordSuccess(null);
 
@@ -204,6 +260,9 @@ export function GmailSettingsModal({
         title: 'Password changed',
         description: 'Your mailbox password has been updated.',
       });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('revlet_settings_updated'));
+      }
     } catch (err: any) {
       setPasswordError(err.message || 'Failed to update password.');
     } finally {
@@ -219,6 +278,9 @@ export function GmailSettingsModal({
       const updated = [...blockedSenders, clean];
       setBlockedSenders(updated);
       localStorage.setItem('revlet_blocked_senders', JSON.stringify(updated));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('revlet_settings_updated'));
+      }
       setNewBlockedSender('');
       toast({ title: `Blocked ${clean}` });
     }
@@ -228,6 +290,9 @@ export function GmailSettingsModal({
     const updated = blockedSenders.filter((s) => s !== email);
     setBlockedSenders(updated);
     localStorage.setItem('revlet_blocked_senders', JSON.stringify(updated));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('revlet_settings_updated'));
+    }
     toast({ title: `Unblocked ${email}` });
   };
 
@@ -648,15 +713,34 @@ export function GmailSettingsModal({
           >
             Cancel
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleSaveAll}
-            disabled={isSaving}
-            className="h-8 px-6 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-xs"
-          >
-            {isSaving ? 'Saving...' : 'Save Changes'}
-          </Button>
+          {activeTab === 'password' ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => handleUpdatePassword()}
+              disabled={isUpdatingPassword}
+              className="h-8 px-6 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-xs flex items-center gap-1.5"
+            >
+              {isUpdatingPassword ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Updating Password...</span>
+                </>
+              ) : (
+                'Update Password'
+              )}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleSaveAll}
+              disabled={isSaving}
+              className="h-8 px-6 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-xs"
+            >
+              {isSaving ? 'Saving...' : 'Save Changes'}
+            </Button>
+          )}
         </div>
       </DialogContent>
     </Dialog>

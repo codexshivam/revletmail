@@ -216,10 +216,21 @@ export class StalwartAdminService {
     const primaryEmailLower = mailbox.primary_email.trim().toLowerCase();
 
     // Only use signature if explicitly saved / provided from server (do not autofill default signature)
+    const savedPrimarySig =
+      typeof window !== 'undefined'
+        ? localStorage.getItem(`revlet_signature_${primaryEmailLower}`)
+        : null;
     const defaultPrimarySig =
-      mailbox.signature_html ||
-      rawStalwartIdentities?.find((r) => r.email?.toLowerCase() === primaryEmailLower)?.htmlSignature ||
+      savedPrimarySig ??
+      mailbox.signature_html ??
+      rawStalwartIdentities?.find((r) => r.email?.toLowerCase() === primaryEmailLower)?.htmlSignature ??
       '';
+
+    const savedPrimaryName =
+      typeof window !== 'undefined'
+        ? localStorage.getItem(`revlet_display_name_${primaryEmailLower}`)
+        : null;
+    const primaryDisplayName = savedPrimaryName || mailbox.display_name;
 
     // Construct identities from mailbox + active Send-As aliases (even if rawStalwartIdentities arrived in reverse order)
     const sendAsAliases = aliases.filter(
@@ -232,15 +243,28 @@ export class StalwartAdminService {
         .slice()
         .reverse()
         .map((alias) => {
+          const aliasEmailLower = alias.alias_email.toLowerCase();
           const rawMatch = rawStalwartIdentities?.find(
-            (r) => r.email?.toLowerCase() === alias.alias_email.toLowerCase()
+            (r) => r.email?.toLowerCase() === aliasEmailLower
           );
-          const htmlSig = rawMatch?.htmlSignature || alias.signature_html || '';
+          const savedAliasSig =
+            typeof window !== 'undefined'
+              ? localStorage.getItem(`revlet_signature_${aliasEmailLower}`)
+              : null;
+          const htmlSig = savedAliasSig ?? rawMatch?.htmlSignature ?? alias.signature_html ?? '';
+
+          const savedAliasName =
+            typeof window !== 'undefined'
+              ? localStorage.getItem(`revlet_display_name_${aliasEmailLower}`)
+              : null;
+          const aliasName =
+            savedAliasName || rawMatch?.name || alias.display_name || mailbox.display_name;
+
           return {
             id: rawMatch?.id || `id-alias-${alias.id}`,
-            name: rawMatch?.name || alias.display_name || mailbox.display_name,
-            email: alias.alias_email.toLowerCase(),
-            replyTo: [{ name: alias.display_name, email: alias.alias_email.toLowerCase() }],
+            name: aliasName,
+            email: aliasEmailLower,
+            replyTo: [{ name: aliasName, email: aliasEmailLower }],
             bcc: null,
             textSignature: htmlSig ? htmlSig.replace(/<[^>]+>/g, ' ').trim() : '',
             htmlSignature: htmlSig,
@@ -251,9 +275,9 @@ export class StalwartAdminService {
         }),
       {
         id: `id-primary-${mailbox.id}`,
-        name: mailbox.display_name,
+        name: primaryDisplayName,
         email: primaryEmailLower,
-        replyTo: [{ name: mailbox.display_name, email: primaryEmailLower }],
+        replyTo: [{ name: primaryDisplayName, email: primaryEmailLower }],
         bcc: null,
         textSignature: defaultPrimarySig ? defaultPrimarySig.replace(/<[^>]+>/g, ' ').trim() : '',
         htmlSignature: defaultPrimarySig,

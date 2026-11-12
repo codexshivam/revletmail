@@ -34,6 +34,7 @@ import {
   Search,
   Plus,
   Reply,
+  ReplyAll,
   Forward,
   Paperclip,
   CheckSquare,
@@ -124,6 +125,7 @@ export function JmapWebmailClient({
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
+  const [settingsVersion, setSettingsVersion] = useState(0);
 
   // Collapsible sidebar sections
   const [isAliasesExpanded, setIsAliasesExpanded] = useState(true);
@@ -488,7 +490,7 @@ export function JmapWebmailClient({
 
       return true;
     });
-  }, [activeMailboxEmails, activeFolder, selectedAliasFilter, searchQuery]);
+  }, [activeMailboxEmails, activeFolder, selectedAliasFilter, searchQuery, settingsVersion]);
 
   // Keep selected email in sync
   const selectedEmail: JmapEmail | null = useMemo(() => {
@@ -701,11 +703,43 @@ export function JmapWebmailClient({
     return 25;
   });
 
-  // Re-read page size whenever settings modal closes
+  const [defaultReplyPref, setDefaultReplyPref] = useState<'reply' | 'reply_all'>('reply');
+
+  useEffect(() => {
+    const handleSettingsUpdated = () => {
+      if (typeof window !== 'undefined') {
+        const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
+        if (savedPageSize) setPageSize(parseInt(savedPageSize, 10) || 25);
+
+        const savedReply = localStorage.getItem('revlet_setting_default_reply');
+        if (savedReply === 'reply' || savedReply === 'reply_all') {
+          setDefaultReplyPref(savedReply);
+        }
+      }
+      setSettingsVersion((v) => v + 1);
+    };
+
+    if (typeof window !== 'undefined') {
+      const savedReply = localStorage.getItem('revlet_setting_default_reply');
+      if (savedReply === 'reply' || savedReply === 'reply_all') {
+        setDefaultReplyPref(savedReply);
+      }
+    }
+
+    window.addEventListener('revlet_settings_updated', handleSettingsUpdated);
+    return () => window.removeEventListener('revlet_settings_updated', handleSettingsUpdated);
+  }, []);
+
+  // Re-read page size & preferences whenever settings modal closes
   useEffect(() => {
     if (!isSettingsModalOpen && typeof window !== 'undefined') {
       const saved = localStorage.getItem('revlet_setting_pagesize');
       if (saved) setPageSize(parseInt(saved, 10) || 25);
+      const savedReply = localStorage.getItem('revlet_setting_default_reply');
+      if (savedReply === 'reply' || savedReply === 'reply_all') {
+        setDefaultReplyPref(savedReply);
+      }
+      setSettingsVersion((v) => v + 1);
     }
   }, [isSettingsModalOpen]);
 
@@ -1934,15 +1968,21 @@ export function JmapWebmailClient({
                     ) : (
                       /* NORMAL FOLDERS (Inbox, Sent, Starred, Archive, Spam) */
                       <>
-                        {/* Reply */}
+                        {/* Reply / Reply All based on Default Reply Preference */}
                         <button
                           type="button"
                           onClick={() => openSmartReply(selectedEmail)}
                           className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 hover:text-slate-950 flex items-center gap-1.5 transition-colors shadow-2xs"
-                          title="Reply"
+                          title={defaultReplyPref === 'reply_all' ? 'Reply all' : 'Reply'}
                         >
-                          <Reply className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">Reply</span>
+                          {defaultReplyPref === 'reply_all' ? (
+                            <ReplyAll className="w-3.5 h-3.5" />
+                          ) : (
+                            <Reply className="w-3.5 h-3.5" />
+                          )}
+                          <span className="hidden sm:inline">
+                            {defaultReplyPref === 'reply_all' ? 'Reply all' : 'Reply'}
+                          </span>
                         </button>
 
                         {/* Forward */}

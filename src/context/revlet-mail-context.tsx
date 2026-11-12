@@ -457,13 +457,30 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               const existing = prev.find(
                 (m) => m.id === user.userId || m.primary_email === user.email
               );
+              const savedSig =
+                existing?.signature_html ||
+                (typeof window !== 'undefined'
+                  ? localStorage.getItem(`revlet_signature_${user.email.toLowerCase()}`) || ''
+                  : '');
+              const savedName =
+                existing?.display_name ||
+                (typeof window !== 'undefined'
+                  ? localStorage.getItem(`revlet_display_name_${user.email.toLowerCase()}`) || user.displayName
+                  : user.displayName);
+
+              const mergedMailbox: Mailbox = {
+                ...userMailbox,
+                display_name: savedName || userMailbox.display_name,
+                signature_html: savedSig || userMailbox.signature_html,
+              };
+
               return existing
                 ? prev.map((m) =>
                     m.id === user.userId || m.primary_email === user.email
-                      ? userMailbox
+                      ? mergedMailbox
                       : m
                   )
-                : [userMailbox, ...prev];
+                : [mergedMailbox, ...prev];
             });
             setActiveMailboxIdState(user.userId);
 
@@ -1094,10 +1111,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       displayName: string;
       signatureHtml: string;
     }) => {
-      if (input.isPrimary) {
+      const mbId = activeMailbox?.id;
+      if (input.isPrimary || !input.aliasId) {
         setMailboxes((prev) =>
           prev.map((m) =>
-            m.id === activeMailbox.id
+            m.id === mbId || (currentUser && m.primary_email === currentUser.email)
               ? {
                   ...m,
                   display_name: input.displayName.trim() || m.display_name,
@@ -1106,7 +1124,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               : m
           )
         );
-      } else if (input.aliasId) {
+      }
+      if (input.aliasId) {
         setEmailAliases((prev) =>
           prev.map((a) =>
             a.id === input.aliasId
@@ -1120,36 +1139,38 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         );
       }
 
-      appendStalwartLog({
-        id: `sync-${Date.now()}`,
-        org_id: activeOrg.id,
-        timestamp: new Date().toISOString(),
-        method: 'JMAP',
-        endpoint: '/jmap (Identity/set)',
-        principal_name: activeMailbox.primary_email,
-        payload: {
-          using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:submission'],
-          methodCalls: [
-            [
-              'Identity/set',
-              {
-                accountId: activeMailbox.id,
-                update: {
-                  [input.identityId]: {
-                    name: input.displayName,
-                    htmlSignature: input.signatureHtml,
+      if (activeOrg && activeMailbox) {
+        appendStalwartLog({
+          id: `sync-${Date.now()}`,
+          org_id: activeOrg.id,
+          timestamp: new Date().toISOString(),
+          method: 'JMAP',
+          endpoint: '/jmap (Identity/set)',
+          principal_name: activeMailbox.primary_email,
+          payload: {
+            using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:submission'],
+            methodCalls: [
+              [
+                'Identity/set',
+                {
+                  accountId: activeMailbox.id,
+                  update: {
+                    [input.identityId]: {
+                      name: input.displayName,
+                      htmlSignature: input.signatureHtml,
+                    },
                   },
                 },
-              },
-              'idSet0',
+                'idSet0',
+              ],
             ],
-          ],
-        },
-        status_code: 200,
-        summary: `Updated JMAP Identity "${input.displayName}" signature & sender profile via Identity/set`,
-      });
+          },
+          status_code: 200,
+          summary: `Updated JMAP Identity "${input.displayName}" signature & sender profile via Identity/set`,
+        });
+      }
     },
-    [activeMailbox, activeOrg.id, appendStalwartLog]
+    [activeMailbox, activeOrg, currentUser, appendStalwartLog]
   );
 
   // 1-to-Many Group Aliases (Distribution Lists)
@@ -2129,6 +2150,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         sortedJmapIdentities.find((i) => i.id === defaultFromIdentityId) ||
         primaryIdentity;
 
+      const rawSig =
+        chosenIdentity?.htmlSignature ||
+        (chosenIdentity?.email && typeof window !== 'undefined'
+          ? localStorage.getItem(`revlet_signature_${chosenIdentity.email.toLowerCase()}`)
+          : null) ||
+        '';
+      const cleanSig = rawSig ? rawSig.replace(/<[^>]+>/g, ' ').trim() : '';
+      const initialBody = cleanSig ? `\n\n--\n${cleanSig}` : '';
+
       setComposeState({
         isOpen: true,
         fromIdentityId: chosenIdentity?.id,
@@ -2136,7 +2166,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         cc: [],
         bcc: [],
         subject: '',
-        bodyText: '',
+        bodyText: initialBody,
         autoMatchedAlias: null,
       });
     },
