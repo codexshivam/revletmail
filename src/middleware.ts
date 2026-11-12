@@ -52,19 +52,9 @@ export function middleware(request: NextRequest) {
   const sessionCookie = request.cookies.get('revlet_mail_session')?.value;
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-  // If entering root '/' of mail.revlet.me:
-  // Redirect directly to /mail if authenticated, or /login if not authenticated
-  if (pathname === '/') {
-    if (sessionCookie) {
-      return NextResponse.redirect(new URL('/mail', request.url));
-    } else {
-      return NextResponse.redirect(new URL('/login', request.url));
-    }
-  }
-
-  // If on login page and already authenticated, redirect to /mail
+  // If on login page and already authenticated, redirect to mailbox root '/'
   if (pathname === '/login' && sessionCookie) {
-    return NextResponse.redirect(new URL('/mail', request.url));
+    return NextResponse.redirect(new URL('/', request.url));
   }
 
   // If on a protected app page and not authenticated, redirect to login

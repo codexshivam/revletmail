@@ -1,7 +1,6 @@
-// Revlet Mail PWA Service Worker - Offline Shell Caching
-const CACHE_NAME = 'revletmail-v1';
+// Revlet Mail PWA Service Worker
+const CACHE_NAME = 'revletmail-v2';
 const STATIC_ASSETS = [
-  '/',
   '/favicon.ico',
   '/favicon.svg',
   '/manifest.json',
@@ -15,11 +14,10 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  // Purge all old caches (including revletmail-v1 that cached '/')
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
-      )
+      Promise.all(keys.map((key) => caches.delete(key)))
     )
   );
   self.clients.claim();
@@ -27,18 +25,16 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
-  // Ignore API requests and auth routes from offline cache
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith('/api/')) return;
+
+  // NEVER cache API requests, auth routes, or HTML page navigations!
+  if (url.pathname.startsWith('/api/') || event.request.mode === 'navigate') {
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
-      return (
-        cached ||
-        fetch(event.request).catch(() => {
-          return caches.match('/');
-        })
-      );
+      return cached || fetch(event.request);
     })
   );
 });
