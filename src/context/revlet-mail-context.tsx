@@ -1782,6 +1782,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         },
         to: input.to.map((addr) => ({ name: addr.split('@')[0], email: addr })),
         cc: (input.cc || []).map((addr) => ({ name: addr.split('@')[0], email: addr })),
+        bcc: (input.bcc || []).map((addr) => ({ name: addr.split('@')[0], email: addr })),
         deliveredTo: !selectedIdentity.isPrimary ? selectedIdentity.email : '',
         aliasBadge: !selectedIdentity.isPrimary
           ? {
@@ -1814,14 +1815,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       });
 
       // Auto-collect outbound recipients into Stalwart Contacts (Collected address book)
-      input.to.forEach((recip) => autoCollectContact(recip));
+      [...input.to, ...(input.cc || []), ...(input.bcc || [])].forEach((recip) =>
+        autoCollectContact(recip)
+      );
 
       if (currentUser) {
         fetchLiveEmails();
       }
 
       // If recipient is an internal alias, group list, plus-address, or catch-all in our org, also deliver inbound copy!
-      input.to.forEach((recipientRaw) => {
+      [...input.to, ...(input.cc || []), ...(input.bcc || [])].forEach((recipientRaw) => {
         const recipient = recipientRaw.trim().toLowerCase();
         // Check if recipient is a 1-to-Many group list
         const matchedGroup = orgGroupAliases.find(

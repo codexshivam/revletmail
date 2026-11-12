@@ -138,6 +138,13 @@ export function JmapWebmailClient({
   const filterButtonRef = React.useRef<HTMLButtonElement>(null);
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
+
+  // Reading Pane Header Details toggle
+  const [showEmailDetails, setShowEmailDetails] = useState(false);
+
+  useEffect(() => {
+    setShowEmailDetails(false);
+  }, [selectedEmailId]);
   const [filterSubject, setFilterSubject] = useState('');
   const [filterHasWords, setFilterHasWords] = useState('');
   const [filterDoesntHave, setFilterDoesntHave] = useState('');
@@ -2366,32 +2373,289 @@ export function JmapWebmailClient({
                   </div>
                 </div>
 
-                {/* Sender Metadata Block (Clean, quiet, no DKIM/SPF noise) */}
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-zinc-950 text-sm">
+                {/* Sender Metadata Block with Gmail-style Recipient Inspector */}
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3 text-xs">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-slate-950 text-sm">
                           {selectedEmail.from.name || selectedEmail.from.email}
                         </span>
-                        <span className="font-mono text-zinc-500 text-xs">
+                        <span className="font-mono text-slate-500 text-xs">
                           &lt;{selectedEmail.from.email}&gt;
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-zinc-600 flex-wrap">
-                        <span>
-                          to:{' '}
-                          <code className="font-mono text-zinc-900 font-medium">
-                            {selectedEmail.deliveredTo}
-                          </code>
-                        </span>
-                        <span className="text-zinc-300">·</span>
-                        <span className="font-mono tabular-nums text-zinc-600 font-medium">
+
+                      <div className="flex items-center gap-2 text-xs text-slate-600 flex-wrap">
+                        {/* Concise Recipient Summary */}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-medium text-slate-700">to:</span>
+                          {(() => {
+                            const toList = selectedEmail.to || [];
+                            if (toList.length === 0) {
+                              return (
+                                <code className="font-mono text-slate-900 font-medium">
+                                  {selectedEmail.deliveredTo || 'undisclosed-recipients'}
+                                </code>
+                              );
+                            }
+                            const first = toList[0];
+                            const firstName =
+                              first.name && first.name !== first.email
+                                ? first.name
+                                : first.email.split('@')[0];
+                            const extraCount = toList.length - 1;
+
+                            return (
+                              <span className="font-medium text-slate-900">
+                                {firstName}
+                                {extraCount > 0 && (
+                                  <span className="text-slate-500 font-normal">
+                                    {` +${extraCount} ${extraCount === 1 ? 'other' : 'others'}`}
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          })()}
+
+                          {/* Quick CC count badge if any */}
+                          {selectedEmail.cc && selectedEmail.cc.length > 0 && (
+                            <span className="inline-flex items-center text-[10px] font-mono font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                              cc: {selectedEmail.cc.length}
+                            </span>
+                          )}
+
+                          {/* Quick BCC count badge if any (for Sent emails) */}
+                          {selectedEmail.bcc && selectedEmail.bcc.length > 0 && (
+                            <span className="inline-flex items-center text-[10px] font-mono font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                              bcc: {selectedEmail.bcc.length}
+                            </span>
+                          )}
+
+                          {/* Details Toggle Button */}
+                          <button
+                            type="button"
+                            onClick={() => setShowEmailDetails(!showEmailDetails)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-950 bg-slate-100 hover:bg-slate-200/90 px-1.5 py-0.5 rounded transition-colors cursor-pointer select-none"
+                            title={showEmailDetails ? 'Hide header details' : 'Show header details'}
+                          >
+                            <span>{showEmailDetails ? 'Hide details' : 'Details'}</span>
+                            <ChevronDown
+                              className={cn(
+                                'w-3 h-3 text-slate-500 transition-transform duration-150',
+                                showEmailDetails && 'rotate-180'
+                              )}
+                            />
+                          </button>
+                        </div>
+
+                        <span className="text-slate-300">·</span>
+                        <span className="font-mono tabular-nums text-slate-600 font-medium">
                           {formatFullDate(selectedEmail.receivedAt)}
                         </span>
                       </div>
                     </div>
                   </div>
+
+                  {/* Expanded Gmail-style Details Card */}
+                  {showEmailDetails && (
+                    <div className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/90 text-xs shadow-xs space-y-2.5 select-text transition-all">
+                      {/* From */}
+                      <div className="flex items-start gap-3">
+                        <span className="w-16 text-slate-500 font-medium shrink-0 pt-0.5">from:</span>
+                        <div className="flex items-center gap-1.5 flex-wrap font-medium text-slate-900">
+                          <span>{selectedEmail.from.name}</span>
+                          <span className="text-slate-500 font-mono text-[11px]">
+                            &lt;{selectedEmail.from.email}&gt;
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* To: Handles 1 to 100+ recipients cleanly */}
+                      <div className="flex items-start gap-3">
+                        <div className="w-16 text-slate-500 font-medium shrink-0 pt-0.5 flex items-center gap-1">
+                          <span>to:</span>
+                          {(selectedEmail.to || []).length > 1 && (
+                            <span className="text-[10px] font-mono text-slate-500 font-semibold bg-slate-200/70 px-1 rounded">
+                              {selectedEmail.to.length}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          {(selectedEmail.to || []).length <= 4 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {(selectedEmail.to || []).map((rcpt, idx) => (
+                                <span
+                                  key={idx}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-xs font-mono shadow-2xs"
+                                >
+                                  {rcpt.name && rcpt.name !== rcpt.email ? (
+                                    <span className="font-sans font-medium text-slate-900">
+                                      {rcpt.name}
+                                    </span>
+                                  ) : null}
+                                  <span className="text-slate-600">&lt;{rcpt.email}&gt;</span>
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <div className="max-h-36 overflow-y-auto custom-scrollbar p-1.5 bg-white rounded-md border border-slate-200 flex flex-wrap gap-1 shadow-2xs">
+                                {(selectedEmail.to || []).map((rcpt, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100/80 border border-slate-200/80 text-slate-800 text-[11px] font-mono"
+                                    title={rcpt.email}
+                                  >
+                                    {rcpt.name && rcpt.name !== rcpt.email ? (
+                                      <span className="font-sans font-medium text-slate-900">
+                                        {rcpt.name}
+                                      </span>
+                                    ) : null}
+                                    <span className="text-slate-600">&lt;{rcpt.email}&gt;</span>
+                                  </span>
+                                ))}
+                              </div>
+                              <div className="text-[10px] text-slate-400 font-medium">
+                                Showing all {selectedEmail.to.length} recipients
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* CC: Handles 1 to 100+ recipients cleanly */}
+                      {selectedEmail.cc && selectedEmail.cc.length > 0 && (
+                        <div className="flex items-start gap-3 pt-1 border-t border-slate-200/60">
+                          <div className="w-16 text-slate-500 font-medium shrink-0 pt-0.5 flex items-center gap-1">
+                            <span>cc:</span>
+                            <span className="text-[10px] font-mono text-slate-500 font-semibold bg-slate-200/70 px-1 rounded">
+                              {selectedEmail.cc.length}
+                            </span>
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            {selectedEmail.cc.length <= 4 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedEmail.cc.map((rcpt, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-xs font-mono shadow-2xs"
+                                  >
+                                    {rcpt.name && rcpt.name !== rcpt.email ? (
+                                      <span className="font-sans font-medium text-slate-900">
+                                        {rcpt.name}
+                                      </span>
+                                    ) : null}
+                                    <span className="text-slate-600">&lt;{rcpt.email}&gt;</span>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="max-h-36 overflow-y-auto custom-scrollbar p-1.5 bg-white rounded-md border border-slate-200 flex flex-wrap gap-1 shadow-2xs">
+                                  {selectedEmail.cc.map((rcpt, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100/80 border border-slate-200/80 text-slate-800 text-[11px] font-mono"
+                                      title={rcpt.email}
+                                    >
+                                      {rcpt.name && rcpt.name !== rcpt.email ? (
+                                        <span className="font-sans font-medium text-slate-900">
+                                          {rcpt.name}
+                                        </span>
+                                      ) : null}
+                                      <span className="text-slate-600">&lt;{rcpt.email}&gt;</span>
+                                    </span>
+                                  ))}
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-medium">
+                                  Showing all {selectedEmail.cc.length} Cc recipients
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* BCC: Handles 1 to 100+ recipients cleanly */}
+                      {selectedEmail.bcc && selectedEmail.bcc.length > 0 && (
+                        <div className="flex items-start gap-3 pt-1 border-t border-slate-200/60">
+                          <div className="w-16 text-slate-500 font-medium shrink-0 pt-0.5 flex items-center gap-1">
+                            <span>bcc:</span>
+                            <span className="text-[10px] font-mono text-slate-500 font-semibold bg-slate-200/70 px-1 rounded">
+                              {selectedEmail.bcc.length}
+                            </span>
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            {selectedEmail.bcc.length <= 4 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedEmail.bcc.map((rcpt, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-800 text-xs font-mono shadow-2xs"
+                                  >
+                                    {rcpt.name && rcpt.name !== rcpt.email ? (
+                                      <span className="font-sans font-medium text-slate-900">
+                                        {rcpt.name}
+                                      </span>
+                                    ) : null}
+                                    <span className="text-slate-600">&lt;{rcpt.email}&gt;</span>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="max-h-36 overflow-y-auto custom-scrollbar p-1.5 bg-white rounded-md border border-slate-200 flex flex-wrap gap-1 shadow-2xs">
+                                  {selectedEmail.bcc.map((rcpt, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100/80 border border-slate-200/80 text-slate-800 text-[11px] font-mono"
+                                      title={rcpt.email}
+                                    >
+                                      {rcpt.name && rcpt.name !== rcpt.email ? (
+                                        <span className="font-sans font-medium text-slate-900">
+                                          {rcpt.name}
+                                        </span>
+                                      ) : null}
+                                      <span className="text-slate-600">&lt;{rcpt.email}&gt;</span>
+                                    </span>
+                                  ))}
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-medium">
+                                  Showing all {selectedEmail.bcc.length} Bcc recipients
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Date */}
+                      <div className="flex items-start gap-3 pt-1 border-t border-slate-200/60">
+                        <span className="w-16 text-slate-500 font-medium shrink-0">date:</span>
+                        <span className="font-mono text-slate-700">
+                          {formatFullDate(selectedEmail.receivedAt)}
+                        </span>
+                      </div>
+
+                      {/* Subject */}
+                      <div className="flex items-start gap-3">
+                        <span className="w-16 text-slate-500 font-medium shrink-0">subject:</span>
+                        <span className="font-medium text-slate-900">
+                          {selectedEmail.subject || '(No Subject)'}
+                        </span>
+                      </div>
+
+                      {/* Delivered to */}
+                      {selectedEmail.deliveredTo && (
+                        <div className="flex items-start gap-3">
+                          <span className="w-16 text-slate-500 font-medium shrink-0">delivered:</span>
+                          <span className="font-mono text-slate-700">{selectedEmail.deliveredTo}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                   {/* Sandboxed Email Body with Tracker Blocking */}
                   <div className="py-2">
@@ -2439,7 +2703,6 @@ export function JmapWebmailClient({
                       </div>
                     </div>
                   )}
-                </div>
 
                 {/* Inline Quick Reply Box */}
                 {matchedReplyIdentity && (

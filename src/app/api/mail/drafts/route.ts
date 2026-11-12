@@ -117,6 +117,15 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#039;');
 }
 
+function extractEmail(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const match =
+    raw.match(/<([^>]+)>/) ||
+    raw.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+  if (match) return match[1].trim().toLowerCase();
+  return raw.replace(/^[<"'\s]+|[>"'\s]+$/g, '').trim().toLowerCase();
+}
+
 /**
  * POST /api/mail/drafts
  * Saves or updates a draft email in Stalwart Drafts mailbox.
@@ -154,14 +163,17 @@ export async function POST(req: NextRequest) {
     const rawBcc: string[] = Array.isArray(body.bcc) ? body.bcc : [];
 
     const toObjs = rawTo
-      .filter((e) => typeof e === 'string' && e.includes('@'))
-      .map((e) => ({ name: e.split('@')[0], email: e.trim() }));
+      .map(extractEmail)
+      .filter((e) => e.includes('@'))
+      .map((e) => ({ name: e.split('@')[0], email: e }));
     const ccObjs = rawCc
-      .filter((e) => typeof e === 'string' && e.includes('@'))
-      .map((e) => ({ name: e.split('@')[0], email: e.trim() }));
+      .map(extractEmail)
+      .filter((e) => e.includes('@'))
+      .map((e) => ({ name: e.split('@')[0], email: e }));
     const bccObjs = rawBcc
-      .filter((e) => typeof e === 'string' && e.includes('@'))
-      .map((e) => ({ name: e.split('@')[0], email: e.trim() }));
+      .map(extractEmail)
+      .filter((e) => e.includes('@'))
+      .map((e) => ({ name: e.split('@')[0], email: e }));
 
     const senderEmail = (typeof body.fromEmail === 'string' && body.fromEmail.trim()) || session.email;
     const senderName = (typeof body.fromName === 'string' && body.fromName.trim()) || session.displayName || senderEmail.split('@')[0];

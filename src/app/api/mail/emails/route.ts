@@ -509,6 +509,15 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
+function extractEmail(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const match =
+    raw.match(/<([^>]+)>/) ||
+    raw.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+  if (match) return match[1].trim().toLowerCase();
+  return raw.replace(/^[<"'\s]+|[>"'\s]+$/g, '').trim().toLowerCase();
+}
+
 /**
  * POST /api/mail/emails
  * Creates an email in the user's Sent mailbox and submits it for delivery via Stalwart JMAP
@@ -532,25 +541,13 @@ export async function POST(req: NextRequest) {
     const rawBcc: string[] = Array.isArray(body.bcc) ? body.bcc : [];
 
     const cleanTo = Array.from(
-      new Set(
-        rawTo
-          .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
-          .filter((e) => e.includes('@'))
-      )
+      new Set(rawTo.map(extractEmail).filter((e) => e.includes('@')))
     );
     const cleanCc = Array.from(
-      new Set(
-        rawCc
-          .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
-          .filter((e) => e.includes('@'))
-      )
+      new Set(rawCc.map(extractEmail).filter((e) => e.includes('@')))
     );
     const cleanBcc = Array.from(
-      new Set(
-        rawBcc
-          .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
-          .filter((e) => e.includes('@'))
-      )
+      new Set(rawBcc.map(extractEmail).filter((e) => e.includes('@')))
     );
 
     if (cleanTo.length === 0) {

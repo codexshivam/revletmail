@@ -125,11 +125,27 @@ export function FloatingComposeModal() {
   const isSavingDraftRef = useRef(false);
   const lastSavedSigRef = useRef<string>('');
 
+  const extractEmailList = (input: string): string[] => {
+    return input
+      .split(/[,;\n\r\t]+/)
+      .map((s) => {
+        const match =
+          s.match(/<([^>]+)>/) ||
+          s.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+        return match
+          ? match[1].trim().toLowerCase()
+          : s.replace(/^[<"'\s]+|[>"'\s]+$/g, '').trim().toLowerCase();
+      })
+      .filter((e) => e.includes('@'));
+  };
+
   const latestDraftRef = useRef({
     draftId: composeState.draftId,
     subject: composeState.subject,
     bodyText: composeState.bodyText,
     to: composeState.to,
+    cc: composeState.cc,
+    bcc: composeState.bcc,
     fromIdentityId: composeState.fromIdentityId,
   });
 
@@ -139,6 +155,8 @@ export function FloatingComposeModal() {
       subject: composeState.subject,
       bodyText: composeState.bodyText,
       to: composeState.to,
+      cc: composeState.cc,
+      bcc: composeState.bcc,
       fromIdentityId: composeState.fromIdentityId,
     };
   }, [
@@ -146,8 +164,16 @@ export function FloatingComposeModal() {
     composeState.subject,
     composeState.bodyText,
     composeState.to,
+    composeState.cc,
+    composeState.bcc,
     composeState.fromIdentityId,
   ]);
+
+  useEffect(() => {
+    if (composeState.cc.length > 0 || composeState.bcc.length > 0) {
+      setShowCcBcc(true);
+    }
+  }, [composeState.cc.length, composeState.bcc.length]);
 
   useEffect(() => {
     if (!composeState.isOpen) {
@@ -167,11 +193,13 @@ export function FloatingComposeModal() {
       if (isSavingDraftRef.current) return;
 
       const cur = latestDraftRef.current;
-      const extraTo = recipientInput
-        .split(/[,;\s]+/)
-        .map((s) => s.trim().toLowerCase())
-        .filter((s) => s.includes('@'));
+      const extraTo = extractEmailList(recipientInput);
       const combinedTo = Array.from(new Set([...cur.to, ...extraTo]));
+      const extraCc = extractEmailList(ccInput);
+      const combinedCc = Array.from(new Set([...cur.cc, ...extraCc]));
+      const extraBcc = extractEmailList(bccInput);
+      const combinedBcc = Array.from(new Set([...cur.bcc, ...extraBcc]));
+
       const fullBody = quotedText.trim()
         ? (cur.bodyText.trim() ? `${cur.bodyText.trim()}\n\n${quotedText.trim()}` : quotedText.trim())
         : cur.bodyText;
@@ -179,6 +207,8 @@ export function FloatingComposeModal() {
       // Only save if there is actually some content
       const hasContent =
         combinedTo.length > 0 ||
+        combinedCc.length > 0 ||
+        combinedBcc.length > 0 ||
         (cur.subject && cur.subject.trim()) ||
         (fullBody && fullBody.trim());
 
@@ -186,6 +216,8 @@ export function FloatingComposeModal() {
 
       const currentSig = JSON.stringify({
         to: combinedTo,
+        cc: combinedCc,
+        bcc: combinedBcc,
         subject: cur.subject.trim(),
         body: fullBody.trim(),
       });
@@ -200,6 +232,8 @@ export function FloatingComposeModal() {
           draftId: cur.draftId,
           fromIdentityId: cur.fromIdentityId,
           to: combinedTo,
+          cc: combinedCc,
+          bcc: combinedBcc,
           subject: cur.subject,
           bodyText: fullBody,
         });
@@ -219,7 +253,7 @@ export function FloatingComposeModal() {
         isSavingDraftRef.current = false;
       }
     },
-    [recipientInput, saveDraft, toast, quotedText, updateComposeState]
+    [recipientInput, ccInput, bccInput, saveDraft, toast, quotedText, updateComposeState]
   );
 
   // Auto-save debounce (1800ms) on compose edits
@@ -228,7 +262,11 @@ export function FloatingComposeModal() {
 
     const hasAnyContent =
       composeState.to.length > 0 ||
+      composeState.cc.length > 0 ||
+      composeState.bcc.length > 0 ||
       recipientInput.trim().length > 0 ||
+      ccInput.trim().length > 0 ||
+      bccInput.trim().length > 0 ||
       composeState.subject.trim().length > 0 ||
       composeState.bodyText.trim().length > 0;
 
@@ -255,7 +293,11 @@ export function FloatingComposeModal() {
     composeState.subject,
     composeState.bodyText,
     composeState.to,
+    composeState.cc,
+    composeState.bcc,
     recipientInput,
+    ccInput,
+    bccInput,
     triggerSaveDraft,
   ]);
 
@@ -291,11 +333,13 @@ export function FloatingComposeModal() {
 
   if (!composeState.isOpen || !selectedIdentity) return null;
 
-  const addRecipientChip = (email: string) => {
-    const cleaned = email.trim().toLowerCase();
-    if (!cleaned || !cleaned.includes('@')) return;
-    if (!composeState.to.includes(cleaned)) {
-      updateComposeState({ to: [...composeState.to, cleaned] });
+  const addRecipientChip = (input: string) => {
+    const emails = extractEmailList(input);
+    if (emails.length === 0) return;
+    const existing = new Set(composeState.to);
+    const toAdd = emails.filter((e) => !existing.has(e));
+    if (toAdd.length > 0) {
+      updateComposeState({ to: [...composeState.to, ...toAdd] });
     }
     setRecipientInput('');
     setShowDirectorySuggestions(false);
@@ -307,11 +351,13 @@ export function FloatingComposeModal() {
     });
   };
 
-  const addCcChip = (email: string) => {
-    const cleaned = email.trim().toLowerCase();
-    if (!cleaned || !cleaned.includes('@')) return;
-    if (!composeState.cc.includes(cleaned)) {
-      updateComposeState({ cc: [...composeState.cc, cleaned] });
+  const addCcChip = (input: string) => {
+    const emails = extractEmailList(input);
+    if (emails.length === 0) return;
+    const existing = new Set(composeState.cc);
+    const toAdd = emails.filter((e) => !existing.has(e));
+    if (toAdd.length > 0) {
+      updateComposeState({ cc: [...composeState.cc, ...toAdd] });
     }
     setCcInput('');
   };
@@ -322,11 +368,13 @@ export function FloatingComposeModal() {
     });
   };
 
-  const addBccChip = (email: string) => {
-    const cleaned = email.trim().toLowerCase();
-    if (!cleaned || !cleaned.includes('@')) return;
-    if (!composeState.bcc.includes(cleaned)) {
-      updateComposeState({ bcc: [...composeState.bcc, cleaned] });
+  const addBccChip = (input: string) => {
+    const emails = extractEmailList(input);
+    if (emails.length === 0) return;
+    const existing = new Set(composeState.bcc);
+    const toAdd = emails.filter((e) => !existing.has(e));
+    if (toAdd.length > 0) {
+      updateComposeState({ bcc: [...composeState.bcc, ...toAdd] });
     }
     setBccInput('');
   };
@@ -483,10 +531,7 @@ export function FloatingComposeModal() {
   const handleSend = async () => {
     if (isSending) return;
 
-    const extraTo = recipientInput
-      .split(/[,;\s]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.includes('@'));
+    const extraTo = extractEmailList(recipientInput);
     const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
 
     if (finalTo.length === 0) {
@@ -498,17 +543,11 @@ export function FloatingComposeModal() {
       return;
     }
 
-    const ccList = ccInput
-      .split(/[,;\s]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.includes('@'));
-    const finalCc = Array.from(new Set([...composeState.cc, ...ccList]));
+    const extraCc = extractEmailList(ccInput);
+    const finalCc = Array.from(new Set([...composeState.cc, ...extraCc]));
 
-    const bccList = bccInput
-      .split(/[,;\s]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.includes('@'));
-    const finalBcc = Array.from(new Set([...composeState.bcc, ...bccList]));
+    const extraBcc = extractEmailList(bccInput);
+    const finalBcc = Array.from(new Set([...composeState.bcc, ...extraBcc]));
 
     const stashedIdentity = selectedIdentity;
     const stashedSubject = composeState.subject || '(No Subject)';
@@ -730,51 +769,72 @@ export function FloatingComposeModal() {
 
           {/* To: Recipient Chips + Directory Autocomplete */}
           <div className="px-4 py-2 border-b border-zinc-200 relative">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-medium text-zinc-500 w-12 shrink-0">
+            <div className="flex items-start gap-2">
+              <span className="text-xs font-medium text-zinc-500 w-12 shrink-0 pt-1 flex items-center gap-1">
                 To
+                {composeState.to.length > 2 && (
+                  <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
+                    {composeState.to.length}
+                  </span>
+                )}
               </span>
-              {composeState.to.map((email) => (
-                <span
-                  key={email}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200"
-                >
-                  <span className="font-mono text-[11px]">{email}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeRecipientChip(email)}
-                    className="text-zinc-400 hover:text-zinc-700"
+              <div className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5">
+                {composeState.to.map((email) => (
+                  <span
+                    key={email}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200 shrink-0"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-              <input
-                type="text"
-                value={recipientInput}
-                onFocus={() => setShowDirectorySuggestions(true)}
-                onBlur={() => setTimeout(() => setShowDirectorySuggestions(false), 180)}
-                onChange={(e) => {
-                  setRecipientInput(e.target.value);
-                  setShowDirectorySuggestions(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ',') {
-                    e.preventDefault();
-                    addRecipientChip(recipientInput);
+                    <span className="font-mono text-[11px] truncate max-w-[200px]" title={email}>
+                      {email}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeRecipientChip(email)}
+                      className="text-zinc-400 hover:text-zinc-700"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  value={recipientInput}
+                  onFocus={() => setShowDirectorySuggestions(true)}
+                  onBlur={() => setTimeout(() => setShowDirectorySuggestions(false), 180)}
+                  onChange={(e) => {
+                    setRecipientInput(e.target.value);
+                    setShowDirectorySuggestions(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault();
+                      addRecipientChip(recipientInput);
+                    }
+                  }}
+                  onPaste={(e) => {
+                    const pasteData = e.clipboardData.getData('text');
+                    if (
+                      pasteData &&
+                      (pasteData.includes(',') ||
+                        pasteData.includes(';') ||
+                        pasteData.includes('\n'))
+                    ) {
+                      e.preventDefault();
+                      addRecipientChip(pasteData);
+                    }
+                  }}
+                  placeholder={
+                    composeState.to.length === 0
+                      ? 'Enter recipient email or select contact...'
+                      : 'Add another...'
                   }
-                }}
-                placeholder={
-                  composeState.to.length === 0
-                    ? 'Enter recipient email or select contact...'
-                    : 'Add another...'
-                }
-                className="flex-1 min-w-[160px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-1 bg-transparent"
-              />
+                  className="flex-1 min-w-[160px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-1 bg-transparent"
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => setShowCcBcc(!showCcBcc)}
-                className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-1.5 py-0.5 rounded hover:bg-zinc-100"
+                className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-1.5 py-0.5 rounded hover:bg-zinc-100 shrink-0 self-start mt-0.5"
               >
                 Cc / Bcc
               </button>
@@ -822,74 +882,124 @@ export function FloatingComposeModal() {
           {/* Optional Cc / Bcc Row */}
           {showCcBcc && (
             <div className="px-4 py-2 border-b border-zinc-200 bg-zinc-50/50 space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-medium text-zinc-500 w-8 shrink-0">Cc</span>
-                {composeState.cc.map((email) => (
-                  <span
-                    key={email}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200"
-                  >
-                    <span className="font-mono text-[11px]">{email}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeCcChip(email)}
-                      className="text-zinc-400 hover:text-zinc-700"
+              <div className="flex items-start gap-2">
+                <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1 flex items-center gap-1">
+                  Cc
+                  {composeState.cc.length > 2 && (
+                    <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
+                      {composeState.cc.length}
+                    </span>
+                  )}
+                </span>
+                <div className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5">
+                  {composeState.cc.map((email) => (
+                    <span
+                      key={email}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200 shrink-0"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-                <input
-                  type="text"
-                  value={ccInput}
-                  onChange={(e) => setCcInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',') {
-                      e.preventDefault();
-                      addCcChip(ccInput);
+                      <span className="font-mono text-[11px] truncate max-w-[200px]" title={email}>
+                        {email}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeCcChip(email)}
+                        className="text-zinc-400 hover:text-zinc-700"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    type="text"
+                    value={ccInput}
+                    onChange={(e) => setCcInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        addCcChip(ccInput);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (ccInput.trim()) addCcChip(ccInput);
+                    }}
+                    onPaste={(e) => {
+                      const pasteData = e.clipboardData.getData('text');
+                      if (
+                        pasteData &&
+                        (pasteData.includes(',') ||
+                          pasteData.includes(';') ||
+                          pasteData.includes('\n'))
+                      ) {
+                        e.preventDefault();
+                        addCcChip(pasteData);
+                      }
+                    }}
+                    placeholder={
+                      composeState.cc.length === 0 ? 'Add Cc recipient...' : 'Add another...'
                     }
-                  }}
-                  onBlur={() => {
-                    if (ccInput.trim()) addCcChip(ccInput);
-                  }}
-                  placeholder={composeState.cc.length === 0 ? "Add Cc recipient..." : "Add another..."}
-                  className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
-                />
+                    className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
+                  />
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-medium text-zinc-500 w-8 shrink-0">Bcc</span>
-                {composeState.bcc.map((email) => (
-                  <span
-                    key={email}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200"
-                  >
-                    <span className="font-mono text-[11px]">{email}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeBccChip(email)}
-                      className="text-zinc-400 hover:text-zinc-700"
+              <div className="flex items-start gap-2">
+                <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1 flex items-center gap-1">
+                  Bcc
+                  {composeState.bcc.length > 2 && (
+                    <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
+                      {composeState.bcc.length}
+                    </span>
+                  )}
+                </span>
+                <div className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5">
+                  {composeState.bcc.map((email) => (
+                    <span
+                      key={email}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200 shrink-0"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-                <input
-                  type="text"
-                  value={bccInput}
-                  onChange={(e) => setBccInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',') {
-                      e.preventDefault();
-                      addBccChip(bccInput);
+                      <span className="font-mono text-[11px] truncate max-w-[200px]" title={email}>
+                        {email}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeBccChip(email)}
+                        className="text-zinc-400 hover:text-zinc-700"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    type="text"
+                    value={bccInput}
+                    onChange={(e) => setBccInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        addBccChip(bccInput);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (bccInput.trim()) addBccChip(bccInput);
+                    }}
+                    onPaste={(e) => {
+                      const pasteData = e.clipboardData.getData('text');
+                      if (
+                        pasteData &&
+                        (pasteData.includes(',') ||
+                          pasteData.includes(';') ||
+                          pasteData.includes('\n'))
+                      ) {
+                        e.preventDefault();
+                        addBccChip(pasteData);
+                      }
+                    }}
+                    placeholder={
+                      composeState.bcc.length === 0 ? 'Add Bcc recipient...' : 'Add another...'
                     }
-                  }}
-                  onBlur={() => {
-                    if (bccInput.trim()) addBccChip(bccInput);
-                  }}
-                  placeholder={composeState.bcc.length === 0 ? "Add Bcc recipient..." : "Add another..."}
-                  className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
-                />
+                    className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
+                  />
+                </div>
               </div>
             </div>
           )}
