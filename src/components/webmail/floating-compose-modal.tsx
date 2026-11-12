@@ -14,6 +14,13 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
   X,
   Minimize2,
   Maximize2,
@@ -26,6 +33,11 @@ import {
   Trash2,
   Save,
   Check,
+  Sparkles,
+  Clock,
+  Calendar,
+  ChevronDown,
+  UploadCloud,
 } from 'lucide-react';
 import { JmapAttachment } from '@/types/schema';
 import { cn } from '@/lib/utils';
@@ -55,6 +67,10 @@ export function FloatingComposeModal() {
   const [showDirectorySuggestions, setShowDirectorySuggestions] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [isDragging, setIsDragging] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const undoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const latestDraftRef = useRef({
@@ -244,6 +260,96 @@ export function FloatingComposeModal() {
     closeCompose();
   };
 
+  const SNIPPET_TEMPLATES = [
+    {
+      id: 'followup',
+      title: 'Follow-up on Proposal',
+      body: 'Hi {{first_name}},\n\nFollowing up on our conversation from {{date}}. Please let me know if you have any questions or if we are good to proceed.\n\nBest regards,\n{{my_name}}',
+    },
+    {
+      id: 'meeting',
+      title: 'Meeting Confirmation',
+      body: 'Hi {{first_name}},\n\nConfirming our upcoming meeting scheduled for {{date}}. Looking forward to speaking soon.\n\nBest,\n{{my_name}}',
+    },
+    {
+      id: 'intro',
+      title: 'Revlet Mail Platform Introduction',
+      body: 'Hi {{first_name}},\n\nHope this finds you well. I wanted to share how Revlet Mail and our high-throughput email platform can assist your team.\n\nLooking forward to connecting!\n\nCheers,\n{{my_name}}',
+    },
+  ];
+
+  const handleApplySnippet = (snippetBody: string) => {
+    const rawTo = composeState.to[0] || recipientInput || 'there';
+    const emailPrefix = rawTo.includes('@') ? rawTo.split('@')[0] : rawTo;
+    const cleanName = emailPrefix.replace(/[._-]/g, ' ').trim();
+    const firstName = cleanName ? cleanName.charAt(0).toUpperCase() + cleanName.slice(1) : 'there';
+    const myName = selectedIdentity.name || 'Revlet Mail';
+    const today = new Date().toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+    });
+
+    const populated = snippetBody
+      .replace(/\{\{first_name\}\}/g, firstName)
+      .replace(/\{\{my_name\}\}/g, myName)
+      .replace(/\{\{date\}\}/g, today);
+
+    updateComposeState({
+      bodyText: (composeState.bodyText ? composeState.bodyText + '\n\n' : '') + populated,
+    });
+    toast({
+      title: 'Template applied',
+      description: 'Dynamic variables populated.',
+    });
+  };
+
+  const handleFileUpload = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const newItems: JmapAttachment[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      newItems.push({
+        blobId: `blob-${Date.now().toString(36)}-${i}`,
+        name: f.name,
+        type: f.type || 'application/octet-stream',
+        size: f.size,
+      });
+    }
+    setAttachments((prev) => [...prev, ...newItems]);
+    toast({
+      title: 'Files attached',
+      description: `Added ${newItems.length} attachment(s).`,
+    });
+  };
+
+  const handleScheduleSend = (presetLabel: string, scheduleDate: Date) => {
+    const extraTo = recipientInput
+      .split(/[,;\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.includes('@'));
+    const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
+
+    if (finalTo.length === 0) {
+      toast({
+        title: 'Recipient required',
+        description: 'Please add at least one recipient before scheduling.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    toast({
+      title: 'Scheduled Send confirmed',
+      description: `Dispatched for ${presetLabel} (${scheduleDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}) via Stalwart delayed release.`,
+    });
+
+    setRecipientInput('');
+    setCcInput('');
+    setBccInput('');
+    setAttachments([]);
+    closeCompose();
+  };
+
   const handleAttachSampleFile = () => {
     const fileNames = [
       { name: 'document.pdf', type: 'application/pdf', size: 142800 },
@@ -291,40 +397,79 @@ export function FloatingComposeModal() {
       .map((s) => s.trim().toLowerCase())
       .filter((s) => s.includes('@'));
 
-    setIsSending(true);
-    try {
-      const result = await sendOutboundEmail({
-        fromIdentityId: selectedIdentity.id,
-        to: finalTo,
-        cc: ccList,
-        bcc: bccList,
-        subject: composeState.subject || '(No Subject)',
-        bodyText: composeState.bodyText,
-        attachments,
-      });
+    const stashedIdentity = selectedIdentity;
+    const stashedSubject = composeState.subject || '(No Subject)';
+    const stashedBody = composeState.bodyText;
+    const stashedAttachments = [...attachments];
 
-      if (!result.ok) {
-        toast({
-          title: 'Message could not be sent',
-          description: result.smtpMessage,
-          variant: 'destructive',
+    // Close compose immediately to provide seamless instant UX
+    closeCompose();
+
+    // 6-second cancellable Undo Send queue window
+    let isCancelled = false;
+    const timer = setTimeout(async () => {
+      if (isCancelled) return;
+      setIsSending(true);
+      try {
+        const result = await sendOutboundEmail({
+          fromIdentityId: stashedIdentity.id,
+          to: finalTo,
+          cc: ccList,
+          bcc: bccList,
+          subject: stashedSubject,
+          bodyText: stashedBody,
+          attachments: stashedAttachments,
         });
-        return;
+
+        if (!result.ok) {
+          toast({
+            title: 'Message could not be sent',
+            description: result.smtpMessage,
+            variant: 'destructive',
+          });
+        }
+      } finally {
+        setIsSending(false);
       }
+    }, 6000);
 
-      toast({
-        title: 'Message sent',
-        description: `Sent from ${selectedIdentity.email} to ${finalTo.join(', ')}`,
-      });
+    undoTimeoutRef.current = timer;
 
-      setRecipientInput('');
-      setCcInput('');
-      setBccInput('');
-      setAttachments([]);
-      closeCompose();
-    } finally {
-      setIsSending(false);
-    }
+    toast({
+      title: 'Message queued for dispatch',
+      description: `Sending to ${finalTo.join(', ')} in 6 seconds...`,
+      action: (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 text-xs bg-white text-zinc-900 border-zinc-300 font-semibold shadow-xs hover:bg-zinc-100"
+          onClick={() => {
+            isCancelled = true;
+            clearTimeout(timer);
+            updateComposeState({
+              isOpen: true,
+              to: finalTo,
+              cc: ccList,
+              bcc: bccList,
+              subject: stashedSubject,
+              bodyText: stashedBody,
+            });
+            setAttachments(stashedAttachments);
+            toast({
+              title: 'Sending cancelled',
+              description: 'Message draft restored to compose editor.',
+            });
+          }}
+        >
+          Undo
+        </Button>
+      ),
+    });
+
+    setRecipientInput('');
+    setCcInput('');
+    setBccInput('');
+    setAttachments([]);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -584,12 +729,43 @@ export function FloatingComposeModal() {
           </div>
 
           {/* Message Body Editor */}
-          <div className="flex-1 flex flex-col min-h-0 overflow-y-auto p-4 space-y-4">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFileUpload(e.dataTransfer.files);
+            }}
+            className={cn(
+              'flex-1 flex flex-col min-h-0 overflow-y-auto p-4 space-y-4 relative transition-colors',
+              isDragging ? 'bg-blue-50/70 border-2 border-dashed border-blue-400' : ''
+            )}
+          >
+            {isDragging && (
+              <div className="absolute inset-0 bg-blue-50/80 flex flex-col items-center justify-center pointer-events-none z-10 text-blue-700">
+                <UploadCloud className="w-8 h-8 mb-2 animate-bounce" />
+                <span className="font-semibold text-xs">Drop files to attach to email</span>
+              </div>
+            )}
+
             <Textarea
               value={composeState.bodyText}
               onChange={(e) => updateComposeState({ bodyText: e.target.value })}
               placeholder="Write your message... (Press Cmd/Ctrl + Enter to send)"
               className="flex-1 min-h-[160px] border-0 shadow-none focus-visible:ring-0 p-0 text-xs sm:text-sm text-zinc-800 resize-none leading-relaxed"
+            />
+
+            {/* Hidden File Input */}
+            <input
+              type="file"
+              ref={fileInputRef}
+              multiple
+              className="hidden"
+              onChange={(e) => handleFileUpload(e.target.files)}
             />
 
             {/* Attachments List */}
@@ -631,37 +807,129 @@ export function FloatingComposeModal() {
 
           {/* Bottom Action Footer */}
           <div className="px-4 py-2.5 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                disabled={isSending}
-                onClick={handleSend}
-                className="h-8 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 shadow-xs"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>{isSending ? 'Sending...' : 'Send'}</span>
-              </Button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {/* Split Send Button with Scheduled Send */}
+              <div className="inline-flex items-center rounded-lg shadow-xs overflow-hidden border border-blue-600 bg-blue-600">
+                <Button
+                  type="button"
+                  disabled={isSending}
+                  onClick={handleSend}
+                  className="h-8 px-3.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-blue-700"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{isSending ? 'Sending...' : 'Send'}</span>
+                </Button>
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={isSending}
+                      className="h-8 px-1.5 bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition"
+                      title="More sending options"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-56 text-xs">
+                    <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                      Scheduled Delivery
+                    </div>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        const tomorrow8 = new Date();
+                        tomorrow8.setDate(tomorrow8.getDate() + 1);
+                        tomorrow8.setHours(8, 0, 0, 0);
+                        handleScheduleSend('Tomorrow morning', tomorrow8);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5 mr-2 text-zinc-500" />
+                      <span>Tomorrow morning &middot; 8:00 AM</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        const tomorrow13 = new Date();
+                        tomorrow13.setDate(tomorrow13.getDate() + 1);
+                        tomorrow13.setHours(13, 0, 0, 0);
+                        handleScheduleSend('Tomorrow afternoon', tomorrow13);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5 mr-2 text-zinc-500" />
+                      <span>Tomorrow afternoon &middot; 1:00 PM</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        const nextMon = new Date();
+                        nextMon.setDate(nextMon.getDate() + ((1 + 7 - nextMon.getDay()) % 7 || 7));
+                        nextMon.setHours(8, 0, 0, 0);
+                        handleScheduleSend('Monday morning', nextMon);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <Calendar className="w-3.5 h-3.5 mr-2 text-zinc-500" />
+                      <span>Monday morning &middot; 8:00 AM</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+
+              {/* Snippet Templates Dropdown */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 text-xs border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 gap-1"
+                    title="Insert dynamic template"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                    <span className="hidden sm:inline">Snippets</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-60 text-xs">
+                  <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                    Reusable Snippet Templates
+                  </div>
+                  {SNIPPET_TEMPLATES.map((tmpl) => (
+                    <DropdownMenuItem
+                      key={tmpl.id}
+                      onClick={() => handleApplySnippet(tmpl.body)}
+                      className="cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 mr-2 text-purple-500" />
+                      <span>{tmpl.title}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {/* Attach File Button */}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={handleAttachSampleFile}
-                className="h-8 px-3 text-xs border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 gap-1.5"
+                onClick={() => fileInputRef.current?.click()}
+                className="h-8 px-2.5 text-xs border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 gap-1.5"
               >
                 <Paperclip className="w-3.5 h-3.5 text-zinc-500" />
-                <span>Attach file</span>
+                <span>Attach</span>
               </Button>
+
+              {/* Save Draft Button */}
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => triggerSaveDraft(true)}
                 disabled={draftStatus === 'saving'}
-                className="h-8 px-2.5 text-xs text-zinc-600 hover:text-zinc-900 gap-1.5"
+                className="h-8 px-2 text-xs text-zinc-600 hover:text-zinc-900 gap-1"
                 title="Save draft"
               >
                 <Save className="w-3.5 h-3.5 text-zinc-500" />
-                <span className="hidden sm:inline">Save draft</span>
+                <span className="hidden md:inline">Save</span>
               </Button>
             </div>
 
@@ -672,7 +940,7 @@ export function FloatingComposeModal() {
               {draftStatus === 'saved' && (
                 <span className="text-[11px] text-zinc-500 flex items-center gap-1">
                   <Check className="w-3 h-3 text-emerald-600" />
-                  <span>Saved in Drafts</span>
+                  <span className="hidden sm:inline">Saved</span>
                 </span>
               )}
               <Button

@@ -24,6 +24,7 @@ export const metadata: Metadata = {
   description:
     'Multi-tenant custom domain email platform powered by Stalwart Mail Server (JMAP + RocksDB + Cloudflare R2) and AWS SES v2 Outbound Relay with full multi-level email aliasing.',
   applicationName: 'Revlet Mail',
+  manifest: '/manifest.json',
   authors: [{ name: 'Shivam Yadav', url: 'https://github.com/codexshivam' }],
   icons: {
     icon: [
@@ -45,6 +46,17 @@ export default function RootLayout({
           {children}
           <Toaster />
         </RevletMailProvider>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+                window.addEventListener('load', () => {
+                  navigator.serviceWorker.register('/sw.js').catch(() => {});
+                });
+              }
+            `,
+          }}
+        />
       </body>
     </html>
   );

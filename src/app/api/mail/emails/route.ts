@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
+import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
 
 // Allow communication with internal self-signed TLS cert on mx.revlet.me
 if (process.env.NODE_ENV !== 'production' || process.env.STALWART_ALLOW_INSECURE_TLS === 'true') {
@@ -189,12 +190,13 @@ export async function GET(req: NextRequest) {
       else if (role === 'drafts' || name === 'drafts' || name.includes('draft')) mailboxRoleMap.set(mb.id, 'drafts');
       else if (role === 'trash' || name === 'trash' || name.includes('deleted')) mailboxRoleMap.set(mb.id, 'trash');
       else if (role === 'junk' || role === 'spam' || name === 'junk' || name.includes('junk') || name.includes('spam')) mailboxRoleMap.set(mb.id, 'spam');
+      else if (role === 'snoozed' || name === 'snoozed' || name.includes('snooze')) mailboxRoleMap.set(mb.id, 'snoozed');
       else if (role === 'archive' || name === 'archive' || name.includes('archive')) mailboxRoleMap.set(mb.id, 'archive');
       else mailboxRoleMap.set(mb.id, 'inbox');
     }
 
     const liveEmails: JmapEmail[] = rawEmails.map((e: any) => {
-      // Determine folder with priority: trash > spam > archive > drafts > sent > inbox
+      // Determine folder with priority: trash > spam > snoozed > archive > drafts > sent > inbox
       let folder: JmapFolderRole = 'inbox';
       if (e.mailboxIds && typeof e.mailboxIds === 'object') {
         const roles = Object.entries(e.mailboxIds)
@@ -204,6 +206,7 @@ export async function GET(req: NextRequest) {
 
         if (roles.includes('trash')) folder = 'trash';
         else if (roles.includes('spam')) folder = 'spam';
+        else if (roles.includes('snoozed')) folder = 'snoozed';
         else if (roles.includes('archive')) folder = 'archive';
         else if (roles.includes('drafts')) folder = 'drafts';
         else if (roles.includes('sent')) folder = 'sent';
@@ -279,6 +282,8 @@ export async function GET(req: NextRequest) {
         hasAttachment: Boolean(e.hasAttachment),
         attachments: [],
         sizeBytes: e.size || 1024,
+        calendarInvite: parseCalendarInvite(e.attachments, bodyText, bodyHtml),
+        securityDetails: parseSecurityDetails(e.headers || e['header:Authentication-Results:asRaw']),
         headers: {
           messageId: e.messageId?.[0] || '',
           dkimResult: 'PASS',
@@ -405,6 +410,31 @@ export async function PATCH(req: NextRequest) {
           const createdArch = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.arch;
           if (createdArch?.id) {
             targetMb = { id: createdArch.id };
+          }
+        }
+      } else if (targetFolder === 'snoozed') {
+        targetMb = mbList.find(
+          (m) =>
+            (m.role && m.role.toLowerCase() === 'snoozed') ||
+            (m.name && m.name.toLowerCase().includes('snooze'))
+        );
+        if (!targetMb) {
+          // Provision Snoozed mailbox on the fly in Stalwart if it does not exist
+          const createMbRes = await callStalwartJmap([
+            [
+              'Mailbox/set',
+              {
+                accountId,
+                create: {
+                  snz: { name: 'Snoozed', role: null },
+                },
+              },
+              'mset',
+            ],
+          ]);
+          const createdSnz = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.snz;
+          if (createdSnz?.id) {
+            targetMb = { id: createdSnz.id };
           }
         }
       } else if (targetFolder === 'trash') {

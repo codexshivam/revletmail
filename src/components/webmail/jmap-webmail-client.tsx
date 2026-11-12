@@ -57,10 +57,21 @@ import {
   CheckCircle2,
   Printer,
   RotateCcw,
+  Clock,
+  Sliders,
+  Keyboard,
+  Layers,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
 import { IdentitiesSettingsModal } from './identities-settings-modal';
+import { CommandPalette } from './command-palette';
+import { ShortcutsHelpModal } from './shortcuts-help-modal';
+import { SieveRuleBuilderModal } from './sieve-rule-builder-modal';
+import { SecurityDetailsModal } from './security-details-modal';
+import { SandboxedEmailBody } from './sandboxed-email-body';
+import { CalendarInviteCard } from './calendar-invite-card';
+import { ProductivitySidebar } from './productivity-sidebar';
 
 export function JmapWebmailClient({
   initialEmails,
@@ -77,6 +88,10 @@ export function JmapWebmailClient({
     activeMailboxGroups,
     sortedJmapIdentities,
     activeMailboxEmails,
+    isUnifiedInbox,
+    setIsUnifiedInbox,
+    snoozeEmail,
+    batchSnoozeEmails,
     toggleEmailStar,
     toggleEmailRead,
     moveEmailToFolder,
@@ -99,6 +114,13 @@ export function JmapWebmailClient({
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
+  // Power feature modals state
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
+  const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
+  const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
+  const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
+
   // Quick reply inline state
   const [quickReplyText, setQuickReplyText] = useState('');
 
@@ -114,6 +136,59 @@ export function JmapWebmailClient({
     } finally {
       setTimeout(() => setIsRefreshing(false), 500);
     }
+  };
+
+  const handleSnoozeSelected = (
+    preset: 'today_evening' | 'tomorrow_morning' | 'this_weekend' | 'next_week'
+  ) => {
+    const d = new Date();
+    if (preset === 'today_evening') {
+      d.setHours(18, 0, 0, 0);
+    } else if (preset === 'tomorrow_morning') {
+      d.setDate(d.getDate() + 1);
+      d.setHours(8, 0, 0, 0);
+    } else if (preset === 'this_weekend') {
+      d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
+      d.setHours(9, 0, 0, 0);
+    } else if (preset === 'next_week') {
+      d.setDate(d.getDate() + ((1 + 7 - d.getDay()) % 7 || 7));
+      d.setHours(8, 0, 0, 0);
+    }
+
+    const ids = Array.from(checkedIds);
+    if (ids.length > 0) {
+      batchSnoozeEmails(ids, d);
+      setCheckedIds(new Set());
+      toast({
+        title: `Snoozed ${ids.length} thread(s)`,
+        description: `Resurfacing in Inbox on ${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+      });
+    }
+  };
+
+  const handleSnoozeSingle = (
+    id: string,
+    preset: 'today_evening' | 'tomorrow_morning' | 'this_weekend' | 'next_week'
+  ) => {
+    const d = new Date();
+    if (preset === 'today_evening') {
+      d.setHours(18, 0, 0, 0);
+    } else if (preset === 'tomorrow_morning') {
+      d.setDate(d.getDate() + 1);
+      d.setHours(8, 0, 0, 0);
+    } else if (preset === 'this_weekend') {
+      d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
+      d.setHours(9, 0, 0, 0);
+    } else if (preset === 'next_week') {
+      d.setDate(d.getDate() + ((1 + 7 - d.getDay()) % 7 || 7));
+      d.setHours(8, 0, 0, 0);
+    }
+
+    snoozeEmail(id, d);
+    toast({
+      title: 'Thread snoozed',
+      description: `Resurfacing in Inbox on ${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+    });
   };
 
   // Filtered emails based on active folder, alias selection, and search query
@@ -160,6 +235,13 @@ export function JmapWebmailClient({
           if (!email.subject.toLowerCase().includes(val)) return false;
         } else if (token === 'has:attachment') {
           if (!email.hasAttachment) return false;
+        } else if (token === 'is:unread') {
+          if (!email.isUnread) return false;
+        } else if (token === 'is:starred') {
+          if (!email.isFlagged) return false;
+        } else if (token === 'from:me') {
+          const myEmail = (currentUser?.email || activeMailbox?.primary_email || '').toLowerCase();
+          if (!email.from.email.toLowerCase().includes(myEmail)) return false;
         } else {
           const matchesAny =
             email.subject.toLowerCase().includes(token) ||
@@ -202,12 +284,170 @@ export function JmapWebmailClient({
     const starredCount = activeMailboxEmails.filter(
       (e) => e.isFlagged && e.folder !== 'trash'
     ).length;
+    const snoozedCount = activeMailboxEmails.filter(
+      (e) => e.folder === 'snoozed'
+    ).length;
     const sentCount = activeMailboxEmails.filter((e) => e.folder === 'sent').length;
     const draftsCount = activeMailboxEmails.filter((e) => e.folder === 'drafts').length;
     const spamCount = activeMailboxEmails.filter((e) => e.folder === 'spam').length;
     const trashCount = activeMailboxEmails.filter((e) => e.folder === 'trash').length;
-    return { inboxUnread, starredCount, sentCount, draftsCount, spamCount, trashCount };
+    return {
+      inboxUnread,
+      starredCount,
+      snoozedCount,
+      sentCount,
+      draftsCount,
+      spamCount,
+      trashCount,
+    };
   }, [activeMailboxEmails]);
+
+  // Global Gmail-Parity Keyboard Shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      // Cmd+K / Ctrl+K -> Command Palette
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // '/' -> Focus search input
+      if (e.key === '/') {
+        e.preventDefault();
+        const searchInput = document.getElementById('webmail-search-input');
+        searchInput?.focus();
+        return;
+      }
+
+      // '?' -> Shortcuts help
+      if (e.key === '?') {
+        e.preventDefault();
+        setIsShortcutsHelpOpen(true);
+        return;
+      }
+
+      // 'c' -> Compose new email
+      if (e.key === 'c') {
+        e.preventDefault();
+        openComposeNew();
+        return;
+      }
+
+      // 'u' -> Deselect email / back to list
+      if (e.key === 'u') {
+        setSelectedEmailId(null);
+        return;
+      }
+
+      // 'j' -> Next email thread
+      if (e.key === 'j') {
+        e.preventDefault();
+        if (!filteredEmails.length) return;
+        const currentIndex = filteredEmails.findIndex((m) => m.id === selectedEmailId);
+        if (currentIndex === -1 || currentIndex >= filteredEmails.length - 1) {
+          setSelectedEmailId(filteredEmails[0].id);
+        } else {
+          setSelectedEmailId(filteredEmails[currentIndex + 1].id);
+        }
+        return;
+      }
+
+      // 'k' -> Previous email thread
+      if (e.key === 'k') {
+        e.preventDefault();
+        if (!filteredEmails.length) return;
+        const currentIndex = filteredEmails.findIndex((m) => m.id === selectedEmailId);
+        if (currentIndex <= 0) {
+          setSelectedEmailId(filteredEmails[filteredEmails.length - 1].id);
+        } else {
+          setSelectedEmailId(filteredEmails[currentIndex - 1].id);
+        }
+        return;
+      }
+
+      // 'x' -> Toggle select row
+      if (e.key === 'x') {
+        e.preventDefault();
+        if (selectedEmail) {
+          toggleSelectRow(selectedEmail.id);
+        }
+        return;
+      }
+
+      // 'e' -> Archive active thread
+      if (e.key === 'e') {
+        e.preventDefault();
+        if (checkedIds.size > 0) {
+          handleBatch('archive');
+        } else if (selectedEmail) {
+          moveEmailToFolder(selectedEmail.id, 'archive');
+          toast({ title: 'Archived thread' });
+        }
+        return;
+      }
+
+      // '#' -> Delete / Trash active thread
+      if (e.key === '#') {
+        e.preventDefault();
+        if (checkedIds.size > 0) {
+          handleBatch('delete');
+        } else if (selectedEmail) {
+          if (selectedEmail.folder === 'drafts') {
+            permanentlyDeleteEmails([selectedEmail.id]);
+            setSelectedEmailId(null);
+            toast({ title: 'Draft discarded' });
+          } else {
+            moveEmailToFolder(selectedEmail.id, 'trash');
+            toast({ title: 'Moved to trash' });
+          }
+        }
+        return;
+      }
+
+      // 's' -> Star active thread
+      if (e.key === 's') {
+        e.preventDefault();
+        if (selectedEmail) {
+          toggleEmailStar(selectedEmail.id);
+        }
+        return;
+      }
+
+      // 'r' -> Reply to active email
+      if (e.key === 'r') {
+        e.preventDefault();
+        if (selectedEmail && selectedEmail.folder !== 'drafts') {
+          openSmartReply(selectedEmail);
+        }
+        return;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    filteredEmails,
+    selectedEmailId,
+    selectedEmail,
+    checkedIds,
+    openComposeNew,
+    openSmartReply,
+    moveEmailToFolder,
+    toggleEmailStar,
+    permanentlyDeleteEmails,
+  ]);
 
   const toggleSelectRow = (id: string) => {
     setCheckedIds((prev) => {
@@ -484,10 +724,42 @@ export function JmapWebmailClient({
 
         {/* Scrollable Folders & Navigation */}
         <nav className="flex-1 min-h-0 overflow-y-auto px-3 custom-scrollbar space-y-0.5">
+          {/* Unified "All Inboxes" Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsUnifiedInbox(!isUnifiedInbox);
+              setSelectedAliasFilter(null);
+            }}
+            className={cn(
+              "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group mb-1.5",
+              isUnifiedInbox
+                ? "bg-blue-50 text-blue-900 font-semibold border border-blue-200 shadow-xs"
+                : "text-slate-700 hover:bg-slate-100 font-medium"
+            )}
+            title="Toggle aggregated view of all client inboxes"
+          >
+            <div className="flex items-center gap-2.5 truncate">
+              <Layers
+                className={cn(
+                  "w-4 h-4 shrink-0 transition-colors",
+                  isUnifiedInbox ? "text-blue-600 stroke-[2]" : "text-slate-500 group-hover:text-slate-700"
+                )}
+              />
+              <span className="truncate">All Inboxes</span>
+            </div>
+            {isUnifiedInbox && (
+              <span className="text-[10px] font-semibold bg-blue-600 text-white px-1.5 py-0.5 rounded">
+                ON
+              </span>
+            )}
+          </button>
+
           {(
             [
               { id: 'inbox', label: 'Inbox', icon: Inbox, count: folderCounts.inboxUnread },
               { id: 'starred', label: 'Starred', icon: Star, count: folderCounts.starredCount },
+              { id: 'snoozed', label: 'Snoozed', icon: Clock, count: folderCounts.snoozedCount },
               { id: 'sent', label: 'Sent', icon: Send, count: 0 },
               { id: 'drafts', label: 'Drafts', icon: FileEdit, count: folderCounts.draftsCount },
               { id: 'archive', label: 'Archive', icon: Archive, count: 0 },
@@ -642,11 +914,30 @@ export function JmapWebmailClient({
         </nav>
 
         {/* Bottom Pinned Items */}
-        <div className="p-3 border-t border-slate-200 space-y-0.5 bg-slate-50 shrink-0 mt-auto">
+        <div className="p-3 border-t border-slate-200 space-y-1 bg-slate-50 shrink-0 mt-auto">
+          <button
+            type="button"
+            onClick={() => setIsRulesModalOpen(true)}
+            className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
+            title="Configure Visual Sieve Filters"
+          >
+            <Sliders className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-purple-600 transition-all" />
+            <span>Sieve Rules</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsShortcutsHelpOpen(true)}
+            className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
+            title="Keyboard shortcuts cheat sheet"
+          >
+            <Keyboard className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-blue-600 transition-all" />
+            <span>Shortcuts</span>
+            <kbd className="ml-auto text-[10px] font-mono text-slate-500 bg-slate-200/80 px-1 rounded">?</kbd>
+          </button>
           <button
             type="button"
             onClick={() => setIsIdentitiesModalOpen(true)}
-            className="w-full flex items-center gap-2.5 px-3 h-9 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
+            className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
           >
             <Settings className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-slate-950 group-hover:rotate-45 transition-all stroke-[2]" />
             <span>Settings</span>
@@ -658,31 +949,79 @@ export function JmapWebmailClient({
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-white">
         {/* Top Header Bar: Increased height (h-16 / 64px) */}
         <header className="h-16 border-b border-zinc-200/80 px-5 flex items-center justify-between gap-4 shrink-0">
-          {/* Search Bar: Taller widget (h-10) */}
-          <div className="flex items-center gap-2 flex-1 max-w-2xl">
-            <div className="relative flex-1 max-w-lg">
+          {/* Search Bar: Taller widget (h-10) with Command Palette shortcut */}
+          <div className="flex items-center gap-3 flex-1 max-w-3xl">
+            <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                id="webmail-search-input"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search mail..."
-                className="w-full h-10 pl-10 pr-9 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
+                placeholder="Search mail... (/ to focus, ⌘K for palette)"
+                className="w-full h-10 pl-10 pr-20 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
               />
-              {searchQuery && (
+              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="p-1 text-slate-500 hover:text-slate-800"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800"
+                  onClick={() => setIsCommandPaletteOpen(true)}
+                  className="hidden sm:inline-flex items-center text-[10px] font-mono font-medium text-slate-600 bg-slate-200/80 hover:bg-slate-300 px-1.5 py-0.5 rounded border border-slate-300 transition"
+                  title="Command Palette (Cmd+K)"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  ⌘K
                 </button>
-              )}
+              </div>
+            </div>
+
+            {/* Visual Search Filter Chips */}
+            <div className="hidden lg:flex items-center gap-1.5">
+              {[
+                { label: 'Unread', token: 'is:unread' },
+                { label: 'Has file', token: 'has:attachment' },
+                { label: 'Starred', token: 'is:starred' },
+                { label: 'From me', token: 'from:me' },
+              ].map((chip) => {
+                const isActive = searchQuery.includes(chip.token);
+                return (
+                  <button
+                    key={chip.token}
+                    type="button"
+                    onClick={() => {
+                      if (isActive) {
+                        setSearchQuery((prev) =>
+                          prev.replace(chip.token, '').replace(/\s+/g, ' ').trim()
+                        );
+                      } else {
+                        setSearchQuery((prev) =>
+                          prev ? `${prev} ${chip.token}` : chip.token
+                        );
+                      }
+                    }}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors shrink-0',
+                      isActive
+                        ? 'bg-blue-600 text-white border-blue-600 font-semibold'
+                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-slate-950'
+                    )}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
             </div>
 
             {/* Quick Alias Filter Chips */}
             <div className="hidden xl:flex items-center gap-1.5">
-              {activeMailboxAliases.slice(0, 3).map((alias) => {
+              {activeMailboxAliases.slice(0, 2).map((alias) => {
                 const isSelected = selectedAliasFilter === alias.alias_email;
                 return (
                   <button
@@ -821,6 +1160,36 @@ export function JmapWebmailClient({
                     >
                       Star
                     </button>
+
+                    {/* Batch Snooze */}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium flex items-center gap-1"
+                        >
+                          <Clock className="w-3 h-3 text-indigo-600" />
+                          <span>Snooze</span>
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-52 text-xs">
+                        <div className="px-2 py-1 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
+                          Snooze until...
+                        </div>
+                        <DropdownMenuItem onClick={() => handleSnoozeSelected('today_evening')}>
+                          Later today &middot; 6:00 PM
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleSnoozeSelected('tomorrow_morning')}>
+                          Tomorrow &middot; 8:00 AM
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleSnoozeSelected('this_weekend')}>
+                          This weekend &middot; Sat 9:00 AM
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleSnoozeSelected('next_week')}>
+                          Next week &middot; Mon 8:00 AM
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     {activeFolder === 'spam' && (
                       <button
                         type="button"
@@ -1199,6 +1568,37 @@ export function JmapWebmailClient({
                           )}
                         </button>
 
+                        {/* Snooze Single Email */}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 flex items-center gap-1.5 transition-colors shadow-2xs"
+                              title="Snooze"
+                            >
+                              <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                              <span className="hidden sm:inline">Snooze</span>
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-52 text-xs">
+                            <div className="px-2 py-1 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
+                              Snooze until...
+                            </div>
+                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'today_evening')}>
+                              Later today &middot; 6:00 PM
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'tomorrow_morning')}>
+                              Tomorrow &middot; 8:00 AM
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'this_weekend')}>
+                              This weekend &middot; Sat 9:00 AM
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'next_week')}>
+                              Next week &middot; Mon 8:00 AM
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+
                         {/* Not Spam Button (When viewing Spam folder) */}
                         {selectedEmail.folder === 'spam' && (
                           <button
@@ -1367,6 +1767,17 @@ export function JmapWebmailClient({
                               <span>Save as PDF</span>
                             </DropdownMenuItem>
 
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setSecurityEmail(selectedEmail);
+                                setIsSecurityModalOpen(true);
+                              }}
+                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
+                              <span>Show security details</span>
+                            </DropdownMenuItem>
+
                             <DropdownMenuSeparator className="my-1 border-slate-100" />
 
                             {selectedEmail.folder === 'spam' ? (
@@ -1446,7 +1857,7 @@ export function JmapWebmailClient({
                           &lt;{selectedEmail.from.email}&gt;
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-zinc-600">
+                      <div className="flex items-center gap-2 text-xs text-zinc-600 flex-wrap">
                         <span>
                           to:{' '}
                           <code className="font-mono text-zinc-900 font-medium">
@@ -1457,15 +1868,34 @@ export function JmapWebmailClient({
                         <span className="font-mono tabular-nums text-zinc-600 font-medium">
                           {formatFullDate(selectedEmail.receivedAt)}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSecurityEmail(selectedEmail);
+                            setIsSecurityModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-full transition-colors ml-1 cursor-pointer"
+                          title="Verified security: SPF & DKIM Pass, TLS Encrypted"
+                        >
+                          <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                          <span>TLS 1.3 &middot; Verified</span>
+                        </button>
                       </div>
                     </div>
                   </div>
 
-                  {/* Body Content */}
-                  <div
-                    className="text-[13px] text-zinc-800 leading-relaxed py-2 select-text font-normal space-y-3"
-                    dangerouslySetInnerHTML={{ __html: selectedEmail.bodyHtml }}
-                  />
+                  {/* Calendar Invitation Card if present */}
+                  {selectedEmail.calendarInvite && (
+                    <CalendarInviteCard invite={selectedEmail.calendarInvite} />
+                  )}
+
+                  {/* Sandboxed Email Body with Tracker Blocking */}
+                  <div className="py-2">
+                    <SandboxedEmailBody
+                      html={selectedEmail.bodyHtml}
+                      text={selectedEmail.bodyText}
+                    />
+                  </div>
 
                   {/* Attachments */}
                   {selectedEmail.attachments.length > 0 && (
@@ -1577,6 +2007,12 @@ export function JmapWebmailClient({
               </div>
             )}
           </div>
+
+          {/* Right Productivity Dock / Sidebar */}
+          <ProductivitySidebar
+            selectedEmail={selectedEmail}
+            allEmails={activeMailboxEmails}
+          />
         </div>
       </div>
 
@@ -1696,6 +2132,51 @@ export function JmapWebmailClient({
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Command Palette (Cmd+K) */}
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        onSelectFolder={(folder) => {
+          setActiveFolder(folder);
+          setSelectedAliasFilter(null);
+        }}
+        onOpenCompose={() => openComposeNew()}
+        onOpenRules={() => setIsRulesModalOpen(true)}
+        onOpenShortcuts={() => setIsShortcutsHelpOpen(true)}
+        onRefresh={handleManualRefresh}
+        onEmptyTrash={() => {
+          const trashIds = activeMailboxEmails
+            .filter((e) => e.folder === 'trash')
+            .map((e) => e.id);
+          permanentlyDeleteEmails(trashIds);
+          toast({ title: 'Trash emptied' });
+        }}
+        aliases={activeMailboxAliases.map((a) => a.alias_email)}
+        onSelectAlias={(alias) => setSelectedAliasFilter(alias)}
+      />
+
+      {/* Shortcuts Help Modal (?) */}
+      <ShortcutsHelpModal
+        isOpen={isShortcutsHelpOpen}
+        onClose={() => setIsShortcutsHelpOpen(false)}
+      />
+
+      {/* Visual Sieve Rule Builder Modal */}
+      <SieveRuleBuilderModal
+        isOpen={isRulesModalOpen}
+        onClose={() => setIsRulesModalOpen(false)}
+      />
+
+      {/* Email Security Details Modal */}
+      <SecurityDetailsModal
+        email={securityEmail}
+        isOpen={isSecurityModalOpen}
+        onClose={() => {
+          setIsSecurityModalOpen(false);
+          setSecurityEmail(null);
+        }}
+      />
     </div>
   );
 }

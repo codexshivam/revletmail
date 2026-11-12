@@ -134,7 +134,15 @@ export interface JmapIdentity {
   aliasId?: string; // Links back to email_aliases.id if alias
 }
 
-export type JmapFolderRole = 'inbox' | 'starred' | 'sent' | 'drafts' | 'spam' | 'trash' | 'archive';
+export type JmapFolderRole =
+  | 'inbox'
+  | 'starred'
+  | 'sent'
+  | 'drafts'
+  | 'spam'
+  | 'trash'
+  | 'archive'
+  | 'snoozed';
 
 export interface JmapEmailAddress {
   name: string;
@@ -147,6 +155,45 @@ export interface JmapAttachment {
   type: string;
   size: number; // bytes
   r2Sha256?: string; // Content-addressable SHA-256 hash in Cloudflare R2
+}
+
+export interface CalendarInviteData {
+  uid: string;
+  summary: string;
+  start: string; // ISO string
+  end: string; // ISO string
+  location?: string;
+  organizer?: string;
+  status: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE' | 'NEEDS_ACTION';
+}
+
+export interface EmailSecurityDetails {
+  spf: 'PASS' | 'FAIL' | 'NEUTRAL' | 'NONE';
+  dkim: 'PASS' | 'FAIL' | 'NONE';
+  dmarc: 'PASS' | 'FAIL' | 'NONE';
+  tlsVersion: string;
+  cipher: string;
+  authenticatedAs?: string;
+  clientIp?: string;
+}
+
+export interface SnippetTemplate {
+  id: string;
+  title: string;
+  shortcut: string;
+  subjectPrefix?: string;
+  body: string;
+}
+
+export interface VisualSieveRule {
+  id: string;
+  name: string;
+  conditionField: 'from' | 'subject' | 'to' | 'body';
+  conditionOperator: 'contains' | 'is' | 'starts_with';
+  conditionValue: string;
+  action: 'apply_folder' | 'mark_read' | 'star' | 'forward';
+  actionTarget?: JmapFolderRole | string;
+  is_active: boolean;
 }
 
 // JMAP Email Message Object
@@ -171,11 +218,15 @@ export interface JmapEmail {
   bodyText: string;
   bodyHtml: string;
   receivedAt: string; // ISO timestamp
+  snoozedUntil?: string | null;
+  scheduledSendAt?: string | null;
   isUnread: boolean;
   isFlagged: boolean; // Starred — preserved during 21-day ephemeral purge!
   hasAttachment: boolean;
   attachments: JmapAttachment[];
   sizeBytes: number;
+  calendarInvite?: CalendarInviteData | null;
+  securityDetails?: EmailSecurityDetails;
   headers?: {
     messageId: string;
     sesConfigurationSet?: string;

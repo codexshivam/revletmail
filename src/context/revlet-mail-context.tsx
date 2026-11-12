@@ -144,9 +144,13 @@ interface RevletMailContextValue {
   // JMAP Emails & Webmail Operations
   emails: JmapEmail[];
   activeMailboxEmails: JmapEmail[];
+  isUnifiedInbox: boolean;
+  setIsUnifiedInbox: (val: boolean) => void;
   toggleEmailStar: (emailId: string) => void;
   toggleEmailRead: (emailId: string, forceRead?: boolean) => void;
   moveEmailToFolder: (emailId: string, folder: JmapFolderRole) => void;
+  snoozeEmail: (emailId: string, until: Date | string) => Promise<void>;
+  batchSnoozeEmails: (emailIds: string[], until: Date | string) => Promise<void>;
   batchActionEmails: (
     emailIds: string[],
     action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'destroy'
@@ -213,6 +217,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [emailAliases, setEmailAliases] = useState<EmailAlias[]>(INITIAL_EMAIL_ALIASES);
   const [groupAliases, setGroupAliases] = useState<GroupAlias[]>(INITIAL_GROUP_ALIASES);
   const [emails, setEmails] = useState<JmapEmail[]>(INITIAL_JMAP_EMAILS);
+  const [isUnifiedInbox, setIsUnifiedInbox] = useState(false);
   const [stalwartSyncLogs, setStalwartSyncLogs] = useState<StalwartSyncLog[]>(
     INITIAL_STALWART_SYNC_LOGS
   );
@@ -655,6 +660,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   }, [activeMailbox, activeMailboxAliases]);
 
   const activeMailboxEmails = useMemo(() => {
+    if (isUnifiedInbox) return emails;
     if (!activeMailbox) return [];
     const primaryLower = activeMailbox.primary_email.toLowerCase();
     const aliasSet = new Set(
@@ -1331,6 +1337,99 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     },
     [fetchLiveEmails]
   );
+
+  const snoozeEmail = useCallback(
+    async (emailId: string, until: Date | string) => {
+      const untilIso = typeof until === 'string' ? until : until.toISOString();
+      setEmails((prev) =>
+        prev.map((e) =>
+          e.id === emailId ? { ...e, folder: 'snoozed', snoozedUntil: untilIso } : e
+        )
+      );
+
+      const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
+      pendingMutationsRef.current.set(emailId, {
+        ...existing,
+        folder: 'snoozed',
+        timestamp: Date.now(),
+      });
+
+      try {
+        await fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailId, action: 'move', folder: 'snoozed' }),
+        });
+      } catch (err) {
+        console.warn('[snoozeEmail] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    },
+    [fetchLiveEmails]
+  );
+
+  const batchSnoozeEmails = useCallback(
+    async (emailIds: string[], until: Date | string) => {
+      if (!emailIds.length) return;
+      const untilIso = typeof until === 'string' ? until : until.toISOString();
+      const idSet = new Set(emailIds);
+      setEmails((prev) =>
+        prev.map((e) =>
+          idSet.has(e.id) ? { ...e, folder: 'snoozed', snoozedUntil: untilIso } : e
+        )
+      );
+
+      for (const id of emailIds) {
+        const existing = pendingMutationsRef.current.get(id) || { timestamp: Date.now() };
+        pendingMutationsRef.current.set(id, {
+          ...existing,
+          folder: 'snoozed',
+          timestamp: Date.now(),
+        });
+      }
+
+      try {
+        await fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailIds, action: 'move', folder: 'snoozed' }),
+        });
+      } catch (err) {
+        console.warn('[batchSnoozeEmails] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    },
+    [fetchLiveEmails]
+  );
+
+  // Auto-resurface snoozed emails when due date is reached
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setEmails((prev) => {
+        let changed = false;
+        const next = prev.map((e) => {
+          if (e.folder === 'snoozed' && e.snoozedUntil) {
+            const untilTime = new Date(e.snoozedUntil).getTime();
+            if (now >= untilTime) {
+              changed = true;
+              return {
+                ...e,
+                folder: 'inbox' as JmapFolderRole,
+                isUnread: true,
+                snoozedUntil: null,
+              };
+            }
+          }
+          return e;
+        });
+        return changed ? next : prev;
+      });
+    }, 15000);
+    return () => clearInterval(timer);
+  }, []);
 
   const batchActionEmails = useCallback(
     async (
@@ -2098,9 +2197,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       deleteGroupAlias,
       emails,
       activeMailboxEmails,
+      isUnifiedInbox,
+      setIsUnifiedInbox,
       toggleEmailStar,
       toggleEmailRead,
       moveEmailToFolder,
+      snoozeEmail,
+      batchSnoozeEmails,
       batchActionEmails,
       permanentlyDeleteEmails,
       sendOutboundEmail,
@@ -2156,9 +2259,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       deleteGroupAlias,
       emails,
       activeMailboxEmails,
+      isUnifiedInbox,
+      setIsUnifiedInbox,
       toggleEmailStar,
       toggleEmailRead,
       moveEmailToFolder,
+      snoozeEmail,
+      batchSnoozeEmails,
       batchActionEmails,
       permanentlyDeleteEmails,
       sendOutboundEmail,
