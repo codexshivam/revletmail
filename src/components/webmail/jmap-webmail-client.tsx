@@ -298,14 +298,69 @@ export function JmapWebmailClient({
     setSearchQuery('');
   };
 
+  const [ruleInitialCriteria, setRuleInitialCriteria] = useState<{
+    field: 'from' | 'subject' | 'to';
+    value: string;
+  } | undefined>(undefined);
+
   const handleCreateFilterRule = () => {
+    let field: 'from' | 'subject' | 'to' = 'from';
+    let value = '';
+    if (filterFrom.trim()) {
+      field = 'from';
+      value = filterFrom.trim();
+    } else if (filterSubject.trim()) {
+      field = 'subject';
+      value = filterSubject.trim();
+    } else if (filterTo.trim()) {
+      field = 'to';
+      value = filterTo.trim();
+    }
+    setRuleInitialCriteria(value ? { field, value } : undefined);
     setIsSearchFilterOpen(false);
     setIsRulesModalOpen(true);
   };
 
-  // Filtered emails based on active folder, alias selection, and search query
+  // Filtered emails based on active folder, alias selection, search query, active rules, and blocked senders
   const filteredEmails = useMemo(() => {
+    // Read real user-defined rules and blocked senders from persistent storage
+    let userRules: any[] = [];
+    let blockedSendersList: string[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const rRaw = localStorage.getItem('revletmail_sieve_rules');
+        if (rRaw) userRules = JSON.parse(rRaw);
+      } catch {}
+      try {
+        const bRaw = localStorage.getItem('revlet_blocked_senders');
+        if (bRaw) blockedSendersList = JSON.parse(bRaw);
+      } catch {}
+    }
+
     return activeMailboxEmails.filter((email) => {
+      // 1. Blocked sender check
+      if (Array.isArray(blockedSendersList) && blockedSendersList.includes(email.from.email.toLowerCase())) {
+        if (activeFolder === 'inbox') return false;
+      }
+
+      // 2. Active filter rules check
+      if (Array.isArray(userRules)) {
+        for (const rule of userRules) {
+          if (!rule.is_active) continue;
+          let fieldVal = '';
+          if (rule.conditionField === 'from') fieldVal = email.from.email || email.from.name;
+          else if (rule.conditionField === 'subject') fieldVal = email.subject;
+          else if (rule.conditionField === 'to') fieldVal = email.deliveredTo || (email.to || []).map((t: any) => t.email).join(' ');
+          const matchVal = (rule.conditionValue || '').toLowerCase();
+          const fLower = fieldVal.toLowerCase();
+          const isMatch = rule.conditionOperator === 'is' ? fLower === matchVal : rule.conditionOperator === 'starts_with' ? fLower.startsWith(matchVal) : fLower.includes(matchVal);
+          if (isMatch && rule.action === 'apply_folder' && rule.actionTarget) {
+            if (activeFolder === 'inbox' && rule.actionTarget !== 'inbox') return false;
+            if (activeFolder === rule.actionTarget) return true;
+          }
+        }
+      }
+
       // Folder / Starred filter
       if (activeFolder === 'starred') {
         if (!email.isFlagged || email.folder === 'trash') return false;
@@ -2464,7 +2519,11 @@ export function JmapWebmailClient({
       {/* Visual Sieve Rule Builder Modal */}
       <SieveRuleBuilderModal
         isOpen={isRulesModalOpen}
-        onClose={() => setIsRulesModalOpen(false)}
+        onClose={() => {
+          setIsRulesModalOpen(false);
+          setRuleInitialCriteria(undefined);
+        }}
+        initialCriteria={ruleInitialCriteria}
       />
 
       {/* Email Security Details Modal */}
