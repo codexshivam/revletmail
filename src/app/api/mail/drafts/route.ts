@@ -192,27 +192,29 @@ export async function POST(req: NextRequest) {
 
     if (body.draftId && typeof body.draftId === 'string' && body.draftId.trim()) {
       const draftId = body.draftId.trim();
-      // Update existing draft
-      const updateRes = await callStalwartJmap([
+      // In JMAP RFC 8621, Email message body and headers are immutable.
+      // Replacing a draft is done atomically: create the new draft and destroy the previous draft.
+      const replaceRes = await callStalwartJmap([
         [
           'Email/set',
           {
             accountId,
-            update: {
-              [draftId]: draftData,
+            create: {
+              d1: draftData,
             },
+            destroy: [draftId],
           },
-          'dUp',
+          'dReplace',
         ],
       ]);
 
-      const notUpdated = updateRes.find((r: any) => r[2] === 'dUp')?.[1]?.notUpdated?.[draftId];
-      if (notUpdated) {
-        // If draft not found on server (e.g. was deleted), fallback to creating a fresh one
-        console.warn(`[Draft update] Draft ${draftId} not updated (${notUpdated.type}). Creating new.`);
-      } else {
-        return NextResponse.json({ ok: true, draftId });
+      const replaceData = replaceRes.find((r: any) => r[2] === 'dReplace')?.[1];
+      const created = replaceData?.created?.d1;
+      if (created?.id) {
+        return NextResponse.json({ ok: true, draftId: created.id });
       }
+
+      console.warn('[Draft replace] Failed to replace draft, falling back to fresh creation:', replaceData?.notCreated?.d1);
     }
 
     // Create new draft

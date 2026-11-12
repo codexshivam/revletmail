@@ -173,6 +173,7 @@ interface RevletMailContextValue {
     subject: string;
     bodyText: string;
     attachments?: JmapAttachment[];
+    draftId?: string | null;
   }) => Promise<{ ok: boolean; smtpMessage: string }>;
   simulateInboundEmail: (input: {
     fromName: string;
@@ -1662,6 +1663,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       subject: string;
       bodyText: string;
       attachments?: JmapAttachment[];
+      draftId?: string | null;
     }): Promise<{ ok: boolean; smtpMessage: string }> => {
       const selectedIdentity =
         sortedJmapIdentities.find((id) => id.id === input.fromIdentityId) ||
@@ -1707,6 +1709,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       let serverThreadId = `thr-sent-${Date.now()}`;
       let serverSmtpMessage = relayResult.smtpMessage;
 
+      const targetDraftId = input.draftId || composeState.draftId;
+      if (targetDraftId) {
+        setEmails((prev) => prev.filter((e) => e.id !== targetDraftId));
+      }
+
       // Transmit message through Stalwart JMAP Submission when authenticated
       if (currentUser) {
         try {
@@ -1722,7 +1729,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               subject: input.subject || '(No Subject)',
               bodyText: input.bodyText,
               bodyHtml: composedBodyHtml,
-              draftId: composeState.draftId || undefined,
+              draftId: targetDraftId || undefined,
             }),
           });
           const data = await res.json().catch(() => ({}));
@@ -1738,7 +1745,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           if (data.smtpMessage) serverSmtpMessage = data.smtpMessage;
 
           // Clear draftId now that message was submitted
-          if (composeState.draftId) {
+          if (composeState.draftId || targetDraftId) {
             setComposeState((prev) => ({ ...prev, draftId: null }));
           }
         } catch (err: any) {
@@ -2218,6 +2225,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         });
         const data = await res.json().catch(() => ({}));
         if (data.ok && data.draftId) {
+          if (draft.draftId && draft.draftId !== data.draftId) {
+            setEmails((prev) => prev.filter((e) => e.id !== draft.draftId));
+          }
           setComposeState((prev) => ({ ...prev, draftId: data.draftId }));
           fetchLiveEmails();
           return { ok: true, draftId: data.draftId };

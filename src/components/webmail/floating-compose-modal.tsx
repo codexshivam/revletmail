@@ -122,6 +122,9 @@ export function FloatingComposeModal() {
   const undoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isSavingDraftRef = useRef(false);
+  const lastSavedSigRef = useRef<string>('');
+
   const latestDraftRef = useRef({
     draftId: composeState.draftId,
     subject: composeState.subject,
@@ -146,6 +149,12 @@ export function FloatingComposeModal() {
     composeState.fromIdentityId,
   ]);
 
+  useEffect(() => {
+    if (!composeState.isOpen) {
+      lastSavedSigRef.current = '';
+    }
+  }, [composeState.isOpen]);
+
   const selectedIdentity = useMemo(() => {
     return (
       sortedJmapIdentities.find((id) => id.id === composeState.fromIdentityId) ||
@@ -155,6 +164,8 @@ export function FloatingComposeModal() {
 
   const triggerSaveDraft = useCallback(
     async (isManual = false) => {
+      if (isSavingDraftRef.current) return;
+
       const cur = latestDraftRef.current;
       const extraTo = recipientInput
         .split(/[,;\s]+/)
@@ -173,25 +184,42 @@ export function FloatingComposeModal() {
 
       if (!hasContent) return;
 
-      setDraftStatus('saving');
-      const res = await saveDraft({
-        draftId: cur.draftId,
-        fromIdentityId: cur.fromIdentityId,
+      const currentSig = JSON.stringify({
         to: combinedTo,
-        subject: cur.subject,
-        bodyText: fullBody,
+        subject: cur.subject.trim(),
+        body: fullBody.trim(),
       });
+      if (!isManual && lastSavedSigRef.current === currentSig) {
+        return;
+      }
 
-      if (res.ok) {
-        setDraftStatus('saved');
-        if (isManual) {
-          toast({ title: 'Draft saved' });
+      isSavingDraftRef.current = true;
+      setDraftStatus('saving');
+      try {
+        const res = await saveDraft({
+          draftId: cur.draftId,
+          fromIdentityId: cur.fromIdentityId,
+          to: combinedTo,
+          subject: cur.subject,
+          bodyText: fullBody,
+        });
+
+        if (res.ok && res.draftId) {
+          lastSavedSigRef.current = currentSig;
+          latestDraftRef.current.draftId = res.draftId;
+          updateComposeState({ draftId: res.draftId });
+          setDraftStatus('saved');
+          if (isManual) {
+            toast({ title: 'Draft saved' });
+          }
+        } else {
+          setDraftStatus('idle');
         }
-      } else {
-        setDraftStatus('idle');
+      } finally {
+        isSavingDraftRef.current = false;
       }
     },
-    [recipientInput, saveDraft, toast, quotedText]
+    [recipientInput, saveDraft, toast, quotedText, updateComposeState]
   );
 
   // Auto-save debounce (1800ms) on compose edits
@@ -322,7 +350,6 @@ export function FloatingComposeModal() {
 
     if (hasContent) {
       await triggerSaveDraft(false);
-      toast({ title: 'Draft saved in Drafts' });
     }
     closeCompose();
   };
@@ -331,8 +358,9 @@ export function FloatingComposeModal() {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
-    if (composeState.draftId) {
-      await discardDraft(composeState.draftId);
+    const targetDraftId = composeState.draftId || latestDraftRef.current.draftId;
+    if (targetDraftId) {
+      await discardDraft(targetDraftId);
       toast({ title: 'Draft discarded' });
     }
     setRecipientInput('');
@@ -485,6 +513,7 @@ export function FloatingComposeModal() {
     const stashedIdentity = selectedIdentity;
     const stashedSubject = composeState.subject || '(No Subject)';
     const stashedBody = composeState.bodyText;
+    const stashedDraftId = composeState.draftId || latestDraftRef.current.draftId;
     const finalBody = quotedText.trim()
       ? (stashedBody.trim() ? `${stashedBody.trim()}\n\n${quotedText.trim()}` : quotedText.trim())
       : stashedBody;
@@ -512,6 +541,7 @@ export function FloatingComposeModal() {
           subject: stashedSubject,
           bodyText: finalBody,
           attachments: stashedAttachments,
+          draftId: stashedDraftId || undefined,
         });
 
         if (!result.ok) {
@@ -542,9 +572,10 @@ export function FloatingComposeModal() {
             clearTimeout(timer);
             updateComposeState({
               isOpen: true,
+              draftId: stashedDraftId,
               to: finalTo,
-              cc: ccList,
-              bcc: bccList,
+              cc: finalCc,
+              bcc: finalBcc,
               subject: stashedSubject,
               bodyText: stashedBody,
             });

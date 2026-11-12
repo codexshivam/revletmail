@@ -103,6 +103,7 @@ export function JmapWebmailClient({
     openComposeNew,
     openSmartReply,
     openComposeDraft,
+    discardDraft,
     sendOutboundEmail,
     updateComposeState,
     isEmailsLoading,
@@ -1947,7 +1948,7 @@ export function JmapWebmailClient({
                         <button
                           type="button"
                           onClick={() => {
-                            permanentlyDeleteEmails([selectedEmail.id]);
+                            discardDraft(selectedEmail.id);
                             setSelectedEmailId(null);
                             toast({ title: 'Draft discarded' });
                           }}
