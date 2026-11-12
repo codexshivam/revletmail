@@ -33,7 +33,6 @@ export function ShortcutsHelpModal({ isOpen, onClose }: ShortcutsHelpModalProps)
         { key: '#', desc: 'Delete / Trash thread(s)' },
         { key: 's', desc: 'Star or unstar active thread' },
         { key: 'r', desc: 'Reply to open conversation' },
-        { key: 'c', desc: 'Compose new email' },
       ],
     },
     {

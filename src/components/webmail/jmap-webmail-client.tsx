@@ -540,17 +540,13 @@ export function JmapWebmailClient({
         : true;
       if (!shortcutsEnabled) return;
 
+      // Do NOT trigger single-key shortcuts when modifier keys are held (preserves Cmd+C copy, etc.)
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
       // '?' -> Shortcuts help
       if (e.key === '?') {
         e.preventDefault();
         setIsShortcutsHelpOpen(true);
-        return;
-      }
-
-      // 'c' -> Compose new email
-      if (e.key === 'c') {
-        e.preventDefault();
-        openComposeNew();
         return;
       }
 

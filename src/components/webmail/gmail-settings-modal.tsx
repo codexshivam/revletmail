@@ -21,7 +21,12 @@ import {
   Plus,
   Trash2,
   X,
+  Lock,
+  Eye,
+  EyeOff,
+  AlertCircle,
   Check,
+  Loader2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -31,7 +36,7 @@ interface GmailSettingsModalProps {
   onOpenRules?: () => void;
 }
 
-type SettingsTab = 'general' | 'accounts' | 'filters';
+type SettingsTab = 'general' | 'accounts' | 'password' | 'filters';
 
 export function GmailSettingsModal({
   isOpen,
@@ -57,6 +62,17 @@ export function GmailSettingsModal({
   const [signatureName, setSignatureName] = useState('');
   const [signatureHtml, setSignatureHtml] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+
+  // Password Update State
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPass, setShowCurrentPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
 
   // Blocked Senders State
   const [blockedSenders, setBlockedSenders] = useState<string[]>([]);
@@ -148,6 +164,52 @@ export function GmailSettingsModal({
     }
   };
 
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+
+    if (!currentPassword) {
+      setPasswordError('Please enter your current password.');
+      return;
+    }
+
+    if (newPassword.length < 8) {
+      setPasswordError('New password must be at least 8 characters long.');
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordError('New passwords do not match.');
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const res = await fetch('/api/auth/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Failed to update password.');
+      }
+      setPasswordSuccess('Your password has been successfully updated.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      toast({
+        title: 'Password changed',
+        description: 'Your mailbox password has been updated.',
+      });
+    } catch (err: any) {
+      setPasswordError(err.message || 'Failed to update password.');
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
   const handleAddBlockedSender = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newBlockedSender.trim().toLowerCase();
@@ -182,7 +244,7 @@ export function GmailSettingsModal({
                 Settings
               </DialogTitle>
               <p className="text-xs text-slate-500 font-normal">
-                Manage your mail preferences, signatures, and filters.
+                Manage your mail preferences, signatures, password, and filters.
               </p>
             </div>
           </div>
@@ -202,6 +264,7 @@ export function GmailSettingsModal({
           {[
             { id: 'general', label: 'General', icon: Sliders },
             { id: 'accounts', label: 'Signatures & Accounts', icon: User },
+            { id: 'password', label: 'Password', icon: Lock },
             { id: 'filters', label: 'Filters & Blocked', icon: Shield },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
@@ -303,7 +366,7 @@ export function GmailSettingsModal({
                       {keyboardShortcuts ? 'Shortcuts enabled' : 'Shortcuts disabled'}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Use rapid single-key shortcuts (j/k to navigate, e to archive, c to compose, ? for guide).
+                      Use rapid single-key shortcuts (j/k to navigate, e to archive, ? for guide).
                     </div>
                   </div>
                   <Switch
@@ -375,7 +438,112 @@ export function GmailSettingsModal({
             </div>
           )}
 
-          {/* 3. FILTERS & BLOCKED SENDERS TAB */}
+          {/* 3. PASSWORD TAB */}
+          {activeTab === 'password' && (
+            <div className="space-y-5 max-w-xl">
+              <div className="space-y-1">
+                <h3 className="font-bold text-slate-900 text-sm">Change Mailbox Password</h3>
+                <p className="text-[11px] text-slate-500">
+                  Update the password you use to sign in to RevletMail. New password must be at least 8 characters long.
+                </p>
+              </div>
+
+              {passwordError && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200/80 flex items-start gap-2.5 text-xs text-rose-800 animate-in fade-in">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="leading-relaxed flex-1">{passwordError}</div>
+                </div>
+              )}
+
+              {passwordSuccess && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200/80 flex items-start gap-2.5 text-xs text-emerald-800 animate-in fade-in">
+                  <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="leading-relaxed flex-1">{passwordSuccess}</div>
+                </div>
+              )}
+
+              <form onSubmit={handleUpdatePassword} className="space-y-4 pt-1">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-800">Current Password</Label>
+                  <div className="relative">
+                    <Input
+                      type={showCurrentPass ? 'text' : 'password'}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Enter current password"
+                      className="h-8 text-xs bg-white pr-9"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPass(!showCurrentPass)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showCurrentPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-800">New Password</Label>
+                  <div className="relative">
+                    <Input
+                      type={showNewPass ? 'text' : 'password'}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Minimum 8 characters"
+                      className="h-8 text-xs bg-white pr-9"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPass(!showNewPass)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showNewPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-800">Confirm New Password</Label>
+                  <div className="relative">
+                    <Input
+                      type={showConfirmPass ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="h-8 text-xs bg-white pr-9"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPass(!showConfirmPass)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showConfirmPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-2">
+                  <Button
+                    type="submit"
+                    disabled={isUpdatingPassword}
+                    className="h-8 px-4 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium gap-1.5 shadow-2xs"
+                  >
+                    {isUpdatingPassword ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Updating Password...</span>
+                      </>
+                    ) : (
+                      'Update Password'
+                    )}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* 4. FILTERS & BLOCKED SENDERS TAB */}
           {activeTab === 'filters' && (
             <div className="space-y-6 max-w-3xl">
               {/* Blocked Senders Section */}

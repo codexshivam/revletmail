@@ -100,11 +100,8 @@ export function CommandPalette({
         {/* Quick Actions */}
         <CommandGroup heading="Actions">
           <CommandItem onSelect={handleCompose} className="cursor-pointer">
-            <Plus className="mr-2 h-4 w-4 text-blue-600" />
+            <Plus className="mr-2 h-4 w-4 text-blue-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Compose New Message</span>
-            <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 px-1.5 py-0.5 rounded">
-              C
-            </span>
           </CommandItem>
           {onOpenSettings && (
             <CommandItem
@@ -114,31 +111,31 @@ export function CommandPalette({
               }}
               className="cursor-pointer"
             >
-              <Settings className="mr-2 h-4 w-4 text-slate-600" />
+              <Settings className="mr-2 h-4 w-4 text-slate-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
               <span>Open Settings</span>
-              <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 px-1.5 py-0.5 rounded">
+              <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-blue-700 group-data-[selected=true]:text-white group-hover:bg-blue-700 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
                 ⌘,
               </span>
             </CommandItem>
           )}
           <CommandItem onSelect={handleRefresh} className="cursor-pointer">
-            <RefreshCw className="mr-2 h-4 w-4 text-emerald-600" />
+            <RefreshCw className="mr-2 h-4 w-4 text-emerald-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Synchronize Mailbox</span>
           </CommandItem>
           <CommandItem onSelect={handleRules} className="cursor-pointer">
-            <Sliders className="mr-2 h-4 w-4 text-purple-600" />
+            <Sliders className="mr-2 h-4 w-4 text-purple-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Visual Sieve Filter Rules</span>
           </CommandItem>
           <CommandItem onSelect={handleShortcuts} className="cursor-pointer">
-            <Keyboard className="mr-2 h-4 w-4 text-amber-600" />
+            <Keyboard className="mr-2 h-4 w-4 text-amber-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Keyboard Shortcuts Help</span>
-            <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 px-1.5 py-0.5 rounded">
+            <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-blue-700 group-data-[selected=true]:text-white group-hover:bg-blue-700 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
               ?
             </span>
           </CommandItem>
-          <CommandItem onSelect={handleEmptyTrash} className="cursor-pointer text-red-600">
-            <Trash2 className="mr-2 h-4 w-4 text-red-500" />
-            <span>Empty Trash Now</span>
+          <CommandItem onSelect={handleEmptyTrash} className="cursor-pointer">
+            <Trash2 className="mr-2 h-4 w-4 text-red-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
+            <span className="text-red-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors">Empty Trash Now</span>
           </CommandItem>
         </CommandGroup>
 
@@ -147,35 +144,35 @@ export function CommandPalette({
         {/* Folder Navigation */}
         <CommandGroup heading="Jump to Folder">
           <CommandItem onSelect={() => handleFolderSelect('inbox')} className="cursor-pointer">
-            <Inbox className="mr-2 h-4 w-4 text-zinc-600" />
+            <Inbox className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Inbox</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('starred')} className="cursor-pointer">
-            <Star className="mr-2 h-4 w-4 text-amber-500" />
+            <Star className="mr-2 h-4 w-4 text-amber-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Starred</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('snoozed')} className="cursor-pointer">
-            <Clock className="mr-2 h-4 w-4 text-indigo-500" />
+            <Clock className="mr-2 h-4 w-4 text-indigo-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Snoozed</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('sent')} className="cursor-pointer">
-            <Send className="mr-2 h-4 w-4 text-zinc-600" />
+            <Send className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Sent</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('drafts')} className="cursor-pointer">
-            <FileEdit className="mr-2 h-4 w-4 text-zinc-600" />
+            <FileEdit className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Drafts</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('archive')} className="cursor-pointer">
-            <Archive className="mr-2 h-4 w-4 text-zinc-600" />
+            <Archive className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Archive</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('spam')} className="cursor-pointer">
-            <AlertOctagon className="mr-2 h-4 w-4 text-zinc-600" />
+            <AlertOctagon className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Spam</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('trash')} className="cursor-pointer">
-            <Trash2 className="mr-2 h-4 w-4 text-zinc-600" />
+            <Trash2 className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Trash</span>
           </CommandItem>
         </CommandGroup>
@@ -185,7 +182,7 @@ export function CommandPalette({
             <CommandSeparator />
             <CommandGroup heading="Filter by Alias / Identity">
               <CommandItem onSelect={() => handleAlias(null)} className="cursor-pointer">
-                <AtSign className="mr-2 h-4 w-4 text-blue-500" />
+                <AtSign className="mr-2 h-4 w-4 text-blue-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
                 <span>Show All Inboxes (Unified View)</span>
               </CommandItem>
               {aliases.map((alias) => (
@@ -194,7 +191,7 @@ export function CommandPalette({
                   onSelect={() => handleAlias(alias)}
                   className="cursor-pointer"
                 >
-                  <AtSign className="mr-2 h-4 w-4 text-zinc-500" />
+                  <AtSign className="mr-2 h-4 w-4 text-zinc-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
                   <span>{alias}</span>
                 </CommandItem>
               ))}
