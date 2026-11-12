@@ -40,6 +40,7 @@ import {
   Square,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   MoreVertical,
   AtSign,
   Users,
@@ -59,6 +60,7 @@ import {
   RotateCcw,
   Clock,
   Sliders,
+  SlidersHorizontal,
   Keyboard,
   Layers,
   Calendar,
@@ -124,6 +126,27 @@ export function JmapWebmailClient({
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [isExternalSyncOpen, setIsExternalSyncOpen] = useState(false);
   const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
+
+  // Collapsible sidebar sections
+  const [isAliasesExpanded, setIsAliasesExpanded] = useState(true);
+  const [isGroupsExpanded, setIsGroupsExpanded] = useState(true);
+
+  // Gmail-style advanced search filter popover
+  const [isSearchFilterOpen, setIsSearchFilterOpen] = useState(false);
+  const searchFilterRef = React.useRef<HTMLDivElement>(null);
+  const [filterFrom, setFilterFrom] = useState('');
+  const [filterTo, setFilterTo] = useState('');
+  const [filterSubject, setFilterSubject] = useState('');
+  const [filterHasWords, setFilterHasWords] = useState('');
+  const [filterDoesntHave, setFilterDoesntHave] = useState('');
+  const [filterSizeOp, setFilterSizeOp] = useState<'greater' | 'less'>('greater');
+  const [filterSizeVal, setFilterSizeVal] = useState('');
+  const [filterSizeUnit, setFilterSizeUnit] = useState<'MB' | 'KB' | 'Bytes'>('MB');
+  const [filterDateWithin, setFilterDateWithin] = useState('1 day');
+  const [filterDate, setFilterDate] = useState('');
+  const [filterFolder, setFilterFolder] = useState('all');
+  const [filterHasAttachment, setFilterHasAttachment] = useState(false);
+  const [filterDontIncludeChats, setFilterDontIncludeChats] = useState(false);
 
   // Quick reply inline state
   const [quickReplyText, setQuickReplyText] = useState('');
@@ -195,6 +218,92 @@ export function JmapWebmailClient({
     });
   };
 
+  // Close search filter popover when clicking outside
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (
+        searchFilterRef.current &&
+        !searchFilterRef.current.contains(event.target as Node)
+      ) {
+        setIsSearchFilterOpen(false);
+      }
+    }
+    if (isSearchFilterOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isSearchFilterOpen]);
+
+  const handleApplyFilterSearch = () => {
+    const parts: string[] = [];
+    if (filterFrom.trim()) parts.push(`from:${filterFrom.trim()}`);
+    if (filterTo.trim()) parts.push(`to:${filterTo.trim()}`);
+    if (filterSubject.trim()) parts.push(`subject:${filterSubject.trim()}`);
+    if (filterHasWords.trim()) parts.push(filterHasWords.trim());
+    if (filterDoesntHave.trim()) {
+      filterDoesntHave
+        .trim()
+        .split(/\s+/)
+        .forEach((w) => parts.push(`-${w}`));
+    }
+    if (filterSizeVal.trim()) {
+      const op = filterSizeOp === 'greater' ? '>' : '<';
+      parts.push(`size:${op}${filterSizeVal.trim()}${filterSizeUnit[0]}`);
+    }
+    if (filterDate) {
+      const d = new Date(filterDate);
+      let days = 1;
+      if (filterDateWithin === '3 days') days = 3;
+      else if (filterDateWithin === '1 week') days = 7;
+      else if (filterDateWithin === '2 weeks') days = 14;
+      else if (filterDateWithin === '1 month') days = 30;
+      else if (filterDateWithin === '2 months') days = 60;
+      else if (filterDateWithin === '6 months') days = 180;
+      else if (filterDateWithin === '1 year') days = 365;
+
+      const after = new Date(d);
+      after.setDate(after.getDate() - days);
+      const before = new Date(d);
+      before.setDate(before.getDate() + days);
+
+      parts.push(`after:${after.toISOString().split('T')[0]}`);
+      parts.push(`before:${before.toISOString().split('T')[0]}`);
+    }
+    if (filterHasAttachment) parts.push('has:attachment');
+
+    if (filterFolder && filterFolder !== 'all') {
+      setActiveFolder(filterFolder as JmapFolderRole);
+      setSelectedAliasFilter(null);
+    }
+
+    setSearchQuery(parts.join(' '));
+    setIsSearchFilterOpen(false);
+  };
+
+  const handleResetFilter = () => {
+    setFilterFrom('');
+    setFilterTo('');
+    setFilterSubject('');
+    setFilterHasWords('');
+    setFilterDoesntHave('');
+    setFilterSizeOp('greater');
+    setFilterSizeVal('');
+    setFilterSizeUnit('MB');
+    setFilterDateWithin('1 day');
+    setFilterDate('');
+    setFilterFolder('all');
+    setFilterHasAttachment(false);
+    setFilterDontIncludeChats(false);
+    setSearchQuery('');
+  };
+
+  const handleCreateFilterRule = () => {
+    setIsSearchFilterOpen(false);
+    setIsRulesModalOpen(true);
+  };
+
   // Filtered emails based on active folder, alias selection, and search query
   const filteredEmails = useMemo(() => {
     return activeMailboxEmails.filter((email) => {
@@ -237,6 +346,42 @@ export function JmapWebmailClient({
         } else if (token.startsWith('subject:')) {
           const val = token.slice(8);
           if (!email.subject.toLowerCase().includes(val)) return false;
+        } else if (token.startsWith('-')) {
+          const excludeVal = token.slice(1);
+          if (excludeVal) {
+            const hasExclude =
+              email.subject.toLowerCase().includes(excludeVal) ||
+              email.snippet.toLowerCase().includes(excludeVal) ||
+              email.from.name.toLowerCase().includes(excludeVal) ||
+              email.from.email.toLowerCase().includes(excludeVal);
+            if (hasExclude) return false;
+          }
+        } else if (token.startsWith('after:')) {
+          const val = token.slice(6);
+          const afterDate = new Date(val);
+          if (!isNaN(afterDate.getTime()) && new Date(email.receivedAt) < afterDate) {
+            return false;
+          }
+        } else if (token.startsWith('before:')) {
+          const val = token.slice(7);
+          const beforeDate = new Date(val);
+          if (!isNaN(beforeDate.getTime()) && new Date(email.receivedAt) > beforeDate) {
+            return false;
+          }
+        } else if (token.startsWith('size:')) {
+          const sizeExpr = token.slice(5);
+          const isGreater = sizeExpr.startsWith('>');
+          const isLess = sizeExpr.startsWith('<');
+          const cleanSize = sizeExpr.replace(/^[><]/, '');
+          const num = parseFloat(cleanSize);
+          const mult = cleanSize.toLowerCase().endsWith('m') ? 1048576 : cleanSize.toLowerCase().endsWith('k') ? 1024 : 1;
+          const targetBytes = num * mult;
+          const emailSize =
+            (email.bodyHtml?.length || 0) +
+            (email.bodyText?.length || 0) +
+            (email.attachments?.reduce((acc, a) => acc + (a.size || 0), 0) || 0);
+          if (isGreater && emailSize <= targetBytes) return false;
+          if (isLess && emailSize >= targetBytes) return false;
         } else if (token === 'has:attachment') {
           if (!email.hasAttachment) return false;
         } else if (token === 'is:unread') {
@@ -708,37 +853,10 @@ export function JmapWebmailClient({
       {/* 1. LEFT NAVIGATION RAIL (Styled like app.revlet.me) */}
       <aside className="w-60 bg-slate-50 border-r border-slate-200 flex flex-col shrink-0 h-screen select-none">
         {/* Brand Lockup */}
-        <div className="px-5 pt-5 pb-3 shrink-0 flex items-center justify-between">
+        <div className="px-5 pt-5 pb-4 shrink-0 flex items-center justify-between">
           <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
             Revlet<span className="font-semibold text-slate-600">Mail</span>
           </span>
-        </div>
-
-        {/* Workspace App Switcher (Mail, Calendar, Contacts) */}
-        <div className="px-3 pb-3 shrink-0">
-          <div className="grid grid-cols-3 gap-1 bg-slate-200/80 p-1 rounded-lg">
-            <Link
-              href="/mail"
-              className="flex items-center justify-center gap-1.5 py-1 px-1.5 rounded-md bg-white text-slate-950 shadow-2xs font-semibold text-[11px]"
-            >
-              <Mail className="w-3.5 h-3.5 text-blue-600" />
-              <span>Mail</span>
-            </Link>
-            <Link
-              href="/calendar"
-              className="flex items-center justify-center gap-1.5 py-1 px-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-white/60 font-medium text-[11px] transition-colors"
-            >
-              <Calendar className="w-3.5 h-3.5 text-slate-500" />
-              <span>Cal</span>
-            </Link>
-            <Link
-              href="/contacts"
-              className="flex items-center justify-center gap-1.5 py-1 px-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-white/60 font-medium text-[11px] transition-colors"
-            >
-              <User className="w-3.5 h-3.5 text-slate-500" />
-              <span>People</span>
-            </Link>
-          </div>
         </div>
 
         {/* Improved Compose Action */}
@@ -755,37 +873,6 @@ export function JmapWebmailClient({
 
         {/* Scrollable Folders & Navigation */}
         <nav className="flex-1 min-h-0 overflow-y-auto px-3 custom-scrollbar space-y-0.5">
-          {/* Unified "All Inboxes" Toggle */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsUnifiedInbox(!isUnifiedInbox);
-              setSelectedAliasFilter(null);
-            }}
-            className={cn(
-              "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group mb-1.5",
-              isUnifiedInbox
-                ? "bg-blue-50 text-blue-900 font-semibold border border-blue-200 shadow-xs"
-                : "text-slate-700 hover:bg-slate-100 font-medium"
-            )}
-            title="Toggle aggregated view of all client inboxes"
-          >
-            <div className="flex items-center gap-2.5 truncate">
-              <Layers
-                className={cn(
-                  "w-4 h-4 shrink-0 transition-colors",
-                  isUnifiedInbox ? "text-blue-600 stroke-[2]" : "text-slate-500 group-hover:text-slate-700"
-                )}
-              />
-              <span className="truncate">All Inboxes</span>
-            </div>
-            {isUnifiedInbox && (
-              <span className="text-[10px] font-semibold bg-blue-600 text-white px-1.5 py-0.5 rounded">
-                ON
-              </span>
-            )}
-          </button>
-
           {(
             [
               { id: 'inbox', label: 'Inbox', icon: Inbox, count: folderCounts.inboxUnread },
@@ -842,11 +929,24 @@ export function JmapWebmailClient({
             );
           })}
 
-          {/* Aliases */}
+          {/* Aliases Section with Expand / Collapse */}
           {activeMailboxAliases.length > 0 && (
             <div className="pt-3 border-t border-slate-200 mt-2 space-y-0.5">
               <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center justify-between">
-                <span>Aliases</span>
+                <button
+                  type="button"
+                  onClick={() => setIsAliasesExpanded(!isAliasesExpanded)}
+                  className="flex items-center gap-1.5 text-slate-500 hover:text-slate-800 transition-colors uppercase tracking-wider"
+                  title={isAliasesExpanded ? 'Collapse aliases' : 'Expand aliases'}
+                >
+                  <ChevronRight
+                    className={cn(
+                      "w-3.5 h-3.5 transition-transform duration-150",
+                      isAliasesExpanded && "rotate-90"
+                    )}
+                  />
+                  <span>Aliases ({activeMailboxAliases.length})</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsIdentitiesModalOpen(true)}
@@ -855,91 +955,106 @@ export function JmapWebmailClient({
                   Manage
                 </button>
               </div>
-              {activeMailboxAliases.map((alias) => {
-                const isSelected = selectedAliasFilter === alias.alias_email;
-                const count = activeMailboxEmails.filter(
-                  (e) =>
-                    e.deliveredTo.toLowerCase() === alias.alias_email.toLowerCase() &&
-                    e.folder !== 'trash'
-                ).length;
+              {isAliasesExpanded &&
+                activeMailboxAliases.map((alias) => {
+                  const isSelected = selectedAliasFilter === alias.alias_email;
+                  const count = activeMailboxEmails.filter(
+                    (e) =>
+                      e.deliveredTo.toLowerCase() === alias.alias_email.toLowerCase() &&
+                      e.folder !== 'trash'
+                  ).length;
 
-                return (
-                  <button
-                    key={alias.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveFolder('inbox');
-                      setSelectedAliasFilter(isSelected ? null : alias.alias_email);
-                    }}
-                    className={cn(
-                      "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
-                      isSelected
-                        ? "bg-white text-slate-900 font-medium border border-slate-200/80 shadow-xs"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-normal"
-                    )}
-                  >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <AtSign
-                        className={cn(
-                          "w-4 h-4 shrink-0 transition-colors",
-                          isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
-                        )}
-                      />
-                      <span className="font-mono text-[11px] truncate">
-                        {alias.alias_email.split('@')[0]}@
-                      </span>
-                    </div>
-                    {count > 0 && (
-                      <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                  return (
+                    <button
+                      key={alias.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveFolder('inbox');
+                        setSelectedAliasFilter(isSelected ? null : alias.alias_email);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
+                        isSelected
+                          ? "bg-white text-slate-900 font-semibold border border-slate-200 shadow-xs"
+                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-normal"
+                      )}
+                    >
+                      <div className="flex items-center gap-2.5 truncate">
+                        <AtSign
+                          className={cn(
+                            "w-4 h-4 shrink-0 transition-colors",
+                            isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
+                          )}
+                        />
+                        <span className="font-mono text-[11px] truncate">
+                          {alias.alias_email.split('@')[0]}@
+                        </span>
+                      </div>
+                      {count > 0 && (
+                        <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
             </div>
           )}
 
-          {/* Groups */}
+          {/* Groups Section with Expand / Collapse */}
           {activeMailboxGroups.length > 0 && (
             <div className="pt-3 border-t border-slate-200 mt-2 space-y-0.5">
-              <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                Groups
-              </div>
-              {activeMailboxGroups.map((grp) => {
-                const isSelected = selectedAliasFilter === grp.group_email;
-                return (
-                  <button
-                    key={grp.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveFolder('inbox');
-                      setSelectedAliasFilter(isSelected ? null : grp.group_email);
-                    }}
+              <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setIsGroupsExpanded(!isGroupsExpanded)}
+                  className="flex items-center gap-1.5 text-slate-500 hover:text-slate-800 transition-colors uppercase tracking-wider"
+                  title={isGroupsExpanded ? 'Collapse groups' : 'Expand groups'}
+                >
+                  <ChevronRight
                     className={cn(
-                      "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
-                      isSelected
-                        ? "bg-white text-slate-900 font-medium border border-slate-200/80 shadow-xs"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-normal"
+                      "w-3.5 h-3.5 transition-transform duration-150",
+                      isGroupsExpanded && "rotate-90"
                     )}
-                  >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <Users
-                        className={cn(
-                          "w-4 h-4 shrink-0 transition-colors",
-                          isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
-                        )}
-                      />
-                      <span className="font-mono text-[11px] truncate">
-                        {grp.group_email.split('@')[0]}@
+                  />
+                  <span>Groups ({activeMailboxGroups.length})</span>
+                </button>
+              </div>
+              {isGroupsExpanded &&
+                activeMailboxGroups.map((grp) => {
+                  const isSelected = selectedAliasFilter === grp.group_email;
+                  return (
+                    <button
+                      key={grp.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveFolder('inbox');
+                        setSelectedAliasFilter(isSelected ? null : grp.group_email);
+                      }}
+                      className={cn(
+                        "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
+                        isSelected
+                          ? "bg-white text-slate-900 font-semibold border border-slate-200 shadow-xs"
+                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-normal"
+                      )}
+                    >
+                      <div className="flex items-center gap-2.5 truncate">
+                        <Users
+                          className={cn(
+                            "w-4 h-4 shrink-0 transition-colors",
+                            isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
+                          )}
+                        />
+                        <span className="font-mono text-[11px] truncate">
+                          {grp.group_email.split('@')[0]}@
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
+                        {grp.member_emails.length}
                       </span>
-                    </div>
-                    <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
-                      {grp.member_emails.length}
-                    </span>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
             </div>
           )}
         </nav>
@@ -989,24 +1104,30 @@ export function JmapWebmailClient({
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-white">
         {/* Top Header Bar: Increased height (h-16 / 64px) */}
         <header className="h-16 border-b border-zinc-200/80 px-5 flex items-center justify-between gap-4 shrink-0">
-          {/* Search Bar: Taller widget (h-10) with Command Palette shortcut */}
-          <div className="flex items-center gap-3 flex-1 max-w-3xl">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          {/* Search Bar: Taller widget (h-10) with Trailing Filter Button & Gmail-Style Filter Popover */}
+          <div className="relative flex-1 max-w-2xl">
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="webmail-search-input"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setIsSearchFilterOpen(false);
+                  }
+                }}
                 placeholder="Search mail... (/ to focus, ⌘K for palette)"
-                className="w-full h-10 pl-10 pr-20 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
+                className="w-full h-10 pl-10 pr-24 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
               />
               <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="p-1 text-slate-500 hover:text-slate-800"
+                    className="p-1 text-slate-400 hover:text-slate-700 rounded transition"
+                    title="Clear search"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1014,78 +1135,240 @@ export function JmapWebmailClient({
                 <button
                   type="button"
                   onClick={() => setIsCommandPaletteOpen(true)}
-                  className="hidden sm:inline-flex items-center text-[10px] font-mono font-medium text-slate-600 bg-slate-200/80 hover:bg-slate-300 px-1.5 py-0.5 rounded border border-slate-300 transition"
+                  className="hidden sm:inline-flex items-center text-[10px] font-mono font-medium text-slate-500 bg-slate-200/80 hover:bg-slate-300 px-1.5 py-0.5 rounded border border-slate-300 transition"
                   title="Command Palette (Cmd+K)"
                 >
                   ⌘K
                 </button>
+                {/* Gmail-Style Filter Trailing Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsSearchFilterOpen(!isSearchFilterOpen)}
+                  className={cn(
+                    "p-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-slate-200/70 transition-colors",
+                    isSearchFilterOpen && "bg-slate-200 text-slate-950 font-semibold"
+                  )}
+                  title="Show search options"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
-            {/* Visual Search Filter Chips */}
-            <div className="hidden lg:flex items-center gap-1.5">
-              {[
-                { label: 'Unread', token: 'is:unread' },
-                { label: 'Has file', token: 'has:attachment' },
-                { label: 'Starred', token: 'is:starred' },
-                { label: 'From me', token: 'from:me' },
-              ].map((chip) => {
-                const isActive = searchQuery.includes(chip.token);
-                return (
-                  <button
-                    key={chip.token}
-                    type="button"
-                    onClick={() => {
-                      if (isActive) {
-                        setSearchQuery((prev) =>
-                          prev.replace(chip.token, '').replace(/\s+/g, ' ').trim()
-                        );
-                      } else {
-                        setSearchQuery((prev) =>
-                          prev ? `${prev} ${chip.token}` : chip.token
-                        );
-                      }
-                    }}
-                    className={cn(
-                      'px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors shrink-0',
-                      isActive
-                        ? 'bg-blue-600 text-white border-blue-600 font-semibold'
-                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-slate-950'
-                    )}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Gmail-Style Advanced Search Filter Dropdown Menu */}
+            {isSearchFilterOpen && (
+              <div
+                ref={searchFilterRef}
+                className="absolute left-0 right-0 top-full mt-2 z-50 bg-white border border-slate-300 rounded-xl shadow-2xl p-5 text-xs space-y-3.5 min-w-[320px] sm:min-w-[540px] select-none"
+              >
+                {/* From */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">From</label>
+                  <input
+                    type="text"
+                    value={filterFrom}
+                    onChange={(e) => setFilterFrom(e.target.value)}
+                    placeholder="e.g. sender@example.com"
+                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
 
-            {/* Quick Alias Filter Chips */}
-            <div className="hidden xl:flex items-center gap-1.5">
-              {activeMailboxAliases.slice(0, 2).map((alias) => {
-                const isSelected = selectedAliasFilter === alias.alias_email;
-                return (
-                  <button
-                    key={alias.id}
-                    type="button"
-                    onClick={() =>
-                      setSelectedAliasFilter(isSelected ? null : alias.alias_email)
-                    }
-                    className={cn(
-                      'px-2.5 py-1 rounded-md text-[11px] font-mono font-medium border transition-colors shrink-0',
-                      isSelected
-                        ? 'bg-slate-900 text-white border-slate-900 font-semibold'
-                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-slate-950'
-                    )}
+                {/* To */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">To</label>
+                  <input
+                    type="text"
+                    value={filterTo}
+                    onChange={(e) => setFilterTo(e.target.value)}
+                    placeholder="e.g. billing@revlet.me"
+                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
+
+                {/* Subject */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">Subject</label>
+                  <input
+                    type="text"
+                    value={filterSubject}
+                    onChange={(e) => setFilterSubject(e.target.value)}
+                    placeholder="e.g. invoice, project proposal"
+                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
+
+                {/* Has the words */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">Has the words</label>
+                  <input
+                    type="text"
+                    value={filterHasWords}
+                    onChange={(e) => setFilterHasWords(e.target.value)}
+                    placeholder="e.g. urgent contract signature"
+                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
+
+                {/* Doesn't have */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">Doesn't have</label>
+                  <input
+                    type="text"
+                    value={filterDoesntHave}
+                    onChange={(e) => setFilterDoesntHave(e.target.value)}
+                    placeholder="e.g. unsubscribe promotion"
+                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 focus:border-blue-500 focus:outline-none text-xs text-slate-900 bg-slate-50/50 focus:bg-white"
+                  />
+                </div>
+
+                {/* Size */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">Size</label>
+                  <div className="flex-1 flex items-center gap-2">
+                    <select
+                      value={filterSizeOp}
+                      onChange={(e) => setFilterSizeOp(e.target.value as 'greater' | 'less')}
+                      className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="greater">greater than</option>
+                      <option value="less">less than</option>
+                    </select>
+                    <input
+                      type="number"
+                      value={filterSizeVal}
+                      onChange={(e) => setFilterSizeVal(e.target.value)}
+                      placeholder="e.g. 10"
+                      className="w-20 h-8 px-2.5 rounded-md border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    />
+                    <select
+                      value={filterSizeUnit}
+                      onChange={(e) => setFilterSizeUnit(e.target.value as 'MB' | 'KB' | 'Bytes')}
+                      className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="MB">MB</option>
+                      <option value="KB">KB</option>
+                      <option value="Bytes">Bytes</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Date within */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">Date within</label>
+                  <div className="flex-1 flex items-center gap-2">
+                    <select
+                      value={filterDateWithin}
+                      onChange={(e) => setFilterDateWithin(e.target.value)}
+                      className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="1 day">1 day</option>
+                      <option value="3 days">3 days</option>
+                      <option value="1 week">1 week</option>
+                      <option value="2 weeks">2 weeks</option>
+                      <option value="1 month">1 month</option>
+                      <option value="2 months">2 months</option>
+                      <option value="6 months">6 months</option>
+                      <option value="1 year">1 year</option>
+                    </select>
+                    <input
+                      type="date"
+                      value={filterDate}
+                      onChange={(e) => setFilterDate(e.target.value)}
+                      className="h-8 px-2.5 rounded-md border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Search in folder */}
+                <div className="flex items-center gap-4">
+                  <label className="w-28 text-slate-600 font-medium shrink-0">Search</label>
+                  <select
+                    value={filterFolder}
+                    onChange={(e) => setFilterFolder(e.target.value)}
+                    className="flex-1 h-8 px-2 rounded-md border border-slate-200 bg-slate-50/50 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                   >
-                    to:{alias.alias_email.split('@')[0]}
+                    <option value="all">All Mail</option>
+                    <option value="inbox">Inbox</option>
+                    <option value="starred">Starred</option>
+                    <option value="sent">Sent</option>
+                    <option value="drafts">Drafts</option>
+                    <option value="spam">Spam</option>
+                    <option value="trash">Trash</option>
+                  </select>
+                </div>
+
+                {/* Checkboxes: Has attachment & Don't include chats */}
+                <div className="pt-2 border-t border-slate-100 flex items-center gap-6">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={filterHasAttachment}
+                      onChange={(e) => setFilterHasAttachment(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
+                    />
+                    <span className="text-slate-700 font-medium">Has attachment</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={filterDontIncludeChats}
+                      onChange={(e) => setFilterDontIncludeChats(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
+                    />
+                    <span className="text-slate-700 font-medium">Don't include chats</span>
+                  </label>
+                </div>
+
+                {/* Bottom Action Footer */}
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={handleCreateFilterRule}
+                    className="text-xs text-slate-600 hover:text-blue-600 font-medium transition-colors"
+                  >
+                    Create filter
                   </button>
-                );
-              })}
-            </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleResetFilter}
+                      className="px-3 py-1.5 rounded-md text-xs text-slate-500 hover:text-slate-800 transition-colors"
+                    >
+                      Reset
+                    </button>
+                    <Button
+                      type="button"
+                      onClick={handleApplyFilterSearch}
+                      className="h-8 px-6 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs shadow-xs"
+                    >
+                      Search
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Right Header Controls */}
+          {/* Right Header Controls: Calendar & People to left side of Sync Button */}
           <div className="flex items-center gap-2 shrink-0">
+            {/* Calendar App Link */}
+            <Link
+              href="/calendar"
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50 transition-colors"
+              title="Open Calendar"
+            >
+              <Calendar className="w-4 h-4 text-slate-700" />
+            </Link>
+
+            {/* People / Contacts App Link */}
+            <Link
+              href="/contacts"
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50 transition-colors"
+              title="Open Contacts"
+            >
+              <Users className="w-4 h-4 text-slate-700" />
+            </Link>
+
             {/* Sync Refresh Button */}
             <button
               type="button"
@@ -1316,7 +1599,7 @@ export function JmapWebmailClient({
           {/* Thread List Column */}
           <div
             className={cn(
-              'w-full md:w-[380px] lg:w-[420px] border-r border-zinc-200/80 flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30',
+              'w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80 flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30',
               selectedEmailId && 'hidden md:flex'
             )}
           >
@@ -1613,11 +1896,10 @@ export function JmapWebmailClient({
                           <DropdownMenuTrigger asChild>
                             <button
                               type="button"
-                              className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 flex items-center gap-1.5 transition-colors shadow-2xs"
-                              title="Snooze"
+                              className="h-8 w-8 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-950 flex items-center justify-center transition-colors shadow-2xs"
+                              title="Snooze thread"
                             >
-                              <Clock className="w-3.5 h-3.5 text-indigo-600" />
-                              <span className="hidden sm:inline">Snooze</span>
+                              <Clock className="w-3.5 h-3.5 text-slate-600" />
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-52 text-xs">
@@ -1695,16 +1977,6 @@ export function JmapWebmailClient({
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
-
-                        {/* Convert to Calendar Event */}
-                        <Link
-                          href={`/calendar?prefillEmail=${encodeURIComponent(selectedEmail.from.email)}&prefillSubject=${encodeURIComponent(selectedEmail.subject)}`}
-                          className="h-8 px-2 rounded border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-100 flex items-center gap-1.5 text-xs font-medium transition-colors shadow-2xs"
-                          title="Convert thread to calendar event"
-                        >
-                          <Calendar className="w-3.5 h-3.5 text-slate-600" />
-                          <span className="hidden md:inline">To Event</span>
-                        </Link>
                       </>
                     )}
 

@@ -702,26 +702,29 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     const aliasSet = new Set(
       activeMailboxAliases.map((a) => a.alias_email.toLowerCase())
     );
+    const groupSet = new Set(
+      activeMailboxGroups.map((g) => g.group_email.toLowerCase())
+    );
 
     return emails
       .filter((e) => {
         // Direct mailbox ownership
         if (e.mailboxId === activeMailbox.id) return true;
-        // Sent from primary or alias
+        // Sent from primary, alias, or group
         const fromLower = (e.from?.email || '').toLowerCase();
-        if (fromLower === primaryLower || aliasSet.has(fromLower)) {
+        if (fromLower === primaryLower || aliasSet.has(fromLower) || groupSet.has(fromLower)) {
           return true;
         }
-        // Exact deliveredTo address matches primary or alias
+        // Exact deliveredTo address matches primary, alias, or group
         const deliveredLower = (e.deliveredTo || '').toLowerCase();
-        if (deliveredLower === primaryLower || aliasSet.has(deliveredLower)) {
+        if (deliveredLower === primaryLower || aliasSet.has(deliveredLower) || groupSet.has(deliveredLower)) {
           return true;
         }
         // Matched in 'to' recipients
         if (
           e.to?.some((t) => {
             const tEmail = (t.email || '').toLowerCase();
-            return tEmail === primaryLower || aliasSet.has(tEmail);
+            return tEmail === primaryLower || aliasSet.has(tEmail) || groupSet.has(tEmail);
           })
         ) {
           return true;
@@ -730,7 +733,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         if (
           e.cc?.some((c) => {
             const cEmail = (c.email || '').toLowerCase();
-            return cEmail === primaryLower || aliasSet.has(cEmail);
+            return cEmail === primaryLower || aliasSet.has(cEmail) || groupSet.has(cEmail);
           })
         ) {
           return true;
@@ -741,7 +744,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         (a, b) =>
           new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
       );
-  }, [emails, activeMailbox, activeMailboxAliases]);
+  }, [emails, activeMailbox, activeMailboxAliases, activeMailboxGroups, isUnifiedInbox]);
 
   const appendStalwartLog = useCallback((log: StalwartSyncLog) => {
     setStalwartSyncLogs((prev) => [log, ...prev.slice(0, 49)]);
