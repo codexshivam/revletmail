@@ -2,7 +2,6 @@
 
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
 import { JmapWebmailClient } from '@/components/webmail/jmap-webmail-client';
 import { useRevletMail } from '@/context/revlet-mail-context';
 
@@ -18,9 +17,10 @@ export default function RevletMailHomePage() {
 
   if (isAuthLoading || !currentUser) {
     return (
-      <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-50 gap-3 select-none">
-        <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
-        <p className="text-xs text-slate-500 font-medium">Opening Revlet Mail...</p>
+      <div className="h-screen w-full flex items-center justify-center bg-white select-none">
+        <span className="text-[30px] font-semibold text-slate-800 tracking-tight leading-none">
+          RevletMail
+        </span>
       </div>
     );
   }

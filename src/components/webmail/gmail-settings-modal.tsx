@@ -27,6 +27,7 @@ import {
   AlertCircle,
   Check,
   Loader2,
+  ChevronDown,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -296,15 +297,18 @@ export function GmailSettingsModal({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
                 <div className="font-semibold text-slate-900">Conversations per page:</div>
                 <div className="sm:col-span-2 flex items-center gap-2">
-                  <select
-                    value={pageSize}
-                    onChange={(e) => setPageSize(e.target.value)}
-                    className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer"
-                  >
-                    <option value="25">25 conversations</option>
-                    <option value="50">50 conversations</option>
-                    <option value="100">100 conversations</option>
-                  </select>
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value={pageSize}
+                      onChange={(e) => setPageSize(e.target.value)}
+                      className="h-8 pl-3 pr-8 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
+                    >
+                      <option value="25">25 conversations</option>
+                      <option value="50">50 conversations</option>
+                      <option value="100">100 conversations</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
                 </div>
               </div>
 
@@ -312,16 +316,19 @@ export function GmailSettingsModal({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-5">
                 <div className="font-semibold text-slate-900">Undo Send:</div>
                 <div className="sm:col-span-2 flex items-center gap-3">
-                  <select
-                    value={undoSendSeconds}
-                    onChange={(e) => setUndoSendSeconds(e.target.value)}
-                    className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer"
-                  >
-                    <option value="5">5 seconds</option>
-                    <option value="10">10 seconds</option>
-                    <option value="20">20 seconds</option>
-                    <option value="30">30 seconds</option>
-                  </select>
+                  <div className="relative inline-flex items-center">
+                    <select
+                      value={undoSendSeconds}
+                      onChange={(e) => setUndoSendSeconds(e.target.value)}
+                      className="h-8 pl-3 pr-8 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
+                    >
+                      <option value="5">5 seconds</option>
+                      <option value="10">10 seconds</option>
+                      <option value="20">20 seconds</option>
+                      <option value="30">30 seconds</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
                   <span className="text-[11px] text-slate-500">
                     Window to cancel an email after clicking send.
                   </span>
@@ -389,17 +396,20 @@ export function GmailSettingsModal({
                       Select which address to configure display name and signature for.
                     </p>
                   </div>
-                  <select
-                    value={selectedIdentityId}
-                    onChange={(e) => handleIdentityChange(e.target.value)}
-                    className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer"
-                  >
-                    {sortedJmapIdentities.map((id) => (
-                      <option key={id.id} value={id.id}>
-                        {id.email} {id.isPrimary ? '(Default)' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative inline-flex items-center max-w-full">
+                    <select
+                      value={selectedIdentityId}
+                      onChange={(e) => handleIdentityChange(e.target.value)}
+                      className="h-8 pl-3 pr-8 appearance-none rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer shadow-2xs truncate"
+                    >
+                      {sortedJmapIdentities.map((id) => (
+                        <option key={id.id} value={id.id}>
+                          {id.email} {id.isPrimary ? '(Default)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
                 </div>
 
                 {/* Display Name */}
@@ -599,12 +609,12 @@ export function GmailSettingsModal({
                 </div>
               </div>
 
-              {/* Filtering Rules Section */}
+              {/* Sieve Filtering Rules Section */}
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
                 <div>
-                  <h4 className="font-bold text-slate-900 text-xs">Email Filter Rules</h4>
+                  <h4 className="font-bold text-slate-900 text-xs">Visual Sieve Rules</h4>
                   <p className="text-[11px] text-slate-500">
-                    Automatically label, star, or archive incoming emails matching conditions.
+                    Configure server-side Sieve rules to automatically filter, label, or route incoming mail.
                   </p>
                 </div>
                 {onOpenRules && (
@@ -616,9 +626,10 @@ export function GmailSettingsModal({
                       onClose();
                       onOpenRules();
                     }}
-                    className="h-8 text-xs font-semibold border-slate-300 text-slate-700 hover:bg-slate-100"
+                    className="h-8 text-xs font-semibold border-slate-300 text-slate-800 hover:bg-slate-100 gap-1.5"
                   >
-                    Open Rule Builder
+                    <Sliders className="w-3.5 h-3.5 text-slate-700" />
+                    <span>Open Sieve Rule Builder</span>
                   </Button>
                 )}
               </div>

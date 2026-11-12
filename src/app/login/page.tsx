@@ -108,7 +108,7 @@ export default function MailLoginPage() {
                 type="email"
                 required
                 autoComplete="email"
-                placeholder="alex@revlet.me"
+                placeholder="user@example.org"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={isLoading}

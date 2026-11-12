@@ -150,6 +150,8 @@ interface RevletMailContextValue {
   // JMAP Emails & Webmail Operations
   emails: JmapEmail[];
   activeMailboxEmails: JmapEmail[];
+  isEmailsLoading: boolean;
+  refreshMailbox: () => Promise<void>;
   isUnifiedInbox: boolean;
   setIsUnifiedInbox: (val: boolean) => void;
   toggleEmailStar: (emailId: string) => void;
@@ -250,6 +252,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [emailAliases, setEmailAliases] = useState<EmailAlias[]>(INITIAL_EMAIL_ALIASES);
   const [groupAliases, setGroupAliases] = useState<GroupAlias[]>(INITIAL_GROUP_ALIASES);
   const [emails, setEmails] = useState<JmapEmail[]>(INITIAL_JMAP_EMAILS);
+  const [isEmailsLoading, setIsEmailsLoading] = useState(true);
   const [contacts, setContacts] = useState<StalwartContact[]>(INITIAL_CONTACTS);
   const [calendars, setCalendars] = useState<StalwartCalendar[]>(INITIAL_CALENDARS);
   const [calendarEvents, setCalendarEvents] = useState<StalwartCalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
@@ -360,8 +363,19 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       }
     } catch (err) {
       console.warn('[RevletMailContext] Failed to fetch live emails:', err);
+    } finally {
+      setIsEmailsLoading(false);
     }
   }, []);
+
+  const refreshMailbox = useCallback(async () => {
+    setIsEmailsLoading(true);
+    try {
+      await fetchLiveEmails();
+    } finally {
+      setIsEmailsLoading(false);
+    }
+  }, [fetchLiveEmails]);
 
   // Poll for live incoming emails every 6 seconds and on window focus
   useEffect(() => {
@@ -2392,6 +2406,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       deleteGroupAlias,
       emails,
       activeMailboxEmails,
+      isEmailsLoading,
+      refreshMailbox,
       isUnifiedInbox,
       setIsUnifiedInbox,
       contacts,
@@ -2466,6 +2482,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       deleteGroupAlias,
       emails,
       activeMailboxEmails,
+      isEmailsLoading,
+      refreshMailbox,
       isUnifiedInbox,
       setIsUnifiedInbox,
       contacts,
