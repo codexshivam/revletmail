@@ -1782,7 +1782,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         },
         to: input.to.map((addr) => ({ name: addr.split('@')[0], email: addr })),
         cc: (input.cc || []).map((addr) => ({ name: addr.split('@')[0], email: addr })),
-        deliveredTo: input.to[0] || '',
+        deliveredTo: !selectedIdentity.isPrimary ? selectedIdentity.email : '',
         aliasBadge: !selectedIdentity.isPrimary
           ? {
               type: 'ALIAS_1TO1',

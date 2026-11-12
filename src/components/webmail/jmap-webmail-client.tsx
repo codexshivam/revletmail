@@ -1817,14 +1817,14 @@ export function JmapWebmailClient({
                               email.isUnread ? 'font-bold text-slate-950 text-[13px]' : 'font-semibold text-slate-800 text-[13px]'
                             )}
                           >
-                            {activeFolder === 'sent' ? (() => {
+                            {activeFolder === 'sent' || email.folder === 'sent' ? (() => {
                               const firstTo = email.to?.[0];
-                              if (!firstTo) return 'To: (No recipient)';
+                              if (!firstTo) return 'to: (No recipient)';
                               const targetName = firstTo.name && firstTo.name !== firstTo.email
                                 ? firstTo.name
                                 : (firstTo.email.split('@')[0] || firstTo.email);
                               const extra = (email.to?.length || 0) > 1 ? `, +${(email.to?.length || 0) - 1}` : '';
-                              return `To: ${targetName}${extra}`;
+                              return `to: ${targetName}${extra}`;
                             })() : (email.from.name || email.from.email)}
                           </span>
                         </div>
@@ -1867,14 +1867,35 @@ export function JmapWebmailClient({
                       </p>
 
                       {/* Quiet Target Alias Indicator */}
-                      {email.deliveredTo &&
-                        email.deliveredTo.toLowerCase() !==
-                          activeMailbox?.primary_email.toLowerCase() && (
-                          <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-slate-500">
-                            <AtSign className="w-2.5 h-2.5 text-slate-500" />
-                            <span>{email.deliveredTo}</span>
-                          </div>
-                        )}
+                      {(() => {
+                        const primaryLower = activeMailbox?.primary_email.toLowerCase();
+
+                        if (activeFolder === 'sent' || email.folder === 'sent') {
+                          // For sent emails: show sender address only if sent via an alias (not primary email)
+                          const fromEmail = email.from?.email?.toLowerCase();
+                          if (fromEmail && fromEmail !== primaryLower) {
+                            return (
+                              <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-slate-500">
+                                <AtSign className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                                <span>{email.from.email}</span>
+                              </div>
+                            );
+                          }
+                          return null;
+                        }
+
+                        // For incoming emails: show alias if delivered to an alias (not primary email)
+                        const delivered = email.deliveredTo?.toLowerCase();
+                        if (delivered && delivered !== primaryLower) {
+                          return (
+                            <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-slate-500">
+                              <AtSign className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                              <span>{email.deliveredTo}</span>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
                     </div>
                   </div>
                 );
