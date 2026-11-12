@@ -1094,13 +1094,22 @@ export function JmapWebmailClient({
                       e.folder !== 'trash'
                   ).length;
 
+                  const fallbackDomain =
+                    currentUser?.orgDomain ||
+                    activeMailbox?.primary_email.split('@')[1] ||
+                    'revlet.me';
+                  const cleanAliasEmail =
+                    alias.alias_email.includes('@') && !alias.alias_email.endsWith('@')
+                      ? alias.alias_email
+                      : `${alias.alias_email.replace(/@+$/, '')}@${fallbackDomain}`;
+
                   return (
                     <button
                       key={alias.id}
                       type="button"
                       onClick={() => {
                         setActiveFolder('inbox');
-                        setSelectedAliasFilter(isSelected ? null : alias.alias_email);
+                        setSelectedAliasFilter(isSelected ? null : cleanAliasEmail);
                       }}
                       className={cn(
                         "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
@@ -1116,8 +1125,8 @@ export function JmapWebmailClient({
                             isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
                           )}
                         />
-                        <span className="font-mono text-[11px] truncate" title={alias.alias_email}>
-                          {alias.alias_email}
+                        <span className="font-mono text-[11px] truncate" title={cleanAliasEmail}>
+                          {cleanAliasEmail}
                         </span>
                       </div>
                       {count > 0 && (
@@ -1348,12 +1357,12 @@ export function JmapWebmailClient({
                       <select
                         value={filterSizeOp}
                         onChange={(e) => setFilterSizeOp(e.target.value as 'greater' | 'less')}
-                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-8 cursor-pointer"
+                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
                       >
                         <option value="greater">greater than</option>
                         <option value="less">less than</option>
                       </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                     <input
                       type="number"
@@ -1365,13 +1374,13 @@ export function JmapWebmailClient({
                       <select
                         value={filterSizeUnit}
                         onChange={(e) => setFilterSizeUnit(e.target.value as 'MB' | 'KB' | 'Bytes')}
-                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-8 cursor-pointer"
+                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
                       >
                         <option value="MB">MB</option>
                         <option value="KB">KB</option>
                         <option value="Bytes">Bytes</option>
                       </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                   </div>
                 </div>
@@ -1384,7 +1393,7 @@ export function JmapWebmailClient({
                       <select
                         value={filterDateWithin}
                         onChange={(e) => setFilterDateWithin(e.target.value)}
-                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-8 cursor-pointer"
+                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
                       >
                         <option value="1 day">1 day</option>
                         <option value="3 days">3 days</option>
@@ -1395,7 +1404,7 @@ export function JmapWebmailClient({
                         <option value="6 months">6 months</option>
                         <option value="1 year">1 year</option>
                       </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                     <div
                       className="relative flex-1 flex items-center cursor-pointer"
@@ -1414,9 +1423,9 @@ export function JmapWebmailClient({
                         type="date"
                         value={filterDate}
                         onChange={(e) => setFilterDate(e.target.value)}
-                        className="w-full bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-8 cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
+                        className="w-full bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-9 cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
                       />
-                      <Calendar className="w-3.5 h-3.5 text-[#5f6368] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Calendar className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                   </div>
                 </div>
@@ -1428,7 +1437,7 @@ export function JmapWebmailClient({
                     <select
                       value={filterFolder}
                       onChange={(e) => setFilterFolder(e.target.value)}
-                      className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-8 cursor-pointer"
+                      className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
                     >
                       <option value="all">All Mail</option>
                       <option value="inbox">Inbox</option>
@@ -1438,7 +1447,7 @@ export function JmapWebmailClient({
                       <option value="spam">Spam</option>
                       <option value="trash">Trash</option>
                     </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                 </div>
 
@@ -1803,7 +1812,15 @@ export function JmapWebmailClient({
                               email.isUnread ? 'font-bold text-slate-950 text-[13px]' : 'font-semibold text-slate-800 text-[13px]'
                             )}
                           >
-                            {email.from.name || email.from.email}
+                            {activeFolder === 'sent' ? (() => {
+                              const firstTo = email.to?.[0];
+                              if (!firstTo) return 'To: (No recipient)';
+                              const targetName = firstTo.name && firstTo.name !== firstTo.email
+                                ? firstTo.name
+                                : (firstTo.email.split('@')[0] || firstTo.email);
+                              const extra = (email.to?.length || 0) > 1 ? `, +${(email.to?.length || 0) - 1}` : '';
+                              return `To: ${targetName}${extra}`;
+                            })() : (email.from.name || email.from.email)}
                           </span>
                         </div>
 
@@ -2483,9 +2500,9 @@ export function JmapWebmailClient({
 
       {/* User Database Details Modal */}
       <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
-        <DialogContent className="max-w-md bg-white border-slate-200 shadow-xl rounded-xl p-0 overflow-hidden">
-          <DialogHeader className="px-6 py-5 border-b border-slate-200 bg-slate-50/70">
-            <div className="flex items-center gap-3.5">
+        <DialogContent className="w-[92vw] max-w-2xl h-[75vh] max-h-[75vh] flex flex-col p-0 overflow-hidden bg-white text-zinc-900 border border-slate-200 shadow-2xl rounded-2xl [&>button]:hidden">
+          <DialogHeader className="px-6 py-5 border-b border-slate-200 bg-slate-50/80 shrink-0 flex flex-row items-center justify-between">
+            <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-11 h-11 rounded-full bg-slate-950 text-white flex items-center justify-center text-base font-bold uppercase shrink-0 shadow-xs">
                 {userDisplayName.charAt(0) || 'U'}
               </div>
@@ -2498,9 +2515,18 @@ export function JmapWebmailClient({
                 </DialogDescription>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(false)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+              title="Close (Esc)"
+            >
+              <X className="w-5 h-5" />
+              <span className="sr-only">Close</span>
+            </button>
           </DialogHeader>
 
-          <div className="p-6 space-y-4 text-xs">
+          <div className="p-6 space-y-4 text-xs flex-1 overflow-y-auto">
             {/* User Database Details Fields */}
             <div className="space-y-3">
               <div className="flex items-center justify-between py-1.5 border-b border-slate-100">

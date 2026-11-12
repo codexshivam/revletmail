@@ -39,6 +39,7 @@ import {
   Calendar,
   ChevronDown,
   UploadCloud,
+  Settings,
 } from 'lucide-react';
 import { JmapAttachment } from '@/types/schema';
 import { cn } from '@/lib/utils';
@@ -69,6 +70,53 @@ export function FloatingComposeModal() {
   const [isSending, setIsSending] = useState(false);
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDragging, setIsDragging] = useState(false);
+  const [quotedText, setQuotedText] = useState(composeState.quotedText || '');
+  const [showQuotedText, setShowQuotedText] = useState(false);
+
+  interface UserSnippet {
+    id: string;
+    title: string;
+    body: string;
+  }
+  const [userSnippets, setUserSnippets] = useState<UserSnippet[]>([]);
+
+  useEffect(() => {
+    setQuotedText(composeState.quotedText || '');
+    setShowQuotedText(false);
+  }, [composeState.replyToMessageId, composeState.quotedText]);
+
+  useEffect(() => {
+    const loadSnippets = () => {
+      try {
+        const saved = localStorage.getItem('revlet_user_snippets');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setUserSnippets(parsed);
+            return;
+          }
+        }
+      } catch {}
+      const defaults: UserSnippet[] = [
+        {
+          id: 'snip-1',
+          title: 'Follow-up on Proposal',
+          body: 'Hi {{first_name}},\n\nFollowing up on our conversation from {{date}}. Please let me know if you have any questions or if we are good to proceed.\n\nBest regards,\n{{my_name}}',
+        },
+        {
+          id: 'snip-2',
+          title: 'Meeting Confirmation',
+          body: 'Hi {{first_name}},\n\nConfirming our upcoming meeting scheduled for {{date}}. Looking forward to speaking soon.\n\nBest,\n{{my_name}}',
+        },
+      ];
+      setUserSnippets(defaults);
+      localStorage.setItem('revlet_user_snippets', JSON.stringify(defaults));
+    };
+
+    loadSnippets();
+    window.addEventListener('revlet_snippets_updated', loadSnippets);
+    return () => window.removeEventListener('revlet_snippets_updated', loadSnippets);
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const undoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -113,12 +161,15 @@ export function FloatingComposeModal() {
         .map((s) => s.trim().toLowerCase())
         .filter((s) => s.includes('@'));
       const combinedTo = Array.from(new Set([...cur.to, ...extraTo]));
+      const fullBody = quotedText.trim()
+        ? (cur.bodyText.trim() ? `${cur.bodyText.trim()}\n\n${quotedText.trim()}` : quotedText.trim())
+        : cur.bodyText;
 
       // Only save if there is actually some content
       const hasContent =
         combinedTo.length > 0 ||
         (cur.subject && cur.subject.trim()) ||
-        (cur.bodyText && cur.bodyText.trim());
+        (fullBody && fullBody.trim());
 
       if (!hasContent) return;
 
@@ -128,7 +179,7 @@ export function FloatingComposeModal() {
         fromIdentityId: cur.fromIdentityId,
         to: combinedTo,
         subject: cur.subject,
-        bodyText: cur.bodyText,
+        bodyText: fullBody,
       });
 
       if (res.ok) {
@@ -140,7 +191,7 @@ export function FloatingComposeModal() {
         setDraftStatus('idle');
       }
     },
-    [recipientInput, saveDraft, toast]
+    [recipientInput, saveDraft, toast, quotedText]
   );
 
   // Auto-save debounce (1800ms) on compose edits
@@ -200,7 +251,7 @@ export function FloatingComposeModal() {
       })),
     ];
 
-    if (!q) return items.slice(0, 8);
+    if (!q) return [];
     return items
       .filter(
         (item) =>
@@ -225,6 +276,36 @@ export function FloatingComposeModal() {
   const removeRecipientChip = (email: string) => {
     updateComposeState({
       to: composeState.to.filter((t) => t !== email),
+    });
+  };
+
+  const addCcChip = (email: string) => {
+    const cleaned = email.trim().toLowerCase();
+    if (!cleaned || !cleaned.includes('@')) return;
+    if (!composeState.cc.includes(cleaned)) {
+      updateComposeState({ cc: [...composeState.cc, cleaned] });
+    }
+    setCcInput('');
+  };
+
+  const removeCcChip = (email: string) => {
+    updateComposeState({
+      cc: composeState.cc.filter((c) => c !== email),
+    });
+  };
+
+  const addBccChip = (email: string) => {
+    const cleaned = email.trim().toLowerCase();
+    if (!cleaned || !cleaned.includes('@')) return;
+    if (!composeState.bcc.includes(cleaned)) {
+      updateComposeState({ bcc: [...composeState.bcc, cleaned] });
+    }
+    setBccInput('');
+  };
+
+  const removeBccChip = (email: string) => {
+    updateComposeState({
+      bcc: composeState.bcc.filter((b) => b !== email),
     });
   };
 
@@ -393,14 +474,20 @@ export function FloatingComposeModal() {
       .split(/[,;\s]+/)
       .map((s) => s.trim().toLowerCase())
       .filter((s) => s.includes('@'));
+    const finalCc = Array.from(new Set([...composeState.cc, ...ccList]));
+
     const bccList = bccInput
       .split(/[,;\s]+/)
       .map((s) => s.trim().toLowerCase())
       .filter((s) => s.includes('@'));
+    const finalBcc = Array.from(new Set([...composeState.bcc, ...bccList]));
 
     const stashedIdentity = selectedIdentity;
     const stashedSubject = composeState.subject || '(No Subject)';
     const stashedBody = composeState.bodyText;
+    const finalBody = quotedText.trim()
+      ? (stashedBody.trim() ? `${stashedBody.trim()}\n\n${quotedText.trim()}` : quotedText.trim())
+      : stashedBody;
     const stashedAttachments = [...attachments];
 
     // Close compose immediately to provide seamless instant UX
@@ -420,10 +507,10 @@ export function FloatingComposeModal() {
         const result = await sendOutboundEmail({
           fromIdentityId: stashedIdentity.id,
           to: finalTo,
-          cc: ccList,
-          bcc: bccList,
+          cc: finalCc,
+          bcc: finalBcc,
           subject: stashedSubject,
-          bodyText: stashedBody,
+          bodyText: finalBody,
           attachments: stashedAttachments,
         });
 
@@ -585,16 +672,20 @@ export function FloatingComposeModal() {
                 </SelectTrigger>
                 <SelectContent>
                   {sortedJmapIdentities.map((idItem) => (
-                    <SelectItem key={idItem.id} value={idItem.id} className="text-xs">
+                    <SelectItem
+                      key={idItem.id}
+                      value={idItem.id}
+                      className="text-xs group cursor-pointer focus:bg-blue-600 focus:text-white data-[highlighted]:bg-blue-600 data-[highlighted]:text-white"
+                    >
                       <div className="flex items-center gap-2">
-                        <span className="font-medium text-zinc-900">
+                        <span className="font-medium text-zinc-900 group-data-[highlighted]:!text-white group-focus:!text-white">
                           {idItem.name}
                         </span>
-                        <span className="font-mono text-zinc-500">
+                        <span className="font-mono text-zinc-500 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
                           &lt;{idItem.email}&gt;
                         </span>
                         {idItem.isPrimary && (
-                          <span className="text-[10px] font-medium px-1.5 py-0.2 rounded bg-zinc-900 text-white">
+                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
                             Primary
                           </span>
                         )}
@@ -672,23 +763,23 @@ export function FloatingComposeModal() {
                       e.preventDefault();
                       addRecipientChip(item.email);
                     }}
-                    className="w-full px-3 py-1.5 text-left hover:bg-zinc-50 flex items-center justify-between gap-2 text-xs"
+                    className="w-full px-3 py-1.5 text-left hover:bg-blue-600 hover:text-white flex items-center justify-between gap-2 text-xs group transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {item.kind === 'MAILBOX' && (
-                        <UserCheck className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                        <UserCheck className="w-3.5 h-3.5 text-zinc-500 group-hover:text-white shrink-0" />
                       )}
                       {item.kind === 'ALIAS' && (
-                        <AtSign className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                        <AtSign className="w-3.5 h-3.5 text-zinc-500 group-hover:text-white shrink-0" />
                       )}
                       {item.kind === 'GROUP' && (
-                        <Users className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                        <Users className="w-3.5 h-3.5 text-zinc-500 group-hover:text-white shrink-0" />
                       )}
-                      <span className="font-medium text-zinc-900 truncate">
+                      <span className="font-medium text-zinc-900 group-hover:!text-white truncate">
                         {item.label}
                       </span>
                     </div>
-                    <span className="font-mono text-[11px] text-zinc-500 shrink-0">
+                    <span className="font-mono text-[11px] text-zinc-500 group-hover:!text-white/80 shrink-0">
                       {item.email}
                     </span>
                   </button>
@@ -699,23 +790,74 @@ export function FloatingComposeModal() {
 
           {/* Optional Cc / Bcc Row */}
           {showCcBcc && (
-            <div className="px-4 py-1.5 border-b border-zinc-200 bg-zinc-50/40 grid grid-cols-2 gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-medium text-zinc-500">Cc</span>
-                <Input
+            <div className="px-4 py-2 border-b border-zinc-200 bg-zinc-50/50 space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-medium text-zinc-500 w-8 shrink-0">Cc</span>
+                {composeState.cc.map((email) => (
+                  <span
+                    key={email}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200"
+                  >
+                    <span className="font-mono text-[11px]">{email}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeCcChip(email)}
+                      className="text-zinc-400 hover:text-zinc-700"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
                   value={ccInput}
                   onChange={(e) => setCcInput(e.target.value)}
-                  placeholder="cc@domain.com"
-                  className="h-7 text-xs bg-white border-zinc-200"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault();
+                      addCcChip(ccInput);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (ccInput.trim()) addCcChip(ccInput);
+                  }}
+                  placeholder={composeState.cc.length === 0 ? "Add Cc recipient..." : "Add another..."}
+                  className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-medium text-zinc-500">Bcc</span>
-                <Input
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-medium text-zinc-500 w-8 shrink-0">Bcc</span>
+                {composeState.bcc.map((email) => (
+                  <span
+                    key={email}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200"
+                  >
+                    <span className="font-mono text-[11px]">{email}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeBccChip(email)}
+                      className="text-zinc-400 hover:text-zinc-700"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
                   value={bccInput}
                   onChange={(e) => setBccInput(e.target.value)}
-                  placeholder="bcc@domain.com"
-                  className="h-7 text-xs bg-white border-zinc-200"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault();
+                      addBccChip(bccInput);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (bccInput.trim()) addBccChip(bccInput);
+                  }}
+                  placeholder={composeState.bcc.length === 0 ? "Add Bcc recipient..." : "Add another..."}
+                  className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
                 />
               </div>
             </div>
@@ -748,7 +890,7 @@ export function FloatingComposeModal() {
               handleFileUpload(e.dataTransfer.files);
             }}
             className={cn(
-              'flex-1 flex flex-col min-h-0 overflow-y-auto p-4 space-y-4 relative transition-colors',
+              'flex-1 flex flex-col min-h-0 overflow-y-auto p-4 space-y-3 relative transition-colors bg-white',
               isDragging ? 'bg-blue-50/70 border-2 border-dashed border-blue-400' : ''
             )}
           >
@@ -763,8 +905,27 @@ export function FloatingComposeModal() {
               value={composeState.bodyText}
               onChange={(e) => updateComposeState({ bodyText: e.target.value })}
               placeholder="Write your message... (Press Cmd/Ctrl + Enter to send)"
-              className="flex-1 min-h-[160px] border-0 shadow-none focus-visible:ring-0 p-0 text-xs sm:text-sm text-zinc-800 resize-none leading-relaxed"
+              className="flex-1 min-h-[160px] bg-white border-0 shadow-none focus-visible:ring-0 p-0 text-xs sm:text-sm text-zinc-800 resize-none leading-relaxed"
             />
+
+            {/* Gmail-style trimmed content toggle (•••) */}
+            {quotedText && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowQuotedText(!showQuotedText)}
+                  className="w-7 h-4 rounded bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center text-[10px] font-bold leading-none tracking-widest transition-colors border border-zinc-300 shadow-2xs cursor-pointer"
+                  title={showQuotedText ? 'Hide trimmed content' : 'Show trimmed content'}
+                >
+                  •••
+                </button>
+                {showQuotedText && (
+                  <div className="mt-2.5 pl-3 border-l-2 border-zinc-300 text-xs text-zinc-500 whitespace-pre-wrap font-sans leading-relaxed">
+                    {quotedText}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Hidden File Input */}
             <input
@@ -896,20 +1057,40 @@ export function FloatingComposeModal() {
                     <span className="hidden sm:inline">Snippets</span>
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-60 text-xs">
-                  <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-                    Reusable Snippet Templates
+                <DropdownMenuContent align="start" className="w-64 text-xs">
+                  <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+                    <span>Your Saved Snippets</span>
                   </div>
-                  {SNIPPET_TEMPLATES.map((tmpl) => (
-                    <DropdownMenuItem
-                      key={tmpl.id}
-                      onClick={() => handleApplySnippet(tmpl.body)}
-                      className="cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5 mr-2 text-purple-500" />
-                      <span>{tmpl.title}</span>
-                    </DropdownMenuItem>
-                  ))}
+                  {userSnippets.length === 0 ? (
+                    <div className="px-3 py-2 text-zinc-400 text-xs italic">
+                      No saved snippets yet.
+                    </div>
+                  ) : (
+                    userSnippets.map((tmpl) => (
+                      <DropdownMenuItem
+                        key={tmpl.id}
+                        onClick={() => handleApplySnippet(tmpl.body)}
+                        className="cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 mr-2 text-purple-500 shrink-0" />
+                        <span className="truncate">{tmpl.title}</span>
+                      </DropdownMenuItem>
+                    ))
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => {
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(
+                          new CustomEvent('revlet_open_settings_tab', { detail: 'snippets' })
+                        );
+                      }
+                    }}
+                    className="cursor-pointer text-blue-600 hover:text-blue-700 font-medium"
+                  >
+                    <Settings className="w-3.5 h-3.5 mr-2 text-blue-600" />
+                    <span>Manage Snippets in Settings</span>
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
 

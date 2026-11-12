@@ -27,6 +27,9 @@ import {
   Check,
   Loader2,
   ChevronDown,
+  FileText,
+  Sparkles,
+  Edit3,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -36,7 +39,7 @@ interface GmailSettingsModalProps {
   onOpenRules?: () => void;
 }
 
-type SettingsTab = 'general' | 'accounts' | 'password' | 'filters';
+type SettingsTab = 'general' | 'accounts' | 'snippets' | 'password' | 'filters';
 
 export function GmailSettingsModal({
   isOpen,
@@ -80,6 +83,107 @@ export function GmailSettingsModal({
   // Blocked Senders State
   const [blockedSenders, setBlockedSenders] = useState<string[]>([]);
   const [newBlockedSender, setNewBlockedSender] = useState('');
+
+  // Snippets & Templates State
+  interface SnippetItem {
+    id: string;
+    title: string;
+    body: string;
+  }
+  const [snippets, setSnippets] = useState<SnippetItem[]>([]);
+  const [editingSnippetId, setEditingSnippetId] = useState<string | null>(null);
+  const [snippetTitle, setSnippetTitle] = useState('');
+  const [snippetBody, setSnippetBody] = useState('');
+
+  const loadSnippets = () => {
+    try {
+      const saved = localStorage.getItem('revlet_user_snippets');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setSnippets(parsed);
+          return;
+        }
+      }
+    } catch {}
+    const defaults: SnippetItem[] = [
+      {
+        id: 'snip-1',
+        title: 'Follow-up on Proposal',
+        body: 'Hi {{first_name}},\n\nFollowing up on our conversation from {{date}}. Please let me know if you have any questions or if we are good to proceed.\n\nBest regards,\n{{my_name}}',
+      },
+      {
+        id: 'snip-2',
+        title: 'Meeting Confirmation',
+        body: 'Hi {{first_name}},\n\nConfirming our upcoming meeting scheduled for {{date}}. Looking forward to speaking soon.\n\nBest,\n{{my_name}}',
+      },
+    ];
+    setSnippets(defaults);
+    localStorage.setItem('revlet_user_snippets', JSON.stringify(defaults));
+  };
+
+  useEffect(() => {
+    loadSnippets();
+    const handleOpenTab = (e: any) => {
+      if (e.detail && ['general', 'accounts', 'snippets', 'password', 'filters'].includes(e.detail)) {
+        setActiveTab(e.detail as SettingsTab);
+      }
+    };
+    window.addEventListener('revlet_open_settings_tab', handleOpenTab);
+    return () => window.removeEventListener('revlet_open_settings_tab', handleOpenTab);
+  }, []);
+
+  const handleSaveSnippet = () => {
+    if (!snippetTitle.trim() || !snippetBody.trim()) {
+      toast({
+        title: 'Title and content required',
+        description: 'Please provide both a title and message template body.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    let next: SnippetItem[];
+    if (editingSnippetId) {
+      next = snippets.map((s) =>
+        s.id === editingSnippetId
+          ? { ...s, title: snippetTitle.trim(), body: snippetBody }
+          : s
+      );
+    } else {
+      const newItem: SnippetItem = {
+        id: `snip-${Date.now().toString(36)}`,
+        title: snippetTitle.trim(),
+        body: snippetBody,
+      };
+      next = [newItem, ...snippets];
+    }
+
+    setSnippets(next);
+    localStorage.setItem('revlet_user_snippets', JSON.stringify(next));
+    window.dispatchEvent(new Event('revlet_snippets_updated'));
+
+    setEditingSnippetId(null);
+    setSnippetTitle('');
+    setSnippetBody('');
+    toast({
+      title: editingSnippetId ? 'Snippet updated' : 'Snippet created',
+      description: 'Your template is ready to use in the compose window.',
+    });
+  };
+
+  const handleDeleteSnippet = (id: string) => {
+    const next = snippets.filter((s) => s.id !== id);
+    setSnippets(next);
+    localStorage.setItem('revlet_user_snippets', JSON.stringify(next));
+    window.dispatchEvent(new Event('revlet_snippets_updated'));
+    if (editingSnippetId === id) {
+      setEditingSnippetId(null);
+      setSnippetTitle('');
+      setSnippetBody('');
+    }
+    toast({ title: 'Snippet deleted' });
+  };
 
   // Sync identities selection
   useEffect(() => {
@@ -325,10 +429,11 @@ export function GmailSettingsModal({
         </div>
 
         {/* Tab Strip */}
-        <div className="px-6 border-b border-slate-200 bg-slate-50/80 shrink-0 flex items-center space-x-1 text-xs font-semibold">
+        <div className="px-6 border-b border-slate-200 bg-slate-50/80 shrink-0 flex items-center space-x-1 text-xs font-semibold overflow-x-auto">
           {[
             { id: 'general', label: 'General', icon: Sliders },
             { id: 'accounts', label: 'Signatures & Accounts', icon: User },
+            { id: 'snippets', label: 'Snippets & Templates', icon: FileText },
             { id: 'password', label: 'Password', icon: Lock },
             { id: 'filters', label: 'Filters & Blocked', icon: Shield },
           ].map((tab) => {
@@ -365,13 +470,13 @@ export function GmailSettingsModal({
                     <select
                       value={pageSize}
                       onChange={(e) => setPageSize(e.target.value)}
-                      className="h-8 pl-3 pr-8 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
                     >
                       <option value="25">25 conversations</option>
                       <option value="50">50 conversations</option>
                       <option value="100">100 conversations</option>
                     </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                 </div>
               </div>
@@ -384,14 +489,14 @@ export function GmailSettingsModal({
                     <select
                       value={undoSendSeconds}
                       onChange={(e) => setUndoSendSeconds(e.target.value)}
-                      className="h-8 pl-3 pr-8 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
                     >
                       <option value="5">5 seconds</option>
                       <option value="10">10 seconds</option>
                       <option value="20">20 seconds</option>
                       <option value="30">30 seconds</option>
                     </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                   <span className="text-[11px] text-slate-500">
                     Window to cancel an email after clicking send.
@@ -445,7 +550,7 @@ export function GmailSettingsModal({
                     <select
                       value={selectedIdentityId}
                       onChange={(e) => handleIdentityChange(e.target.value)}
-                      className="h-8 pl-3 pr-8 appearance-none rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer shadow-2xs truncate"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer shadow-2xs truncate"
                     >
                       {sortedJmapIdentities.map((id) => (
                         <option key={id.id} value={id.id}>
@@ -453,7 +558,7 @@ export function GmailSettingsModal({
                         </option>
                       ))}
                     </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                 </div>
 
@@ -489,6 +594,172 @@ export function GmailSettingsModal({
                     className="text-xs font-mono bg-white resize-y"
                   />
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* 3. SNIPPETS & TEMPLATES TAB */}
+          {activeTab === 'snippets' && (
+            <div className="space-y-6 max-w-3xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">Custom Snippets &amp; Templates</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Create reusable response snippets with dynamic variables. Access them directly in the compose window.
+                  </p>
+                </div>
+                {editingSnippetId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setEditingSnippetId(null);
+                      setSnippetTitle('');
+                      setSnippetBody('');
+                    }}
+                    className="h-7 text-xs bg-white text-slate-600"
+                  >
+                    + New Snippet
+                  </Button>
+                )}
+              </div>
+
+              {/* Snippet Editor Card */}
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80 space-y-3.5">
+                <div className="font-semibold text-slate-800 text-xs flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                  <span>{editingSnippetId ? 'Edit Snippet' : 'Create New Snippet'}</span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700">Snippet Title</Label>
+                  <Input
+                    value={snippetTitle}
+                    onChange={(e) => setSnippetTitle(e.target.value)}
+                    placeholder="e.g. Follow-up on Inquiry"
+                    className="h-8 text-xs bg-white"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold text-slate-700">Template Content</Label>
+                    <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                      <span>Click to insert:</span>
+                      <button
+                        type="button"
+                        onClick={() => setSnippetBody((prev) => `${prev}{{first_name}}`)}
+                        className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 hover:bg-purple-100 font-mono text-[10px] border border-purple-200 cursor-pointer"
+                      >
+                        {"{{first_name}}"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSnippetBody((prev) => `${prev}{{my_name}}`)}
+                        className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 hover:bg-purple-100 font-mono text-[10px] border border-purple-200 cursor-pointer"
+                      >
+                        {"{{my_name}}"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSnippetBody((prev) => `${prev}{{date}}`)}
+                        className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 hover:bg-purple-100 font-mono text-[10px] border border-purple-200 cursor-pointer"
+                      >
+                        {"{{date}}"}
+                      </button>
+                    </div>
+                  </div>
+                  <Textarea
+                    value={snippetBody}
+                    onChange={(e) => setSnippetBody(e.target.value)}
+                    placeholder="Hi {{first_name}},\n\nThank you for reaching out...\n\nBest,\n{{my_name}}"
+                    className="h-28 text-xs font-mono bg-white resize-y leading-relaxed"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  {editingSnippetId && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setEditingSnippetId(null);
+                        setSnippetTitle('');
+                        setSnippetBody('');
+                      }}
+                      className="h-7 text-xs text-slate-600"
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleSaveSnippet}
+                    className="h-7 px-3.5 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg"
+                  >
+                    {editingSnippetId ? 'Update Snippet' : 'Save Snippet'}
+                  </Button>
+                </div>
+              </div>
+
+              {/* Saved Snippets List */}
+              <div className="space-y-2">
+                <div className="font-semibold text-slate-900 text-xs">
+                  Your Saved Snippets ({snippets.length})
+                </div>
+                {snippets.length === 0 ? (
+                  <div className="p-6 text-center rounded-xl border border-dashed border-slate-200 text-slate-400 text-xs">
+                    No custom snippets yet. Create one above to speed up email drafting.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2">
+                    {snippets.map((snip) => (
+                      <div
+                        key={snip.id}
+                        className="p-3 bg-white border border-slate-200 rounded-xl flex items-start justify-between gap-3 shadow-2xs hover:border-slate-300 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="font-semibold text-slate-900 text-xs flex items-center gap-2">
+                            <FileText className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                            <span className="truncate">{snip.title}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 font-mono line-clamp-2 whitespace-pre-wrap">
+                            {snip.body}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => {
+                              setEditingSnippetId(snip.id);
+                              setSnippetTitle(snip.title);
+                              setSnippetBody(snip.body);
+                            }}
+                            className="h-7 w-7 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
+                            title="Edit snippet"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleDeleteSnippet(snip.id)}
+                            className="h-7 w-7 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                            title="Delete snippet"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}

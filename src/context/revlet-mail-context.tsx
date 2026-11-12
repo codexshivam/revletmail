@@ -51,6 +51,7 @@ interface ComposePrefill {
   bcc: string[];
   subject: string;
   bodyText: string;
+  quotedText?: string;
   replyToMessageId?: string;
   autoMatchedAlias?: string | null;
 }
@@ -351,15 +352,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           };
         });
 
-        setEmails((prev) => {
-          const liveIds = new Set(mergedLive.map((e: JmapEmail) => e.id));
-          const preserved = prev.filter(
-            (p) =>
-              !liveIds.has(p.id) &&
-              (p.id.startsWith('msg-welcome-') || p.id.startsWith('msg-policy-'))
-          );
-          return [...mergedLive, ...preserved];
-        });
+        setEmails(mergedLive);
       }
     } catch (err) {
       console.warn('[RevletMailContext] Failed to fetch live emails:', err);
@@ -411,16 +404,21 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           };
 
           const userAliases: EmailAlias[] = (user.aliases || []).map(
-            (aliasEmail: string, idx: number) => ({
-              id: `alias-${user.userId}-${idx}`,
-              org_id: user.orgId,
-              domain_id: domainId,
-              mailbox_id: user.userId,
-              alias_email: aliasEmail,
-              display_name: user.displayName || user.email.split('@')[0],
-              can_send_as: true,
-              created_at: new Date().toISOString(),
-            })
+            (aliasEmail: string, idx: number) => {
+              const cleanEmail = aliasEmail.includes('@') && !aliasEmail.endsWith('@')
+                ? aliasEmail
+                : `${aliasEmail.replace(/@+$/, '')}@${user.orgDomain}`;
+              return {
+                id: `alias-${user.userId}-${idx}`,
+                org_id: user.orgId,
+                domain_id: domainId,
+                mailbox_id: user.userId,
+                alias_email: cleanEmail,
+                display_name: user.displayName || user.email.split('@')[0],
+                can_send_as: true,
+                created_at: new Date().toISOString(),
+              };
+            }
           );
 
           setOrganizations((prev) => {
@@ -482,92 +480,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             }));
             setGroupAliases(mappedGroups);
           }
-
-          // Seed initial onboarding emails for this real user if none exist yet
-          setEmails((prev) => {
-            const userAliasSet = new Set(
-              (user.aliases || []).map((a) => a.toLowerCase())
-            );
-            const hasUserEmail = prev.some(
-              (e) =>
-                e.mailboxId === user.userId ||
-                e.deliveredTo.toLowerCase() === user.email.toLowerCase() ||
-                userAliasSet.has(e.deliveredTo.toLowerCase()) ||
-                e.to?.some(
-                  (t) =>
-                    t.email.toLowerCase() === user.email.toLowerCase() ||
-                    userAliasSet.has(t.email.toLowerCase())
-                )
-            );
-
-            if (!hasUserEmail) {
-              const now = new Date();
-              const welcome1: JmapEmail = {
-                id: `msg-welcome-${user.userId}`,
-                threadId: `thr-welcome-${user.userId}`,
-                mailboxId: user.userId,
-                orgId: user.orgId,
-                folder: 'inbox',
-                from: {
-                  name: 'Revlet Mail Delivery System',
-                  email: 'postmaster@revlet.me',
-                },
-                to: [{ name: user.displayName, email: user.email }],
-                deliveredTo: user.email,
-                aliasBadge: null,
-                subject: `Welcome to your Revlet Mail account (${user.email})`,
-                snippet: `Your organization mailbox is provisioned and active on ${user.orgDomain}...`,
-                bodyText: `Welcome ${user.displayName},\n\nYour Revlet Mail account (${user.email}) has been provisioned and activated by your organization administrator in the Revlet Admin Center.\n\nRouting & Configuration Overview:\n- Primary Address: ${user.email}\n- Organization: ${user.orgName} (${user.orgDomain})\n- Organizational Unit: ${user.orgUnitPath || '/'}\n${user.aliases?.length ? `- Assigned Aliases: ${user.aliases.join(', ')}\n` : ''}\nYour incoming mail is routed securely through Stalwart Mail Server with high-deliverability outbound signing via Amazon SES v2.\n\nWarm regards,\nRevlet Engineering Team`,
-                bodyHtml: `<div style="font-family:sans-serif;color:#1e293b;line-height:1.6"><p>Welcome <strong>${user.displayName}</strong>,</p><p>Your Revlet Mail account (<code>${user.email}</code>) has been provisioned and activated by your organization administrator in the Revlet Admin Center.</p><div style="background:#f8fafc;padding:14px;border-radius:8px;border:1px solid #e2e8f0;margin:16px 0"><strong>Routing &amp; Configuration Overview:</strong><br/>• Primary Address: <code>${user.email}</code><br/>• Organization: <strong>${user.orgName}</strong> (<code>${user.orgDomain}</code>)<br/>• Organizational Unit: <code>${user.orgUnitPath || '/'}</code>${user.aliases?.length ? `<br/>• Assigned Aliases: <code>${user.aliases.join(', ')}</code>` : ''}</div><p>Your incoming mail is routed securely through Stalwart Mail Server with high-deliverability outbound signing via Amazon SES v2.</p><p>Warm regards,<br/><strong>Revlet Engineering Team</strong></p></div>`,
-                receivedAt: now.toISOString(),
-                isUnread: true,
-                isFlagged: true,
-                hasAttachment: false,
-                attachments: [],
-                sizeBytes: 2450,
-                headers: {
-                  messageId: `<welcome-${user.userId}@revlet.me>`,
-                  sesConfigurationSet: 'revlet-ses-cfg-default',
-                  dkimResult: 'PASS',
-                  spfResult: 'PASS',
-                },
-              };
-
-              const notice2: JmapEmail = {
-                id: `msg-policy-${user.userId}`,
-                threadId: `thr-policy-${user.userId}`,
-                mailboxId: user.userId,
-                orgId: user.orgId,
-                folder: 'inbox',
-                from: {
-                  name: 'IT Infrastructure',
-                  email: `admin@${user.orgDomain}`,
-                },
-                to: [{ name: user.displayName, email: user.email }],
-                deliveredTo: user.email,
-                aliasBadge: null,
-                subject: `Mailbox Security & Retention Notice`,
-                snippet: `Your organization enforces secure mail routing and encrypted credentials...`,
-                bodyText: `Hello ${user.displayName},\n\nYour mailbox password and credentials are protected with zero-exposure scrypt hashing. Incoming mail is validated against SPF, DKIM, and DMARC records on ${user.orgDomain}.\n\nIf you ever need an alias or password reset, contact your workspace administrator at app.revlet.me.\n\nIT Systems Administrator`,
-                bodyHtml: `<div style="font-family:sans-serif;color:#1e293b;line-height:1.6"><p>Hello <strong>${user.displayName}</strong>,</p><p>Your mailbox password and credentials are protected with zero-exposure scrypt hashing. Incoming mail is validated against SPF, DKIM, and DMARC records on <code>${user.orgDomain}</code>.</p><p>If you ever need an alias or password reset, contact your workspace administrator at <strong>app.revlet.me</strong>.</p><p>— IT Systems Administrator</p></div>`,
-                receivedAt: new Date(now.getTime() - 1000 * 60 * 15).toISOString(),
-                isUnread: true,
-                isFlagged: false,
-                hasAttachment: false,
-                attachments: [],
-                sizeBytes: 1820,
-                headers: {
-                  messageId: `<policy-${user.userId}@${user.orgDomain}>`,
-                  sesConfigurationSet: 'revlet-ses-cfg-default',
-                  dkimResult: 'PASS',
-                  spfResult: 'PASS',
-                },
-              };
-
-              return [welcome1, notice2, ...prev];
-            }
-            return prev;
-          });
         }
       }
     } catch (err) {
@@ -2244,7 +2156,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         cc: replyCc,
         bcc: [],
         subject: reSubject,
-        bodyText: `\n\n--- On ${new Date(email.receivedAt).toLocaleString()}, ${email.from.name} <${email.from.email}> wrote: ---\n> ${email.bodyText.split('\n').join('\n> ')}`,
+        bodyText: '',
+        quotedText: `On ${new Date(email.receivedAt).toLocaleString()}, ${email.from.name || email.from.email} <${email.from.email}> wrote:\n> ${email.bodyText.split('\n').join('\n> ')}`,
         replyToMessageId: email.id,
         autoMatchedAlias: !matchedIdentity.isPrimary ? matchedIdentity.email : null,
       });
