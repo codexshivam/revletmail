@@ -15,11 +15,17 @@ const BLOCKED_PATTERNS = [
 
 const PUBLIC_PATHS = [
   '/login',
+  '/manifest.json',
+  '/sw.js',
+  '/favicon.ico',
+  '/favicon.svg',
+  '/meet',
   '/api/auth/login',
   '/api/auth/logout',
   '/api/auth/me',
   '/api/webhooks',
   '/api/health',
+  '/api/meet',
 ];
 
 export function middleware(request: NextRequest) {
@@ -66,9 +72,9 @@ export const config = {
      * Match all request paths except:
      * - _next/static (static files)
      * - _next/image (image optimization files)
-     * - favicon.ico, favicon.svg, etc.
-     * - public files with extensions (e.g. svg, png, jpg)
+     * - favicon.ico, favicon.svg, manifest.json, sw.js
+     * - public static files with extensions (e.g. svg, png, jpg, json, js)
      */
-    '/((?!_next/static|_next/image|favicon.ico|favicon.svg|favicon-.*\\.png|banner.svg|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|favicon.svg|favicon-.*\\.png|banner.svg|manifest.json|sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp|json|js)$).*)',
   ],
 };

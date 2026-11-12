@@ -16,6 +16,9 @@ import {
   PurgeExecutionReport,
   RetentionPolicy,
   StalwartSyncLog,
+  StalwartContact,
+  StalwartCalendar,
+  StalwartCalendarEvent,
 } from '@/types/schema';
 import {
   INITIAL_DELIVERY_LOGS,
@@ -27,6 +30,9 @@ import {
   INITIAL_ORGANIZATIONS,
   INITIAL_PURGE_REPORTS,
   INITIAL_STALWART_SYNC_LOGS,
+  INITIAL_CONTACTS,
+  INITIAL_CALENDARS,
+  INITIAL_CALENDAR_EVENTS,
 } from '@/lib/seed-data';
 import { StalwartAdminService } from '@/services/stalwart-admin';
 import { AwsSesDnsService } from '@/services/aws-ses-dns';
@@ -191,6 +197,33 @@ interface RevletMailContextValue {
   closeCompose: () => void;
   updateComposeState: (updates: Partial<ComposePrefill>) => void;
 
+  // Stalwart Contacts (JSContact / CardDAV)
+  contacts: StalwartContact[];
+  addContact: (
+    contact: Omit<StalwartContact, 'id' | 'createdAt' | 'updatedAt'>
+  ) => StalwartContact;
+  updateContact: (id: string, updates: Partial<StalwartContact>) => void;
+  deleteContact: (id: string) => void;
+  autoCollectContact: (email: string, name?: string) => void;
+
+  // Stalwart Calendars & Events (JSCalendar / CalDAV)
+  calendars: StalwartCalendar[];
+  toggleCalendarVisibility: (calId: string) => void;
+  calendarEvents: StalwartCalendarEvent[];
+  createCalendarEvent: (
+    event: Omit<StalwartCalendarEvent, 'id' | 'uid' | 'createdAt' | 'updatedAt'>
+  ) => StalwartCalendarEvent;
+  updateCalendarEvent: (
+    id: string,
+    updates: Partial<StalwartCalendarEvent>
+  ) => void;
+  deleteCalendarEvent: (id: string) => void;
+  rsvpCalendarEvent: (
+    eventId: string,
+    userEmail: string,
+    status: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE'
+  ) => void;
+
   // 21-Day Ephemeral Purge & AWS SES Health Logs
   stalwartSyncLogs: StalwartSyncLog[];
   deliveryLogs: OutboundDeliveryLog[];
@@ -217,6 +250,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [emailAliases, setEmailAliases] = useState<EmailAlias[]>(INITIAL_EMAIL_ALIASES);
   const [groupAliases, setGroupAliases] = useState<GroupAlias[]>(INITIAL_GROUP_ALIASES);
   const [emails, setEmails] = useState<JmapEmail[]>(INITIAL_JMAP_EMAILS);
+  const [contacts, setContacts] = useState<StalwartContact[]>(INITIAL_CONTACTS);
+  const [calendars, setCalendars] = useState<StalwartCalendar[]>(INITIAL_CALENDARS);
+  const [calendarEvents, setCalendarEvents] = useState<StalwartCalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
   const [isUnifiedInbox, setIsUnifiedInbox] = useState(false);
   const [stalwartSyncLogs, setStalwartSyncLogs] = useState<StalwartSyncLog[]>(
     INITIAL_STALWART_SYNC_LOGS
@@ -1508,6 +1544,137 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [emails, fetchLiveEmails, permanentlyDeleteEmails]
   );
 
+  // Stalwart Contacts (JSContact / CardDAV) Handlers
+  const addContact = useCallback(
+    (contact: Omit<StalwartContact, 'id' | 'createdAt' | 'updatedAt'>) => {
+      const now = new Date().toISOString();
+      const newContact: StalwartContact = {
+        ...contact,
+        id: `cnt-${Date.now().toString(36)}`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setContacts((prev) => [newContact, ...prev]);
+      return newContact;
+    },
+    []
+  );
+
+  const updateContact = useCallback((id: string, updates: Partial<StalwartContact>) => {
+    setContacts((prev) =>
+      prev.map((c) =>
+        c.id === id ? { ...c, ...updates, updatedAt: new Date().toISOString() } : c
+      )
+    );
+  }, []);
+
+  const deleteContact = useCallback((id: string) => {
+    setContacts((prev) => prev.filter((c) => c.id !== id));
+  }, []);
+
+  const autoCollectContact = useCallback((email: string, name?: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) return;
+    setContacts((prev) => {
+      const exists = prev.some((c) =>
+        c.emails.some((e) => e.value.toLowerCase() === cleanEmail)
+      );
+      if (exists) return prev;
+
+      const fallbackName =
+        name ||
+        cleanEmail
+          .split('@')[0]
+          .replace(/[._-]/g, ' ')
+          .replace(/\b\w/g, (l) => l.toUpperCase());
+
+      const newContact: StalwartContact = {
+        id: `cnt-collected-${Date.now().toString(36)}`,
+        name: { full: fallbackName },
+        emails: [{ type: 'other', value: cleanEmail, isPrimary: true }],
+        addressBook: 'collected',
+        notes: 'Automatically added to Collected Contacts via outbound reply.',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      return [...prev, newContact];
+    });
+  }, []);
+
+  // Stalwart Calendar & Event (JSCalendar / CalDAV) Handlers
+  const toggleCalendarVisibility = useCallback((calId: string) => {
+    setCalendars((prev) =>
+      prev.map((c) => (c.id === calId ? { ...c, isVisible: !c.isVisible } : c))
+    );
+  }, []);
+
+  const createCalendarEvent = useCallback(
+    (event: Omit<StalwartCalendarEvent, 'id' | 'uid' | 'createdAt' | 'updatedAt'>) => {
+      const now = new Date().toISOString();
+      const newEvent: StalwartCalendarEvent = {
+        ...event,
+        id: `evt-${Date.now().toString(36)}`,
+        uid: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setCalendarEvents((prev) => [...prev, newEvent]);
+      return newEvent;
+    },
+    []
+  );
+
+  const updateCalendarEvent = useCallback(
+    (id: string, updates: Partial<StalwartCalendarEvent>) => {
+      setCalendarEvents((prev) =>
+        prev.map((e) =>
+          e.id === id ? { ...e, ...updates, updatedAt: new Date().toISOString() } : e
+        )
+      );
+    },
+    []
+  );
+
+  const deleteCalendarEvent = useCallback((id: string) => {
+    setCalendarEvents((prev) => prev.filter((e) => e.id !== id));
+  }, []);
+
+  const rsvpCalendarEvent = useCallback(
+    (
+      eventId: string,
+      userEmail: string,
+      status: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE'
+    ) => {
+      setCalendarEvents((prev) =>
+        prev.map((e) => {
+          if (e.id !== eventId) return e;
+          const updatedParts = e.participants.map((p) =>
+            p.email.toLowerCase() === userEmail.toLowerCase()
+              ? { ...p, status }
+              : p
+          );
+          const userInList = updatedParts.some(
+            (p) => p.email.toLowerCase() === userEmail.toLowerCase()
+          );
+          if (!userInList) {
+            updatedParts.push({
+              name: currentUser?.displayName || activeMailbox.display_name,
+              email: userEmail,
+              status,
+              role: 'req-participant',
+            });
+          }
+          return {
+            ...e,
+            participants: updatedParts,
+            updatedAt: new Date().toISOString(),
+          };
+        })
+      );
+    },
+    [currentUser, activeMailbox]
+  );
+
   // Outbound Email Submission via Quota & Alias Verification Proxy + Stalwart JMAP Submission
   const sendOutboundEmail = useCallback(
     async (input: {
@@ -1661,6 +1828,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         const filtered = prev.filter((e) => e.id !== newSentMessage.id);
         return [newSentMessage, ...filtered];
       });
+
+      // Auto-collect outbound recipients into Stalwart Contacts (Collected address book)
+      input.to.forEach((recip) => autoCollectContact(recip));
 
       if (currentUser) {
         fetchLiveEmails();
@@ -2199,6 +2369,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       activeMailboxEmails,
       isUnifiedInbox,
       setIsUnifiedInbox,
+      contacts,
+      addContact,
+      updateContact,
+      deleteContact,
+      autoCollectContact,
+      calendars,
+      toggleCalendarVisibility,
+      calendarEvents,
+      createCalendarEvent,
+      updateCalendarEvent,
+      deleteCalendarEvent,
+      rsvpCalendarEvent,
       toggleEmailStar,
       toggleEmailRead,
       moveEmailToFolder,
@@ -2261,6 +2443,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       activeMailboxEmails,
       isUnifiedInbox,
       setIsUnifiedInbox,
+      contacts,
+      addContact,
+      updateContact,
+      deleteContact,
+      autoCollectContact,
+      calendars,
+      toggleCalendarVisibility,
+      calendarEvents,
+      createCalendarEvent,
+      updateCalendarEvent,
+      deleteCalendarEvent,
+      rsvpCalendarEvent,
       toggleEmailStar,
       toggleEmailRead,
       moveEmailToFolder,

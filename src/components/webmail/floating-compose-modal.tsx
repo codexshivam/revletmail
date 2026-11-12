@@ -26,6 +26,7 @@ import {
   Maximize2,
   Send,
   Paperclip,
+  User,
   UserCheck,
   AtSign,
   Users,
@@ -51,6 +52,7 @@ export function FloatingComposeModal() {
     orgMailboxes,
     orgEmailAliases,
     orgGroupAliases,
+    contacts,
     sendOutboundEmail,
     saveDraft,
     discardDraft,
@@ -181,7 +183,7 @@ export function FloatingComposeModal() {
 
   const directorySuggestions = useMemo(() => {
     const q = recipientInput.trim().toLowerCase();
-    const items: { label: string; email: string; kind: 'MAILBOX' | 'ALIAS' | 'GROUP' }[] = [
+    const items: { label: string; email: string; kind: 'MAILBOX' | 'ALIAS' | 'GROUP' | 'CONTACT' }[] = [
       ...orgMailboxes.map((m) => ({
         label: `${m.display_name} (${m.department_group})`,
         email: m.primary_email,
@@ -197,17 +199,24 @@ export function FloatingComposeModal() {
         email: g.group_email,
         kind: 'GROUP' as const,
       })),
+      ...(contacts || []).flatMap((c) =>
+        c.emails.map((e) => ({
+          label: `${c.name.full}${c.company ? ` (${c.company})` : ''}`,
+          email: e.value,
+          kind: 'CONTACT' as const,
+        }))
+      ),
     ];
 
-    if (!q) return items.slice(0, 6);
+    if (!q) return items.slice(0, 8);
     return items
       .filter(
         (item) =>
           item.email.toLowerCase().includes(q) ||
           item.label.toLowerCase().includes(q)
       )
-      .slice(0, 6);
-  }, [recipientInput, orgMailboxes, orgEmailAliases, orgGroupAliases]);
+      .slice(0, 8);
+  }, [recipientInput, orgMailboxes, orgEmailAliases, orgGroupAliases, contacts]);
 
   if (!composeState.isOpen || !selectedIdentity) return null;
 
@@ -676,6 +685,9 @@ export function FloatingComposeModal() {
                       )}
                       {item.kind === 'GROUP' && (
                         <Users className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                      )}
+                      {item.kind === 'CONTACT' && (
+                        <User className="w-3.5 h-3.5 text-purple-600 shrink-0" />
                       )}
                       <span className="font-medium text-zinc-900 truncate">
                         {item.label}

@@ -1,23 +1,28 @@
 "use client";
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { Calendar } from '@/components/ui/calendar';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useRevletMail } from '@/context/revlet-mail-context';
 import { JmapEmail } from '@/types/schema';
 import {
   Calendar as CalendarIcon,
   User,
   Paperclip,
   ChevronRight,
-  ChevronLeft,
   Clock,
   Plus,
   Mail,
   FileText,
   Download,
   StickyNote,
+  Building2,
+  Phone,
+  Video,
+  ExternalLink,
+  UserPlus,
 } from 'lucide-react';
 
 interface ProductivitySidebarProps {
@@ -26,6 +31,7 @@ interface ProductivitySidebarProps {
 }
 
 export function ProductivitySidebar({ selectedEmail, allEmails }: ProductivitySidebarProps) {
+  const { contacts, calendarEvents, addContact } = useRevletMail();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'calendar' | 'contacts' | 'files'>('calendar');
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
@@ -46,6 +52,14 @@ export function ProductivitySidebar({ selectedEmail, allEmails }: ProductivitySi
   };
 
   const senderEmail = selectedEmail?.from.email.toLowerCase();
+
+  const matchedContact = React.useMemo(() => {
+    if (!senderEmail) return null;
+    return contacts.find((c) =>
+      c.emails.some((ce) => ce.value.toLowerCase() === senderEmail)
+    );
+  }, [contacts, senderEmail]);
+
   const pastEmailsWithSender = React.useMemo(() => {
     if (!senderEmail) return [];
     return allEmails.filter(
@@ -54,6 +68,18 @@ export function ProductivitySidebar({ selectedEmail, allEmails }: ProductivitySi
         e.to.some((t) => t.email.toLowerCase() === senderEmail)
     );
   }, [allEmails, senderEmail]);
+
+  const meetingsWithSender = React.useMemo(() => {
+    if (!senderEmail) return [];
+    return calendarEvents.filter((e) =>
+      e.participants.some((p) => p.email.toLowerCase() === senderEmail)
+    );
+  }, [calendarEvents, senderEmail]);
+
+  const dateEvents = React.useMemo(() => {
+    const dStr = (selectedDate || new Date()).toISOString().split('T')[0];
+    return calendarEvents.filter((e) => e.start.split('T')[0] === dStr);
+  }, [calendarEvents, selectedDate]);
 
   const recentAttachments = React.useMemo(() => {
     const list: Array<{ name: string; size: string; emailSubject: string }> = [];
@@ -165,27 +191,51 @@ export function ProductivitySidebar({ selectedEmail, allEmails }: ProductivitySi
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <h4 className="font-semibold text-zinc-900">Agenda & Events</h4>
-                <span className="text-[11px] text-zinc-400">JMAP CalDAV Sync</span>
+                <h4 className="font-semibold text-zinc-900">Agenda &amp; Events</h4>
+                <Link
+                  href="/calendar"
+                  className="text-[11px] text-blue-600 hover:text-blue-800 font-medium flex items-center space-x-0.5"
+                >
+                  <span>Open calendar</span>
+                  <ExternalLink className="w-3 h-3" />
+                </Link>
               </div>
 
-              <div className="space-y-2">
-                <div className="p-2.5 rounded-lg border border-blue-100 bg-blue-50/50 space-y-1">
-                  <div className="flex items-center justify-between font-medium text-blue-900">
-                    <span>Engineering Sync</span>
-                    <span className="text-[11px] text-blue-600">11:00 AM</span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500">Google Meet &middot; 4 attendees</p>
+              {dateEvents.length === 0 ? (
+                <div className="p-4 rounded-lg bg-zinc-50 border border-zinc-200 text-center text-zinc-400 text-xs">
+                  No scheduled events on this date.
                 </div>
-
-                <div className="p-2.5 rounded-lg border border-zinc-200 bg-white space-y-1">
-                  <div className="flex items-center justify-between font-medium text-zinc-900">
-                    <span>Client Review Call</span>
-                    <span className="text-[11px] text-zinc-500">3:30 PM</span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500">Discussion on deliverables</p>
+              ) : (
+                <div className="space-y-2">
+                  {dateEvents.map((evt) => (
+                    <div
+                      key={evt.id}
+                      className="p-2.5 rounded-lg border border-blue-100 bg-blue-50/50 space-y-1"
+                    >
+                      <div className="flex items-center justify-between font-medium text-blue-900">
+                        <span>{evt.title}</span>
+                        <span className="text-[11px] text-blue-600 font-mono">
+                          {new Date(evt.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        {evt.location || 'Online'} &middot; {evt.participants.length} attendee(s)
+                      </p>
+                      {evt.meetUrl && (
+                        <a
+                          href={evt.meetUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center space-x-1 text-[11px] text-blue-700 hover:underline pt-0.5"
+                        >
+                          <Video className="w-3 h-3" />
+                          <span>Join Video Meeting</span>
+                        </a>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              </div>
+              )}
             </div>
           </div>
         )}
@@ -199,19 +249,72 @@ export function ProductivitySidebar({ selectedEmail, allEmails }: ProductivitySi
                     <div className="w-9 h-9 rounded-full bg-purple-600 text-white flex items-center justify-center font-semibold text-sm">
                       {selectedEmail.from.name.charAt(0).toUpperCase()}
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="font-semibold text-zinc-900">{selectedEmail.from.name}</h4>
-                      <p className="text-[11px] font-mono text-zinc-500">{selectedEmail.from.email}</p>
+                      <p className="text-[11px] font-mono text-zinc-500 truncate">{selectedEmail.from.email}</p>
                     </div>
                   </div>
+
+                  {matchedContact ? (
+                    <div className="pt-2 border-t border-zinc-200/80 space-y-1 text-zinc-600 text-[11px]">
+                      {matchedContact.company && (
+                        <div className="flex items-center space-x-1.5">
+                          <Building2 className="w-3.5 h-3.5 text-zinc-400" />
+                          <span>{matchedContact.jobTitle ? `${matchedContact.jobTitle} · ` : ''}{matchedContact.company}</span>
+                        </div>
+                      )}
+                      {matchedContact.phones?.[0] && (
+                        <div className="flex items-center space-x-1.5">
+                          <Phone className="w-3.5 h-3.5 text-zinc-400" />
+                          <span>{matchedContact.phones[0].value}</span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="pt-2 border-t border-zinc-200/80">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          addContact({
+                            name: { full: selectedEmail.from.name || selectedEmail.from.email },
+                            emails: [{ type: 'work', value: selectedEmail.from.email, isPrimary: true }],
+                            addressBook: 'personal',
+                          });
+                        }}
+                        className="w-full h-7 text-xs gap-1 text-purple-700 border-purple-200 bg-white hover:bg-purple-50"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Add to Stalwart Contacts</span>
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
-                <div className="space-y-2">
-                  <h5 className="font-semibold text-zinc-900">
-                    Conversation History ({pastEmailsWithSender.length})
-                  </h5>
+                {/* Meetings with this sender */}
+                {meetingsWithSender.length > 0 && (
                   <div className="space-y-1.5">
-                    {pastEmailsWithSender.slice(0, 5).map((e) => (
+                    <h5 className="font-semibold text-zinc-900">
+                      Meetings with {selectedEmail.from.name} ({meetingsWithSender.length})
+                    </h5>
+                    <div className="space-y-1">
+                      {meetingsWithSender.map((m) => (
+                        <div key={m.id} className="p-2 rounded border border-zinc-100 bg-zinc-50 space-y-0.5">
+                          <p className="font-medium text-zinc-800">{m.title}</p>
+                          <p className="text-[10px] text-zinc-500">{new Date(m.start).toLocaleDateString()}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Past Emails with this sender */}
+                <div className="space-y-1.5">
+                  <h5 className="font-semibold text-zinc-900">
+                    Past Emails ({pastEmailsWithSender.length})
+                  </h5>
+                  <div className="space-y-1">
+                    {pastEmailsWithSender.slice(0, 4).map((e) => (
                       <div
                         key={e.id}
                         className="p-2 rounded border border-zinc-100 hover:bg-zinc-50 space-y-0.5"

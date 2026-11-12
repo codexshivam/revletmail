@@ -61,6 +61,8 @@ import {
   Sliders,
   Keyboard,
   Layers,
+  Calendar,
+  Smartphone,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
@@ -72,6 +74,7 @@ import { SecurityDetailsModal } from './security-details-modal';
 import { SandboxedEmailBody } from './sandboxed-email-body';
 import { CalendarInviteCard } from './calendar-invite-card';
 import { ProductivitySidebar } from './productivity-sidebar';
+import { ExternalSyncModal } from './external-sync-modal';
 
 export function JmapWebmailClient({
   initialEmails,
@@ -119,6 +122,7 @@ export function JmapWebmailClient({
   const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
+  const [isExternalSyncOpen, setIsExternalSyncOpen] = useState(false);
   const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
 
   // Quick reply inline state
@@ -704,10 +708,37 @@ export function JmapWebmailClient({
       {/* 1. LEFT NAVIGATION RAIL (Styled like app.revlet.me) */}
       <aside className="w-60 bg-slate-50 border-r border-slate-200 flex flex-col shrink-0 h-screen select-none">
         {/* Brand Lockup */}
-        <div className="px-5 pt-5 pb-4 shrink-0 flex items-center justify-between">
+        <div className="px-5 pt-5 pb-3 shrink-0 flex items-center justify-between">
           <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
             Revlet<span className="font-semibold text-slate-600">Mail</span>
           </span>
+        </div>
+
+        {/* Workspace App Switcher (Mail, Calendar, Contacts) */}
+        <div className="px-3 pb-3 shrink-0">
+          <div className="grid grid-cols-3 gap-1 bg-slate-200/80 p-1 rounded-lg">
+            <Link
+              href="/mail"
+              className="flex items-center justify-center gap-1.5 py-1 px-1.5 rounded-md bg-white text-slate-950 shadow-2xs font-semibold text-[11px]"
+            >
+              <Mail className="w-3.5 h-3.5 text-blue-600" />
+              <span>Mail</span>
+            </Link>
+            <Link
+              href="/calendar"
+              className="flex items-center justify-center gap-1.5 py-1 px-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-white/60 font-medium text-[11px] transition-colors"
+            >
+              <Calendar className="w-3.5 h-3.5 text-slate-500" />
+              <span>Cal</span>
+            </Link>
+            <Link
+              href="/contacts"
+              className="flex items-center justify-center gap-1.5 py-1 px-1.5 rounded-md text-slate-600 hover:text-slate-950 hover:bg-white/60 font-medium text-[11px] transition-colors"
+            >
+              <User className="w-3.5 h-3.5 text-slate-500" />
+              <span>People</span>
+            </Link>
+          </div>
         </div>
 
         {/* Improved Compose Action */}
@@ -915,6 +946,15 @@ export function JmapWebmailClient({
 
         {/* Bottom Pinned Items */}
         <div className="p-3 border-t border-slate-200 space-y-1 bg-slate-50 shrink-0 mt-auto">
+          <button
+            type="button"
+            onClick={() => setIsExternalSyncOpen(true)}
+            className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
+            title="Sync with Apple Mail/Calendar/Contacts, Android (DAVx⁵) & Thunderbird via CalDAV/CardDAV"
+          >
+            <Smartphone className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-emerald-600 transition-all" />
+            <span>Sync Phone/App</span>
+          </button>
           <button
             type="button"
             onClick={() => setIsRulesModalOpen(true)}
@@ -1655,6 +1695,16 @@ export function JmapWebmailClient({
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+
+                        {/* Convert to Calendar Event */}
+                        <Link
+                          href={`/calendar?prefillEmail=${encodeURIComponent(selectedEmail.from.email)}&prefillSubject=${encodeURIComponent(selectedEmail.subject)}`}
+                          className="h-8 px-2 rounded border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-100 flex items-center gap-1.5 text-xs font-medium transition-colors shadow-2xs"
+                          title="Convert thread to calendar event"
+                        >
+                          <Calendar className="w-3.5 h-3.5 text-slate-600" />
+                          <span className="hidden md:inline">To Event</span>
+                        </Link>
                       </>
                     )}
 
@@ -1725,6 +1775,16 @@ export function JmapWebmailClient({
                               <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
                               <span>Save as PDF</span>
                             </DropdownMenuItem>
+
+                            <DropdownMenuItem asChild>
+                              <Link
+                                href={`/calendar?prefillEmail=${encodeURIComponent(selectedEmail.from.email)}&prefillSubject=${encodeURIComponent(selectedEmail.subject)}`}
+                                className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 flex items-center"
+                              >
+                                <Calendar className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                                <span>Create calendar event</span>
+                              </Link>
+                            </DropdownMenuItem>
                             <DropdownMenuSeparator className="my-1 border-slate-100" />
                             <DropdownMenuItem
                               onClick={() => {
@@ -1765,6 +1825,16 @@ export function JmapWebmailClient({
                             >
                               <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
                               <span>Save as PDF</span>
+                            </DropdownMenuItem>
+
+                            <DropdownMenuItem asChild>
+                              <Link
+                                href={`/calendar?prefillEmail=${encodeURIComponent(selectedEmail.from.email)}&prefillSubject=${encodeURIComponent(selectedEmail.subject)}`}
+                                className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 flex items-center"
+                              >
+                                <Calendar className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                                <span>Create calendar event</span>
+                              </Link>
                             </DropdownMenuItem>
 
                             <DropdownMenuItem
@@ -2176,6 +2246,13 @@ export function JmapWebmailClient({
           setIsSecurityModalOpen(false);
           setSecurityEmail(null);
         }}
+      />
+
+      {/* External Sync Settings Modal (CalDAV & CardDAV) */}
+      <ExternalSyncModal
+        isOpen={isExternalSyncOpen}
+        onClose={() => setIsExternalSyncOpen(false)}
+        userEmail={currentUser?.email || activeMailbox?.primary_email}
       />
     </div>
   );

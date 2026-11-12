@@ -266,3 +266,77 @@ export interface PurgeExecutionReport {
     purged_ids: string[];
   }[];
 }
+
+// JSContact (JMAP for Contacts / CardDAV)
+export interface StalwartContact {
+  id: string;
+  name: {
+    full: string;
+    given?: string;
+    family?: string;
+  };
+  emails: Array<{
+    type?: 'work' | 'personal' | 'other';
+    value: string;
+    isPrimary?: boolean;
+  }>;
+  phones?: Array<{
+    type?: 'mobile' | 'work' | 'home';
+    value: string;
+  }>;
+  company?: string;
+  jobTitle?: string;
+  avatarUrl?: string;
+  notes?: string;
+  socialLinks?: Array<{
+    platform: 'linkedin' | 'x' | 'github' | 'website';
+    url: string;
+  }>;
+  addressBook: 'personal' | 'collected' | 'directory';
+  createdAt: string;
+  updatedAt: string;
+}
+
+// JSCalendar (JMAP for Calendars / CalDAV)
+export interface StalwartCalendar {
+  id: string;
+  name: string;
+  color: string;
+  isPrimary?: boolean;
+  isVisible?: boolean;
+  description?: string;
+}
+
+export interface StalwartCalendarEvent {
+  id: string;
+  uid: string;
+  title: string;
+  description?: string;
+  start: string; // ISO string
+  end: string;   // ISO string
+  allDay?: boolean;
+  location?: string;
+  meetUrl?: string;
+  color?: string;
+  calendarId: string;
+  organizer: {
+    name: string;
+    email: string;
+  };
+  participants: Array<{
+    name: string;
+    email: string;
+    status: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE' | 'NEEDS_ACTION';
+    role?: 'chair' | 'req-participant' | 'opt-participant';
+  }>;
+  sourceEmailThreadId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicBookingSlot {
+  start: string;
+  end: string;
+  available: boolean;
+}
+

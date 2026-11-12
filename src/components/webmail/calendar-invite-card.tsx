@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { CalendarInviteData } from '@/types/schema';
+import { useRevletMail } from '@/context/revlet-mail-context';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
@@ -13,7 +14,7 @@ import {
   Check,
   HelpCircle,
   X,
-  ExternalLink,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface CalendarInviteCardProps {
@@ -21,6 +22,7 @@ interface CalendarInviteCardProps {
 }
 
 export function CalendarInviteCard({ invite }: CalendarInviteCardProps) {
+  const { currentUser, activeMailbox, calendarEvents, rsvpCalendarEvent } = useRevletMail();
   const [rsvpStatus, setRsvpStatus] = useState<'ACCEPTED' | 'DECLINED' | 'TENTATIVE' | 'NEEDS_ACTION'>(
     invite.status || 'NEEDS_ACTION'
   );
@@ -45,12 +47,26 @@ export function CalendarInviteCard({ invite }: CalendarInviteCardProps) {
     });
   };
 
+  // Availability Conflict Check against user's Stalwart calendar
+  const conflictingEvent = useMemo(() => {
+    const sTime = startDate.getTime();
+    const eTime = endDate.getTime();
+    return calendarEvents.find((e) => {
+      const eStart = new Date(e.start).getTime();
+      const eEnd = new Date(e.end).getTime();
+      return sTime < eEnd && eTime > eStart;
+    });
+  }, [calendarEvents, startDate, endDate]);
+
   const handleRsvp = (status: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE') => {
     setRsvpStatus(status);
+    const userEmail = currentUser?.email || activeMailbox.primary_email;
+    rsvpCalendarEvent(invite.uid, userEmail, status);
+
     const label = status === 'ACCEPTED' ? 'Accepted' : status === 'DECLINED' ? 'Declined' : 'Tentatively Accepted';
     toast({
       title: `RSVP: ${label}`,
-      description: `Your response has been synchronized with Stalwart JMAP Calendar for "${invite.summary}".`,
+      description: `Your response has been written directly to Stalwart JMAP Calendar for "${invite.summary}".`,
     });
   };
 
@@ -103,6 +119,16 @@ export function CalendarInviteCard({ invite }: CalendarInviteCardProps) {
                 </span>
               )}
             </div>
+
+            {/* Availability Conflict Alert */}
+            {conflictingEvent && (
+              <div className="flex items-center space-x-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md mt-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>
+                  <strong>Schedule Conflict:</strong> You have &ldquo;{conflictingEvent.title}&rdquo; scheduled during this time.
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

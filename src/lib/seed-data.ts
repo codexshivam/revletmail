@@ -21,10 +21,15 @@ import {
   OutboundDeliveryLog,
   PurgeExecutionReport,
   StalwartSyncLog,
+  StalwartContact,
+  StalwartCalendar,
+  StalwartCalendarEvent,
 } from '@/types/schema';
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3600 * 1000).toISOString();
 const daysAgo = (d: number) => new Date(Date.now() - d * 24 * 3600 * 1000).toISOString();
+const hoursFromNow = (h: number) => new Date(Date.now() + h * 3600 * 1000).toISOString();
+const daysFromNow = (d: number) => new Date(Date.now() + d * 24 * 3600 * 1000).toISOString();
 
 export const INITIAL_ORGANIZATIONS: Organization[] = [
   {
@@ -842,3 +847,240 @@ export const INITIAL_PURGE_REPORTS: PurgeExecutionReport[] = [
     ],
   },
 ];
+
+export const INITIAL_CONTACTS: StalwartContact[] = [
+  {
+    id: 'cnt-1',
+    name: {
+      full: 'Shivam Yadav',
+      given: 'Shivam',
+      family: 'Yadav',
+    },
+    emails: [
+      { type: 'work', value: 'shivam@revlet.me', isPrimary: true },
+      { type: 'personal', value: 'shivam.yadav@gmail.com' },
+    ],
+    phones: [{ type: 'mobile', value: '+977 9801234567' }],
+    company: 'Revlet Mail',
+    jobTitle: 'Founder & Lead Architect',
+    notes: 'Handles core mail infra, Stalwart JMAP integration, and AWS SES DNS routing.',
+    socialLinks: [
+      { platform: 'github', url: 'https://github.com/codexshivam' },
+      { platform: 'website', url: 'https://revlet.me' },
+    ],
+    addressBook: 'directory',
+    createdAt: daysAgo(30),
+    updatedAt: daysAgo(2),
+  },
+  {
+    id: 'cnt-2',
+    name: {
+      full: 'Priya Sharma',
+      given: 'Priya',
+      family: 'Sharma',
+    },
+    emails: [
+      { type: 'work', value: 'admissions@apex.edu.np', isPrimary: true },
+      { type: 'personal', value: 'priya.sharma99@gmail.com' },
+    ],
+    phones: [{ type: 'work', value: '+977 1 4481234' }],
+    company: 'Apex Institute of Technology',
+    jobTitle: 'Dean of Admissions & Student Affairs',
+    notes: 'Primary coordinator for academic intake batches and entrance assessments.',
+    socialLinks: [
+      { platform: 'linkedin', url: 'https://linkedin.com/in/priya-sharma' },
+    ],
+    addressBook: 'personal',
+    createdAt: daysAgo(25),
+    updatedAt: daysAgo(5),
+  },
+  {
+    id: 'cnt-3',
+    name: {
+      full: 'Michael Chen',
+      given: 'Michael',
+      family: 'Chen',
+    },
+    emails: [
+      { type: 'work', value: 'm.chen@vanguard.io', isPrimary: true },
+    ],
+    phones: [{ type: 'mobile', value: '+1 (415) 890-1294' }],
+    company: 'Vanguard Cloud Labs',
+    jobTitle: 'VP Cloud Infrastructure',
+    notes: 'Partner lead on multi-region Stalwart node replication and RocksDB tuning.',
+    socialLinks: [
+      { platform: 'x', url: 'https://x.com/mchen_cloud' },
+      { platform: 'linkedin', url: 'https://linkedin.com/in/michael-chen-cloud' },
+    ],
+    addressBook: 'personal',
+    createdAt: daysAgo(20),
+    updatedAt: daysAgo(1),
+  },
+  {
+    id: 'cnt-4',
+    name: {
+      full: 'Sarah Jenkins',
+      given: 'Sarah',
+      family: 'Jenkins',
+    },
+    emails: [
+      { type: 'work', value: 'sarah.jenkins@acme-corp.com', isPrimary: true },
+    ],
+    company: 'Acme Enterprise Solutions',
+    jobTitle: 'Lead Solutions Architect',
+    notes: 'Evaluating Revlet Mail for client white-label deployments.',
+    addressBook: 'personal',
+    createdAt: daysAgo(14),
+    updatedAt: daysAgo(3),
+  },
+  {
+    id: 'cnt-5',
+    name: {
+      full: 'David Miller',
+      given: 'David',
+      family: 'Miller',
+    },
+    emails: [
+      { type: 'work', value: 'david@strata-design.co', isPrimary: true },
+    ],
+    company: 'Strata Studio',
+    jobTitle: 'Principal Product Designer',
+    notes: 'Collaborated on the Superhuman-grade keyboard-first UX guidelines.',
+    addressBook: 'personal',
+    createdAt: daysAgo(12),
+    updatedAt: daysAgo(4),
+  },
+  {
+    id: 'cnt-6',
+    name: {
+      full: 'Ravi Verma (Applicant)',
+      given: 'Ravi',
+      family: 'Verma',
+    },
+    emails: [
+      { type: 'personal', value: 'applicant.ravi@gmail.com', isPrimary: true },
+    ],
+    company: 'Applicant Cohort 2026',
+    jobTitle: 'Prospective CS Student',
+    notes: 'Auto-collected from outbound admission correspondence.',
+    addressBook: 'collected',
+    createdAt: hoursAgo(3),
+    updatedAt: hoursAgo(3),
+  },
+];
+
+export const INITIAL_CALENDARS: StalwartCalendar[] = [
+  {
+    id: 'cal-primary',
+    name: 'Work',
+    color: '#2563EB', // Blue
+    isPrimary: true,
+    isVisible: true,
+    description: 'Default calendar for meetings, engineering syncs, and tasks.',
+  },
+  {
+    id: 'cal-clients',
+    name: 'Client Consultations',
+    color: '#7C3AED', // Purple
+    isVisible: true,
+    description: 'Booking page scheduling slots and client demo calls.',
+  },
+  {
+    id: 'cal-personal',
+    name: 'Personal',
+    color: '#059669', // Emerald
+    isVisible: true,
+    description: 'Private blocks and personal appointments.',
+  },
+];
+
+export const INITIAL_CALENDAR_EVENTS: StalwartCalendarEvent[] = [
+  {
+    id: 'evt-1',
+    uid: 'evt-stalwart-sync-01',
+    title: 'Stalwart Architecture & JMAP Sync',
+    description: 'Reviewing JSContact and JSCalendar schema endpoints, and AWS SES relay queue throughput.',
+    start: hoursFromNow(2),
+    end: hoursFromNow(3),
+    calendarId: 'cal-primary',
+    location: 'Google Meet',
+    meetUrl: 'https://meet.google.com/rvl-mail-arch',
+    color: '#2563EB',
+    organizer: {
+      name: 'Shivam Yadav',
+      email: 'shivam@revlet.me',
+    },
+    participants: [
+      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'chair' },
+      { name: 'Michael Chen', email: 'm.chen@vanguard.io', status: 'ACCEPTED', role: 'req-participant' },
+    ],
+    createdAt: daysAgo(2),
+    updatedAt: daysAgo(1),
+  },
+  {
+    id: 'evt-2',
+    uid: 'evt-client-onboarding-02',
+    title: 'Acme Enterprise Onboarding',
+    description: 'Custom domain DNS verification, SPF/DKIM validation, and CardDAV/CalDAV setup demo.',
+    start: hoursFromNow(5),
+    end: hoursFromNow(6),
+    calendarId: 'cal-clients',
+    location: 'Zoom / Online Meeting',
+    meetUrl: 'https://zoom.us/j/912837482',
+    color: '#7C3AED',
+    organizer: {
+      name: 'Shivam Yadav',
+      email: 'shivam@revlet.me',
+    },
+    participants: [
+      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'chair' },
+      { name: 'Sarah Jenkins', email: 'sarah.jenkins@acme-corp.com', status: 'ACCEPTED', role: 'req-participant' },
+    ],
+    createdAt: daysAgo(1),
+    updatedAt: hoursAgo(5),
+  },
+  {
+    id: 'evt-3',
+    uid: 'evt-design-walkthrough-03',
+    title: 'Webmail Parity & Design Polish',
+    description: 'Reviewing Superhuman keyboard interactions, theme contrasts, and drag-drop attachments.',
+    start: daysFromNow(1),
+    end: new Date(new Date(daysFromNow(1)).getTime() + 3600 * 1000).toISOString(),
+    calendarId: 'cal-primary',
+    location: 'Huddle Room / Online',
+    meetUrl: 'https://meet.google.com/rvl-des-polish',
+    color: '#2563EB',
+    organizer: {
+      name: 'Shivam Yadav',
+      email: 'shivam@revlet.me',
+    },
+    participants: [
+      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'chair' },
+      { name: 'David Miller', email: 'david@strata-design.co', status: 'ACCEPTED', role: 'req-participant' },
+    ],
+    createdAt: daysAgo(3),
+    updatedAt: daysAgo(1),
+  },
+  {
+    id: 'evt-4',
+    uid: 'evt-admissions-review-04',
+    title: 'Fall 2026 Admissions Committee Review',
+    description: 'Final review of international applicant portfolios and conditional offers.',
+    start: daysFromNow(2),
+    end: new Date(new Date(daysFromNow(2)).getTime() + 5400 * 1000).toISOString(),
+    calendarId: 'cal-primary',
+    location: 'Conference Room 201',
+    color: '#059669',
+    organizer: {
+      name: 'Priya Sharma',
+      email: 'admissions@apex.edu.np',
+    },
+    participants: [
+      { name: 'Priya Sharma', email: 'admissions@apex.edu.np', status: 'ACCEPTED', role: 'chair' },
+      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'req-participant' },
+    ],
+    createdAt: daysAgo(4),
+    updatedAt: daysAgo(2),
+  },
+];
+

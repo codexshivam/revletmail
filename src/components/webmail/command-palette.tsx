@@ -26,7 +26,10 @@ import {
   ShieldCheck,
   RefreshCw,
   AtSign,
+  Calendar,
+  User,
 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -53,6 +56,8 @@ export function CommandPalette({
   aliases,
   onSelectAlias,
 }: CommandPaletteProps) {
+  const router = useRouter();
+
   const handleFolderSelect = (folder: JmapFolderRole) => {
     onSelectFolder(folder);
     onClose();
@@ -95,7 +100,27 @@ export function CommandPalette({
         <CommandEmpty>No results found.</CommandEmpty>
 
         {/* Quick Actions */}
-        <CommandGroup heading="Actions">
+        <CommandGroup heading="Actions & Apps">
+          <CommandItem
+            onSelect={() => {
+              router.push('/calendar');
+              onClose();
+            }}
+            className="cursor-pointer"
+          >
+            <Calendar className="mr-2 h-4 w-4 text-emerald-600" />
+            <span>Open Calendar</span>
+          </CommandItem>
+          <CommandItem
+            onSelect={() => {
+              router.push('/contacts');
+              onClose();
+            }}
+            className="cursor-pointer"
+          >
+            <User className="mr-2 h-4 w-4 text-purple-600" />
+            <span>Open Contacts</span>
+          </CommandItem>
           <CommandItem onSelect={handleCompose} className="cursor-pointer">
             <Plus className="mr-2 h-4 w-4 text-blue-600" />
             <span>Compose New Message</span>
