@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import {
@@ -426,25 +425,6 @@ export function GmailSettingsModal({
                     />
                     <span className="font-medium text-slate-800">Reply all</span>
                   </label>
-                </div>
-              </div>
-
-              {/* Keyboard Shortcuts */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-5">
-                <div className="font-semibold text-slate-900">Keyboard shortcuts:</div>
-                <div className="sm:col-span-2 flex items-center justify-between">
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-slate-800">
-                      {keyboardShortcuts ? 'Shortcuts enabled' : 'Shortcuts disabled'}
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      Use rapid single-key shortcuts (j/k to navigate, e to archive, ? for guide).
-                    </div>
-                  </div>
-                  <Switch
-                    checked={keyboardShortcuts}
-                    onCheckedChange={setKeyboardShortcuts}
-                  />
                 </div>
               </div>
             </div>

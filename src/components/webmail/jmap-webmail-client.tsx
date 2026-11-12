@@ -1082,20 +1082,15 @@ export function JmapWebmailClient({
                   />
                   <span>Aliases ({activeMailboxAliases.length})</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsModalOpen(true)}
-                  className="text-[10px] text-slate-400 hover:text-slate-700 lowercase"
-                >
-                  Manage
-                </button>
               </div>
               {isAliasesExpanded &&
                 activeMailboxAliases.map((alias) => {
                   const isSelected = selectedAliasFilter === alias.alias_email;
                   const count = activeMailboxEmails.filter(
                     (e) =>
-                      e.deliveredTo.toLowerCase() === alias.alias_email.toLowerCase() &&
+                      (e.deliveredTo?.toLowerCase() === alias.alias_email.toLowerCase() ||
+                        e.to?.some((t) => t.email?.toLowerCase() === alias.alias_email.toLowerCase()) ||
+                        e.cc?.some((c) => c.email?.toLowerCase() === alias.alias_email.toLowerCase())) &&
                       e.folder !== 'trash'
                   ).length;
 
@@ -1121,8 +1116,8 @@ export function JmapWebmailClient({
                             isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
                           )}
                         />
-                        <span className="font-mono text-[11px] truncate">
-                          {alias.alias_email.split('@')[0]}@
+                        <span className="font-mono text-[11px] truncate" title={alias.alias_email}>
+                          {alias.alias_email}
                         </span>
                       </div>
                       {count > 0 && (
@@ -1158,6 +1153,14 @@ export function JmapWebmailClient({
               {isGroupsExpanded &&
                 activeMailboxGroups.map((grp) => {
                   const isSelected = selectedAliasFilter === grp.group_email;
+                  const count = activeMailboxEmails.filter(
+                    (e) =>
+                      (e.deliveredTo?.toLowerCase() === grp.group_email.toLowerCase() ||
+                        e.to?.some((t) => t.email?.toLowerCase() === grp.group_email.toLowerCase()) ||
+                        e.cc?.some((c) => c.email?.toLowerCase() === grp.group_email.toLowerCase())) &&
+                      e.folder !== 'trash'
+                  ).length;
+
                   return (
                     <button
                       key={grp.id}
@@ -1180,13 +1183,15 @@ export function JmapWebmailClient({
                             isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
                           )}
                         />
-                        <span className="font-mono text-[11px] truncate">
-                          {grp.group_email.split('@')[0]}@
+                        <span className="font-mono text-[11px] truncate" title={grp.group_email}>
+                          {grp.group_email}
                         </span>
                       </div>
-                      <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
-                        {grp.member_emails.length}
-                      </span>
+                      {count > 0 && (
+                        <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
+                          {count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

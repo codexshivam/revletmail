@@ -257,6 +257,25 @@ export async function GET(req: NextRequest) {
         ? e.bcc.map((b: any) => ({ name: b.name || b.email, email: b.email }))
         : undefined;
 
+      // Resolve target deliveredTo: detect if delivered to one of user's aliases or groups
+      let targetDelivered = session.email;
+      if (folder === 'sent') {
+        targetDelivered = toAddresses[0]?.email || session.email;
+      } else {
+        const sessionAliases = Array.isArray(session.aliases)
+          ? session.aliases.map((a: string) => a.toLowerCase())
+          : [];
+        const matchedAlias = toAddresses
+          .concat(ccAddresses || [])
+          .find((r: any) => r.email && sessionAliases.includes(r.email.toLowerCase()));
+
+        if (matchedAlias?.email) {
+          targetDelivered = matchedAlias.email.toLowerCase();
+        } else if (toAddresses[0]?.email && toAddresses[0].email.includes('@')) {
+          targetDelivered = toAddresses[0].email.toLowerCase();
+        }
+      }
+
       return {
         id: e.id,
         threadId: e.threadId || e.id,
@@ -267,10 +286,7 @@ export async function GET(req: NextRequest) {
         to: toAddresses,
         cc: ccAddresses,
         bcc: bccAddresses,
-        deliveredTo:
-          folder === 'sent'
-            ? toAddresses[0]?.email || session.email
-            : session.email,
+        deliveredTo: targetDelivered,
         aliasBadge: null,
         subject: e.subject || '(No Subject)',
         snippet: (e.preview || bodyText || '').slice(0, 140),
