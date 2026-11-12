@@ -147,7 +147,11 @@ interface RevletMailContextValue {
   toggleEmailStar: (emailId: string) => void;
   toggleEmailRead: (emailId: string, forceRead?: boolean) => void;
   moveEmailToFolder: (emailId: string, folder: JmapFolderRole) => void;
-  batchActionEmails: (emailIds: string[], action: 'archive' | 'delete' | 'read' | 'unread' | 'star') => void;
+  batchActionEmails: (
+    emailIds: string[],
+    action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'destroy'
+  ) => void;
+  permanentlyDeleteEmails: (emailIds: string[]) => Promise<void>;
   sendOutboundEmail: (input: {
     fromIdentityId: string;
     to: string[];
@@ -1259,6 +1263,25 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const moveEmailToFolder = useCallback(
     async (emailId: string, folder: JmapFolderRole) => {
+      // If deleting a draft, permanently destroy it instead of sending to trash
+      const targetEmail = emails.find((e) => e.id === emailId);
+      if (targetEmail?.folder === 'drafts' && folder === 'trash') {
+        setEmails((prev) => prev.filter((e) => e.id !== emailId));
+        pendingMutationsRef.current.delete(emailId);
+        try {
+          await fetch('/api/mail/emails', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emailId, action: 'destroy' }),
+          });
+        } catch (err) {
+          console.warn('[moveEmailToFolder:destroyDraft] Error:', err);
+        } finally {
+          fetchLiveEmails();
+        }
+        return;
+      }
+
       setEmails((prev) =>
         prev.map((e) => (e.id === emailId ? { ...e, folder } : e))
       );
@@ -1282,16 +1305,57 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         fetchLiveEmails();
       }
     },
+    [emails, fetchLiveEmails]
+  );
+
+  const permanentlyDeleteEmails = useCallback(
+    async (emailIds: string[]) => {
+      if (!emailIds.length) return;
+      const idSet = new Set(emailIds);
+      setEmails((prev) => prev.filter((e) => !idSet.has(e.id)));
+      for (const id of emailIds) {
+        pendingMutationsRef.current.delete(id);
+      }
+
+      try {
+        await fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailIds, action: 'destroy' }),
+        });
+      } catch (err) {
+        console.warn('[permanentlyDeleteEmails] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    },
     [fetchLiveEmails]
   );
 
   const batchActionEmails = useCallback(
     async (
       emailIds: string[],
-      action: 'archive' | 'delete' | 'read' | 'unread' | 'star'
+      action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'destroy'
     ) => {
       if (!emailIds.length) return;
       const idSet = new Set(emailIds);
+
+      if (action === 'destroy') {
+        return permanentlyDeleteEmails(emailIds);
+      }
+
+      // If user chose delete, and some or all are drafts, permanently destroy drafts instead of moving to trash
+      const draftsToDestroy = emailIds.filter((id) => {
+        const item = emails.find((e) => e.id === id);
+        return item?.folder === 'drafts';
+      });
+
+      if (action === 'delete' && draftsToDestroy.length > 0) {
+        await permanentlyDeleteEmails(draftsToDestroy);
+        emailIds = emailIds.filter((id) => !draftsToDestroy.includes(id));
+        if (emailIds.length === 0) return;
+      }
+
       const targetFolder: JmapFolderRole | undefined =
         action === 'archive' ? 'archive' : action === 'delete' ? 'trash' : undefined;
       const targetUnread: boolean | undefined =
@@ -1342,7 +1406,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         fetchLiveEmails();
       }
     },
-    [fetchLiveEmails]
+    [emails, fetchLiveEmails, permanentlyDeleteEmails]
   );
 
   // Outbound Email Submission via Quota & Alias Verification Proxy + Stalwart JMAP Submission
@@ -2038,6 +2102,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       toggleEmailRead,
       moveEmailToFolder,
       batchActionEmails,
+      permanentlyDeleteEmails,
       sendOutboundEmail,
       simulateInboundEmail,
       composeState,
@@ -2095,6 +2160,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       toggleEmailRead,
       moveEmailToFolder,
       batchActionEmails,
+      permanentlyDeleteEmails,
       sendOutboundEmail,
       simulateInboundEmail,
       composeState,

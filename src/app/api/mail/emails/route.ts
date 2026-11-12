@@ -65,25 +65,43 @@ async function resolveStalwartAccountId(email: string): Promise<string | null> {
   try {
     const responses = await callStalwartJmap([
       ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
+      ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
     ]);
 
     const accResponse = responses.find((r: any) => r[0] === 'x:Account/get');
     if (!accResponse || !accResponse[1]?.list) return null;
 
     const list: any[] = accResponse[1].list;
-    const prefix = cleanEmail.split('@')[0];
+    const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
+    const domMap = new Map<string, string>(
+      domList.map((d: any) => [d.id, (d.name || '').toLowerCase()])
+    );
+
+    const [prefix, domain] = cleanEmail.split('@');
 
     // 1. Exact primary emailAddress match first
     let match = list.find(
       (a) => (a.emailAddress || '').toLowerCase() === cleanEmail
     );
 
-    // 2. Exact alias match second
+    // 2. Exact alias match second (supports Stalwart v1 object-list aliases: { '0': { name, domainId } })
     if (!match) {
       match = list.find((a) => {
         if (a.aliases && typeof a.aliases === 'object') {
-          const aliasKeys = Object.keys(a.aliases).map((k) => k.toLowerCase());
-          if (aliasKeys.includes(cleanEmail)) return true;
+          for (const [key, val] of Object.entries(a.aliases)) {
+            if (key.toLowerCase() === cleanEmail) return true;
+            if (val && typeof val === 'object') {
+              const aliasName = ((val as any).name || '').toLowerCase();
+              const aliasDom = domMap.get((val as any).domainId) || '';
+              const fullAlias = aliasDom ? `${aliasName}@${aliasDom}` : '';
+              if (
+                fullAlias === cleanEmail ||
+                (aliasName === prefix && (!domain || aliasDom === domain))
+              ) {
+                return true;
+              }
+            }
+          }
         }
         return false;
       });
@@ -176,15 +194,21 @@ export async function GET(req: NextRequest) {
     }
 
     const liveEmails: JmapEmail[] = rawEmails.map((e: any) => {
-      // Determine folder
+      // Determine folder with priority: trash > spam > archive > drafts > sent > inbox
       let folder: JmapFolderRole = 'inbox';
       if (e.mailboxIds && typeof e.mailboxIds === 'object') {
-        for (const [mbId, isPresent] of Object.entries(e.mailboxIds)) {
-          if (isPresent && mailboxRoleMap.has(mbId)) {
-            folder = mailboxRoleMap.get(mbId)!;
-            break;
-          }
-        }
+        const roles = Object.entries(e.mailboxIds)
+          .filter(([, isPresent]) => Boolean(isPresent))
+          .map(([mbId]) => mailboxRoleMap.get(mbId))
+          .filter((r): r is JmapFolderRole => Boolean(r));
+
+        if (roles.includes('trash')) folder = 'trash';
+        else if (roles.includes('spam')) folder = 'spam';
+        else if (roles.includes('archive')) folder = 'archive';
+        else if (roles.includes('drafts')) folder = 'drafts';
+        else if (roles.includes('sent')) folder = 'sent';
+        else if (roles.includes('inbox')) folder = 'inbox';
+        else if (roles.length > 0) folder = roles[0];
       }
 
       // Extract text and html bodies from bodyValues

@@ -54,13 +54,19 @@ async function resolveStalwartAccountId(email: string): Promise<string | null> {
   try {
     const responses = await callStalwartJmap([
       ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
+      ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
     ]);
 
     const accResponse = responses.find((r: any) => r[0] === 'x:Account/get');
     if (!accResponse || !accResponse[1]?.list) return null;
 
     const list: any[] = accResponse[1].list;
-    const prefix = cleanEmail.split('@')[0];
+    const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
+    const domMap = new Map<string, string>(
+      domList.map((d: any) => [d.id, (d.name || '').toLowerCase()])
+    );
+
+    const [prefix, domain] = cleanEmail.split('@');
 
     let match = list.find(
       (a) => (a.emailAddress || '').toLowerCase() === cleanEmail
@@ -69,8 +75,20 @@ async function resolveStalwartAccountId(email: string): Promise<string | null> {
     if (!match) {
       match = list.find((a) => {
         if (a.aliases && typeof a.aliases === 'object') {
-          const aliasKeys = Object.keys(a.aliases).map((k) => k.toLowerCase());
-          if (aliasKeys.includes(cleanEmail)) return true;
+          for (const [key, val] of Object.entries(a.aliases)) {
+            if (key.toLowerCase() === cleanEmail) return true;
+            if (val && typeof val === 'object') {
+              const aliasName = ((val as any).name || '').toLowerCase();
+              const aliasDom = domMap.get((val as any).domainId) || '';
+              const fullAlias = aliasDom ? `${aliasName}@${aliasDom}` : '';
+              if (
+                fullAlias === cleanEmail ||
+                (aliasName === prefix && (!domain || aliasDom === domain))
+              ) {
+                return true;
+              }
+            }
+          }
         }
         return false;
       });
