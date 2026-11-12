@@ -2172,12 +2172,40 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [sortedJmapIdentities]
   );
 
+function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText: string } {
+  if (!rawBody) return { bodyText: '', quotedText: '' };
+
+  const patterns = [
+    /(?:\r?\n\r?\n|\A)(On\s+[\s\S]+?\s+wrote:\r?\n>[\s\S]*)/i,
+    /(?:\r?\n\r?\n|\A)(---+\s*On\s+[\s\S]+?\s*wrote:?\s*---+[\s\S]*)/i,
+    /(?:\r?\n\r?\n|\A)(-----Original Message-----[\s\S]*)/i,
+    /(?:\r?\n\r?\n|\A)(>[\s\S]+)/,
+  ];
+
+  for (const regex of patterns) {
+    const match = rawBody.match(regex);
+    if (match && typeof match.index === 'number') {
+      const idx = match.index;
+      const bodyPart = rawBody.slice(0, idx).trimEnd();
+      const quotePart = (match[1] || match[0]).trimStart();
+      return {
+        bodyText: bodyPart,
+        quotedText: quotePart.trim(),
+      };
+    }
+  }
+
+  return { bodyText: rawBody, quotedText: '' };
+}
+
   const openComposeDraft = useCallback(
     (draftEmail: JmapEmail) => {
       const matchedIdentity =
         sortedJmapIdentities.find(
           (i) => i.email.toLowerCase() === draftEmail.from.email.toLowerCase()
         ) || sortedJmapIdentities[0];
+
+      const { bodyText, quotedText } = splitBodyAndQuotedText(draftEmail.bodyText || '');
 
       setComposeState({
         isOpen: true,
@@ -2187,7 +2215,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         cc: (draftEmail.cc || []).map((c) => c.email),
         bcc: (draftEmail.bcc || []).map((b) => b.email),
         subject: draftEmail.subject === '(No Subject)' ? '' : draftEmail.subject,
-        bodyText: draftEmail.bodyText || '',
+        bodyText,
+        quotedText,
+        replyToMessageId: (draftEmail.headers as any)?.['in-reply-to'] || draftEmail.id,
         autoMatchedAlias: null,
       });
     },
@@ -2225,12 +2255,51 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         });
         const data = await res.json().catch(() => ({}));
         if (data.ok && data.draftId) {
-          if (draft.draftId && draft.draftId !== data.draftId) {
-            setEmails((prev) => prev.filter((e) => e.id !== draft.draftId));
-          }
-          setComposeState((prev) => ({ ...prev, draftId: data.draftId }));
-          fetchLiveEmails();
-          return { ok: true, draftId: data.draftId };
+          const newDraftId = data.draftId;
+          const oldDraftId = draft.draftId;
+
+          const updatedDraftEmail: JmapEmail = {
+            id: newDraftId,
+            threadId: `thr-draft-${newDraftId}`,
+            mailboxId: activeMailbox?.id || 'mb-draft',
+            orgId: activeOrg.id,
+            folder: 'drafts',
+            from: {
+              name: selectedId?.name || currentUser?.displayName || 'Me',
+              email: selectedId?.email || currentUser?.email || '',
+            },
+            to: draft.to.map((addr) => ({ name: addr.split('@')[0], email: addr })),
+            cc: (draft.cc || []).map((addr) => ({ name: addr.split('@')[0], email: addr })),
+            bcc: (draft.bcc || []).map((addr) => ({ name: addr.split('@')[0], email: addr })),
+            deliveredTo: draft.to[0] || '',
+            aliasBadge: null,
+            subject: draft.subject || '(No Subject)',
+            snippet: draft.bodyText.slice(0, 140),
+            bodyText: draft.bodyText,
+            bodyHtml: `<div style="font-family: Inter, sans-serif; white-space: pre-wrap;">${draft.bodyText}</div>`,
+            receivedAt: new Date().toISOString(),
+            isUnread: false,
+            isFlagged: false,
+            hasAttachment: false,
+            attachments: [],
+            sizeBytes: draft.bodyText.length + 500,
+            headers: {
+              messageId: `<draft-${newDraftId}@${currentUser?.orgDomain || 'revlet.me'}>`,
+            },
+          };
+
+          setEmails((prev) => {
+            const exists = prev.some((e) => e.id === oldDraftId || e.id === newDraftId);
+            if (exists) {
+              return prev.map((e) =>
+                e.id === oldDraftId || e.id === newDraftId ? updatedDraftEmail : e
+              );
+            }
+            return [updatedDraftEmail, ...prev];
+          });
+
+          setComposeState((prev) => ({ ...prev, draftId: newDraftId }));
+          return { ok: true, draftId: newDraftId };
         }
         return { ok: false };
       } catch (err) {
@@ -2238,7 +2307,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         return { ok: false };
       }
     },
-    [sortedJmapIdentities, fetchLiveEmails]
+    [sortedJmapIdentities, activeMailbox, activeOrg.id, currentUser]
   );
 
   const discardDraft = useCallback(

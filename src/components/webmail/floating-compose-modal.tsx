@@ -83,7 +83,7 @@ export function FloatingComposeModal() {
   useEffect(() => {
     setQuotedText(composeState.quotedText || '');
     setShowQuotedText(false);
-  }, [composeState.replyToMessageId, composeState.quotedText]);
+  }, [composeState.replyToMessageId, composeState.quotedText, composeState.draftId]);
 
   useEffect(() => {
     const loadSnippets = () => {

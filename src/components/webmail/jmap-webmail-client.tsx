@@ -1092,7 +1092,9 @@ export function JmapWebmailClient({
                       (e.deliveredTo?.toLowerCase() === alias.alias_email.toLowerCase() ||
                         e.to?.some((t) => t.email?.toLowerCase() === alias.alias_email.toLowerCase()) ||
                         e.cc?.some((c) => c.email?.toLowerCase() === alias.alias_email.toLowerCase())) &&
-                      e.folder !== 'trash'
+                      e.folder !== 'trash' &&
+                      e.folder !== 'drafts' &&
+                      e.folder !== 'sent'
                   ).length;
 
                   const fallbackDomain =
@@ -1168,7 +1170,9 @@ export function JmapWebmailClient({
                       (e.deliveredTo?.toLowerCase() === grp.group_email.toLowerCase() ||
                         e.to?.some((t) => t.email?.toLowerCase() === grp.group_email.toLowerCase()) ||
                         e.cc?.some((c) => c.email?.toLowerCase() === grp.group_email.toLowerCase())) &&
-                      e.folder !== 'trash'
+                      e.folder !== 'trash' &&
+                      e.folder !== 'drafts' &&
+                      e.folder !== 'sent'
                   ).length;
 
                   return (
