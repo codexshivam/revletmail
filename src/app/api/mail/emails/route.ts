@@ -831,7 +831,13 @@ export async function POST(req: NextRequest) {
             }
 
             const allDelivered =
-              entries.length > 0 && entries.every(([, info]) => info.delivered === 'yes');
+              entries.length > 0 &&
+              entries.every(
+                ([, info]) =>
+                  info.delivered === 'yes' ||
+                  (info.smtpReply &&
+                    (info.smtpReply.startsWith('250') || info.smtpReply.includes('250')))
+              );
             if (allDelivered) {
               finalSmtpMessage =
                 entries[0]?.[1]?.smtpReply ||
