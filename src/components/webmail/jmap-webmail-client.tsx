@@ -540,6 +540,57 @@ export function JmapWebmailClient({
     return map;
   }, [activeMailboxEmails]);
 
+  const normalizeAddress = (raw: string) => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.includes('@') && !trimmed.endsWith('@')) return trimmed.toLowerCase();
+    const fallbackDomain =
+      currentUser?.orgDomain ||
+      activeMailbox?.primary_email.split('@')[1] ||
+      'revlet.me';
+    return `${trimmed.replace(/@+$/, '')}@${fallbackDomain}`.toLowerCase();
+  };
+
+  const aliasEmailSet = useMemo(() => {
+    return new Set(activeMailboxAliases.map((a) => normalizeAddress(a.alias_email)).filter(Boolean));
+  }, [activeMailboxAliases, currentUser?.orgDomain, activeMailbox?.primary_email]);
+
+  const groupEmailSet = useMemo(() => {
+    return new Set(activeMailboxGroups.map((g) => normalizeAddress(g.group_email)).filter(Boolean));
+  }, [activeMailboxGroups, currentUser?.orgDomain, activeMailbox?.primary_email]);
+
+  const resolveEmailAliasOrGroup = (email: {
+    deliveredTo?: string;
+    to?: { email?: string }[];
+    cc?: { email?: string }[];
+  }): { kind: 'group' | 'alias'; address: string } | null => {
+    const primaryLower = (activeMailbox?.primary_email || '').toLowerCase();
+    const candidates = [
+      email.deliveredTo || '',
+      ...(email.to || []).map((t) => t.email || ''),
+      ...(email.cc || []).map((c) => c.email || ''),
+    ]
+      .map((addr) => addr.trim().toLowerCase())
+      .filter(Boolean);
+
+    const matchedGroup = candidates.find((addr) => groupEmailSet.has(addr));
+    if (matchedGroup) {
+      return { kind: 'group', address: matchedGroup };
+    }
+
+    const matchedAlias = candidates.find((addr) => aliasEmailSet.has(addr));
+    if (matchedAlias) {
+      return { kind: 'alias', address: matchedAlias };
+    }
+
+    const delivered = (email.deliveredTo || '').trim().toLowerCase();
+    if (delivered && delivered !== primaryLower) {
+      return { kind: 'alias', address: email.deliveredTo || delivered };
+    }
+
+    return null;
+  };
+
   // Filtered emails based on active folder, alias selection, search query, active rules, and blocked senders
   const filteredEmails = useMemo(() => {
     // Read real user-defined rules and blocked senders from persistent storage
@@ -599,15 +650,18 @@ export function JmapWebmailClient({
         return false;
       }
 
-      // Alias View Filter
+      // Alias / Group View Filter
       if (selectedAliasFilter) {
         const targetLower = selectedAliasFilter.toLowerCase();
-        const deliveredMatch = email.deliveredTo.toLowerCase().includes(targetLower);
-        const toMatch = email.to.some((t) =>
-          t.email.toLowerCase().includes(targetLower)
+        const deliveredMatch = (email.deliveredTo || '').trim().toLowerCase() === targetLower;
+        const toMatch = (email.to || []).some(
+          (t) => (t.email || '').trim().toLowerCase() === targetLower
         );
-        const fromMatch = email.from.email.toLowerCase() === targetLower;
-        if (!deliveredMatch && !toMatch && !fromMatch) return false;
+        const ccMatch = (email.cc || []).some(
+          (c) => (c.email || '').trim().toLowerCase() === targetLower
+        );
+        const fromMatch = (email.from?.email || '').trim().toLowerCase() === targetLower;
+        if (!deliveredMatch && !toMatch && !ccMatch && !fromMatch) return false;
       }
 
       if (!q) return true;
@@ -1971,25 +2025,18 @@ export function JmapWebmailClient({
               </div>
               {isAliasesExpanded &&
                 activeMailboxAliases.map((alias) => {
-                  const isSelected = selectedAliasFilter === alias.alias_email;
+                  const cleanAliasEmail = normalizeAddress(alias.alias_email);
+                  const isSelected = selectedAliasFilter?.toLowerCase() === cleanAliasEmail;
                   const count = activeMailboxEmails.filter(
                     (e) =>
-                      (e.deliveredTo?.toLowerCase() === alias.alias_email.toLowerCase() ||
-                        e.to?.some((t) => t.email?.toLowerCase() === alias.alias_email.toLowerCase()) ||
-                        e.cc?.some((c) => c.email?.toLowerCase() === alias.alias_email.toLowerCase())) &&
+                      ((e.deliveredTo || '').trim().toLowerCase() === cleanAliasEmail ||
+                        e.to?.some((t) => (t.email || '').trim().toLowerCase() === cleanAliasEmail) ||
+                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanAliasEmail) ||
+                        (e.from?.email || '').trim().toLowerCase() === cleanAliasEmail) &&
                       e.folder !== 'trash' &&
                       e.folder !== 'drafts' &&
                       e.folder !== 'sent'
                   ).length;
-
-                  const fallbackDomain =
-                    currentUser?.orgDomain ||
-                    activeMailbox?.primary_email.split('@')[1] ||
-                    'revlet.me';
-                  const cleanAliasEmail =
-                    alias.alias_email.includes('@') && !alias.alias_email.endsWith('@')
-                      ? alias.alias_email
-                      : `${alias.alias_email.replace(/@+$/, '')}@${fallbackDomain}`;
 
                   return (
                     <button
@@ -2051,12 +2098,14 @@ export function JmapWebmailClient({
               </div>
               {isGroupsExpanded &&
                 activeMailboxGroups.map((grp) => {
-                  const isSelected = selectedAliasFilter === grp.group_email;
+                  const cleanGroupEmail = normalizeAddress(grp.group_email);
+                  const isSelected = selectedAliasFilter?.toLowerCase() === cleanGroupEmail;
                   const count = activeMailboxEmails.filter(
                     (e) =>
-                      (e.deliveredTo?.toLowerCase() === grp.group_email.toLowerCase() ||
-                        e.to?.some((t) => t.email?.toLowerCase() === grp.group_email.toLowerCase()) ||
-                        e.cc?.some((c) => c.email?.toLowerCase() === grp.group_email.toLowerCase())) &&
+                      ((e.deliveredTo || '').trim().toLowerCase() === cleanGroupEmail ||
+                        e.to?.some((t) => (t.email || '').trim().toLowerCase() === cleanGroupEmail) ||
+                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanGroupEmail) ||
+                        (e.from?.email || '').trim().toLowerCase() === cleanGroupEmail) &&
                       e.folder !== 'trash' &&
                       e.folder !== 'drafts' &&
                       e.folder !== 'sent'
@@ -2068,7 +2117,7 @@ export function JmapWebmailClient({
                       type="button"
                       onClick={() => {
                         setActiveFolder('inbox');
-                        setSelectedAliasFilter(isSelected ? null : grp.group_email);
+                        setSelectedAliasFilter(isSelected ? null : cleanGroupEmail);
                         setSelectedEmailId(null);
                         if (isMobileDrawer) setIsMobileDrawerOpen(false);
                       }}
@@ -2086,8 +2135,8 @@ export function JmapWebmailClient({
                             isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
                           )}
                         />
-                        <span className="font-mono text-[11px] truncate" title={grp.group_email}>
-                          {grp.group_email}
+                        <span className="font-mono text-[11px] truncate" title={cleanGroupEmail}>
+                          {cleanGroupEmail}
                         </span>
                       </div>
                       {count > 0 && (
@@ -2721,25 +2770,6 @@ export function JmapWebmailClient({
               )}
             </span>
 
-            <select
-              aria-label="Messages per page"
-              value={pageSize}
-              onChange={(e) => {
-                const next = parseInt(e.target.value, 10) || 25;
-                setPageSize(next);
-                if (typeof window !== 'undefined') {
-                  localStorage.setItem('revlet_setting_pagesize', String(next));
-                }
-              }}
-              className="hidden sm:inline-block h-6 rounded border border-slate-300 bg-white px-1.5 text-[11px] font-medium text-slate-700 focus:outline-none focus:border-slate-500 cursor-pointer"
-              title="Messages per page"
-            >
-              <option value={15}>15 / pg</option>
-              <option value={25}>25 / pg</option>
-              <option value={50}>50 / pg</option>
-              <option value={100}>100 / pg</option>
-            </select>
-
             <div className="flex items-center gap-1.5 pl-2 border-l border-slate-300">
               <span className="font-mono text-[11px] text-slate-700 font-semibold tabular-nums">
                 Page {safePage} of {totalPages}
@@ -2805,7 +2835,7 @@ export function JmapWebmailClient({
                 <p className="text-xs font-semibold text-zinc-700">No messages in {folderTitle}</p>
                 <p className="text-[11px] text-zinc-400 max-w-xs leading-relaxed">
                   {selectedAliasFilter
-                    ? `No emails found for alias ${selectedAliasFilter}`
+                    ? `No emails found for ${groupEmailSet.has(selectedAliasFilter.toLowerCase()) ? 'group' : 'alias'} ${selectedAliasFilter}`
                     : 'Your mailbox is fully synchronized with Stalwart JMAP.'}
                 </p>
               </div>
@@ -3013,12 +3043,12 @@ export function JmapWebmailClient({
                         </div>
                       )}
 
-                      {/* Quiet Target Alias Indicator */}
+                      {/* Quiet Target Alias / Group Indicator */}
                       {(() => {
                         const primaryLower = activeMailbox?.primary_email.toLowerCase();
 
                         if (activeFolder === 'sent' || email.folder === 'sent') {
-                          // For sent emails: show sender address only if sent via an alias (not primary email)
+                          // For sent emails: show sender alias if sent via an alias, or group recipient if sent to a group
                           const fromEmail = email.from?.email?.toLowerCase();
                           if (fromEmail && fromEmail !== primaryLower) {
                             return (
@@ -3028,16 +3058,36 @@ export function JmapWebmailClient({
                               </div>
                             );
                           }
+                          const sentGroup = [
+                            ...(email.to || []).map((t) => (t.email || '').trim().toLowerCase()),
+                            ...(email.cc || []).map((c) => (c.email || '').trim().toLowerCase()),
+                          ].find((addr) => groupEmailSet.has(addr));
+                          if (sentGroup) {
+                            return (
+                              <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-indigo-600">
+                                <Users className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                                <span>{sentGroup}</span>
+                              </div>
+                            );
+                          }
                           return null;
                         }
 
-                        // For incoming emails: show alias if delivered to an alias (not primary email)
-                        const delivered = email.deliveredTo?.toLowerCase();
-                        if (delivered && delivered !== primaryLower) {
+                        // For incoming emails: show group or alias badge when received via a group/alias
+                        const match = resolveEmailAliasOrGroup(email);
+                        if (match?.kind === 'group') {
+                          return (
+                            <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-indigo-600">
+                              <Users className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                              <span>{match.address}</span>
+                            </div>
+                          );
+                        }
+                        if (match?.kind === 'alias') {
                           return (
                             <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-slate-500">
                               <AtSign className="w-2.5 h-2.5 text-slate-500 shrink-0" />
-                              <span>{email.deliveredTo}</span>
+                              <span>{match.address}</span>
                             </div>
                           );
                         }
@@ -3854,6 +3904,27 @@ export function JmapWebmailClient({
                                           .join(", ")}
                                     {toList.length > 3 && ` +${toList.length - 3} more`}
                                   </span>
+                                  {(() => {
+                                    const match = resolveEmailAliasOrGroup(threadMsg);
+                                    if (!match) return null;
+                                    return match.kind === 'group' ? (
+                                      <span
+                                        className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded"
+                                        title={`Delivered via group ${match.address}`}
+                                      >
+                                        <Users className="w-3 h-3 text-indigo-600 shrink-0" />
+                                        <span>{match.address}</span>
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded"
+                                        title={`Delivered via alias ${match.address}`}
+                                      >
+                                        <AtSign className="w-3 h-3 text-slate-500 shrink-0" />
+                                        <span>{match.address}</span>
+                                      </span>
+                                    );
+                                  })()}
                                   {threadMsg.id === selectedEmail.id && (
                                     <button
                                       type="button"
