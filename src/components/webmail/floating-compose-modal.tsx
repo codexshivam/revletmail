@@ -34,7 +34,6 @@ import {
   Trash2,
   Save,
   Check,
-  Sparkles,
   Clock,
   Calendar,
   ChevronDown,
@@ -1341,7 +1340,7 @@ export function FloatingComposeModal() {
                     className="h-8 px-2.5 text-xs border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 gap-1"
                     title="Insert dynamic template"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                    <FileText className="w-3.5 h-3.5 text-slate-600" />
                     <span className="hidden sm:inline">Snippets</span>
                   </Button>
                 </DropdownMenuTrigger>
@@ -1360,7 +1359,7 @@ export function FloatingComposeModal() {
                         onClick={() => handleApplySnippet(tmpl.body)}
                         className="cursor-pointer"
                       >
-                        <FileText className="w-3.5 h-3.5 mr-2 text-purple-500 shrink-0" />
+                        <FileText className="w-3.5 h-3.5 mr-2 text-slate-500 shrink-0" />
                         <span className="truncate">{tmpl.title}</span>
                       </DropdownMenuItem>
                     ))

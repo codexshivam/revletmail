@@ -29,7 +29,6 @@ import {
   ChevronDown,
   ChevronLeft,
   FileText,
-  Sparkles,
   Edit3,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -561,38 +560,6 @@ export function GmailSettingsModal({
                   </label>
                 </div>
               </div>
-
-              {/* Keyboard Shortcuts */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start pt-5">
-                <div className="font-semibold text-slate-900 pt-0.5">Keyboard shortcuts:</div>
-                <div className="sm:col-span-2 space-y-1.5">
-                  <div className="flex items-center gap-6">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="keyboardShortcuts"
-                        checked={keyboardShortcuts}
-                        onChange={() => setKeyboardShortcuts(true)}
-                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
-                      />
-                      <span className="font-medium text-slate-800">Keyboard shortcuts on</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="keyboardShortcuts"
-                        checked={!keyboardShortcuts}
-                        onChange={() => setKeyboardShortcuts(false)}
-                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
-                      />
-                      <span className="font-medium text-slate-800">Keyboard shortcuts off</span>
-                    </label>
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    Press <kbd className="px-1 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px]">?</kbd> in webmail to view available shortcuts (c to compose, / to search, j/k to navigate).
-                  </p>
-                </div>
-              </div>
             </div>
           )}
 
@@ -715,7 +682,7 @@ export function GmailSettingsModal({
               {/* Snippet Editor Card */}
               <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80 space-y-3.5">
                 <div className="font-semibold text-slate-800 text-xs flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                  <FileText className="w-3.5 h-3.5 text-slate-600" />
                   <span>{editingSnippetId ? 'Edit Snippet' : 'Create New Snippet'}</span>
                 </div>
 
@@ -737,21 +704,21 @@ export function GmailSettingsModal({
                       <button
                         type="button"
                         onClick={() => setSnippetBody((prev) => `${prev}{{first_name}}`)}
-                        className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 hover:bg-purple-100 font-mono text-[10px] border border-purple-200 cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
                       >
                         {"{{first_name}}"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setSnippetBody((prev) => `${prev}{{my_name}}`)}
-                        className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 hover:bg-purple-100 font-mono text-[10px] border border-purple-200 cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
                       >
                         {"{{my_name}}"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setSnippetBody((prev) => `${prev}{{date}}`)}
-                        className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 hover:bg-purple-100 font-mono text-[10px] border border-purple-200 cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
                       >
                         {"{{date}}"}
                       </button>
@@ -810,7 +777,7 @@ export function GmailSettingsModal({
                       >
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="font-semibold text-slate-900 text-xs flex items-center gap-2">
-                            <FileText className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                            <FileText className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                             <span className="truncate">{snip.title}</span>
                           </div>
                           <p className="text-[11px] text-slate-500 font-mono line-clamp-2 whitespace-pre-wrap">
