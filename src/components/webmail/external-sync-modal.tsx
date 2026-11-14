@@ -77,7 +77,7 @@ export function ExternalSyncModal({ isOpen, onClose, userEmail }: ExternalSyncMo
           <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2.5">
             <h4 className="font-semibold text-zinc-800 text-xs flex items-center space-x-1.5">
               <Server className="w-3.5 h-3.5 text-zinc-500" />
-              <span>Native Stalwart Sync Endpoints</span>
+              <span>Calendar &amp; Contacts Sync</span>
             </h4>
 
             {/* CalDAV URL */}
@@ -204,7 +204,7 @@ export function ExternalSyncModal({ isOpen, onClose, userEmail }: ExternalSyncMo
                     Enter your email (<code className="font-mono">{displayEmail}</code>) and password.
                   </li>
                   <li>
-                    DAVx⁵ will auto-detect your Stalwart calendars and address books. Tap <strong>Create Account</strong> to sync with Google Calendar or your default Android apps.
+                    DAVx⁵ will auto-detect your RevletMail calendars and address books. Tap <strong>Create Account</strong> to sync with Google Calendar or your default Android apps.
                   </li>
                 </ol>
               </TabsContent>
@@ -228,7 +228,7 @@ export function ExternalSyncModal({ isOpen, onClose, userEmail }: ExternalSyncMo
                     </code>
                   </li>
                   <li>
-                    Click <strong>Find Calendars</strong>, enter your password, and select your Stalwart calendars to activate sync.
+                    Click <strong>Find Calendars</strong>, enter your password, and select your RevletMail calendars to activate sync.
                   </li>
                 </ol>
               </TabsContent>

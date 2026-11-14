@@ -32,6 +32,7 @@ import {
   Edit3,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { sanitizeUserError } from '@/lib/sanitize-error';
 
 interface GmailSettingsModalProps {
   isOpen: boolean;
@@ -325,7 +326,7 @@ export function GmailSettingsModal({
     } catch (err: any) {
       toast({
         title: 'Error saving settings',
-        description: err?.message || 'Could not save signature to mail server.',
+        description: sanitizeUserError(err, 'Could not save your preferences right now.'),
         variant: 'destructive',
       });
     } finally {
@@ -362,7 +363,7 @@ export function GmailSettingsModal({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Failed to update password.');
+        throw new Error(sanitizeUserError(data.error, 'Failed to update password.'));
       }
       setPasswordSuccess('Your password has been successfully updated.');
       setCurrentPassword('');
@@ -376,7 +377,7 @@ export function GmailSettingsModal({
         window.dispatchEvent(new Event('revlet_settings_updated'));
       }
     } catch (err: any) {
-      setPasswordError(err.message || 'Failed to update password.');
+      setPasswordError(sanitizeUserError(err, 'Failed to update password.'));
     } finally {
       setIsUpdatingPassword(false);
     }
@@ -979,12 +980,12 @@ export function GmailSettingsModal({
                 </div>
               </div>
 
-              {/* Sieve Filtering Rules Section */}
+              {/* Filter Rules Section */}
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
                 <div>
-                  <h4 className="font-bold text-slate-900 text-xs">Visual Sieve Rules</h4>
+                  <h4 className="font-bold text-slate-900 text-xs">Email Filter Rules</h4>
                   <p className="text-[11px] text-slate-500">
-                    Configure server-side Sieve rules to automatically filter, label, or route incoming mail.
+                    Configure automatic rules to filter, star, or organize incoming mail.
                   </p>
                 </div>
                 {onOpenRules && (
@@ -999,7 +1000,7 @@ export function GmailSettingsModal({
                     className="h-8 text-xs font-semibold border-slate-300 text-slate-800 hover:bg-slate-100 gap-1.5"
                   >
                     <Sliders className="w-3.5 h-3.5 text-slate-700" />
-                    <span>Open Sieve Rule Builder</span>
+                    <span>Open Filter Rule Builder</span>
                   </Button>
                 )}
               </div>

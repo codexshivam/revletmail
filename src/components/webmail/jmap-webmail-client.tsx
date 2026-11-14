@@ -79,6 +79,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
+import { sanitizeUserError } from '@/lib/sanitize-error';
 import { FloatingComposeModal } from './floating-compose-modal';
 import { GmailSettingsModal } from './gmail-settings-modal';
 import { CommandPalette } from './command-palette';
@@ -175,7 +176,7 @@ export function JmapWebmailClient({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Failed to update password.');
+        throw new Error(sanitizeUserError(data.error, 'Failed to update password.'));
       }
       setProfilePassSuccess('Your mailbox password has been successfully updated.');
       setProfileCurrentPass('');
@@ -186,7 +187,7 @@ export function JmapWebmailClient({
         description: 'Your mailbox password has been successfully updated.',
       });
     } catch (err: any) {
-      setProfilePassError(err.message || 'Failed to update password.');
+      setProfilePassError(sanitizeUserError(err, 'Failed to update password.'));
     } finally {
       setIsUpdatingProfilePass(false);
     }
@@ -302,7 +303,7 @@ export function JmapWebmailClient({
             unsnoozeEmails(ids);
             toast({ title: 'Snooze undone' });
           }}
-          className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          className="px-2 py-1 rounded text-blue-400 hover:text-blue-300 hover:bg-slate-800 text-xs font-semibold transition-colors"
         >
           Undo
         </button>
@@ -2894,7 +2895,7 @@ export function JmapWebmailClient({
                 <p className="text-[11px] text-zinc-400 max-w-xs leading-relaxed">
                   {selectedAliasFilter
                     ? `No emails found for ${groupEmailSet.has(selectedAliasFilter.toLowerCase()) ? 'group' : 'alias'} ${selectedAliasFilter}`
-                    : 'Your mailbox is fully synchronized with Stalwart JMAP.'}
+                    : 'Your mailbox is up to date.'}
                 </p>
               </div>
             ) : (

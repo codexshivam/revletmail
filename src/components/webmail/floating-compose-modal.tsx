@@ -695,8 +695,8 @@ export function FloatingComposeModal() {
       action: (
         <Button
           size="sm"
-          variant="outline"
-          className="h-7 text-xs bg-white text-zinc-900 border-zinc-300 font-semibold shadow-xs hover:bg-zinc-100"
+          variant="ghost"
+          className="h-7 px-2.5 text-xs text-blue-400 font-semibold hover:bg-slate-800 hover:text-blue-300"
           onClick={() => {
             isCancelled = true;
             clearTimeout(timer);

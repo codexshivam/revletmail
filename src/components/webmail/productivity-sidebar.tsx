@@ -285,7 +285,7 @@ export function ProductivitySidebar({ selectedEmail, allEmails }: ProductivitySi
                         className="w-full h-7 text-xs gap-1 text-purple-700 border-purple-200 bg-white hover:bg-purple-50"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
-                        <span>Add to Stalwart Contacts</span>
+                        <span>Add to Contacts</span>
                       </Button>
                     </div>
                   )}

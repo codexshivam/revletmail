@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
+import { sanitizeUserError } from '@/lib/sanitize-error';
 import {
   Domain,
   EmailAlias,
@@ -1898,8 +1899,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           if (!res.ok || !data.ok) {
             return {
               ok: false,
-              smtpMessage:
-                data.error || 'Failed to submit message to Stalwart Mail Server.',
+              smtpMessage: sanitizeUserError(
+                data.error,
+                'Unable to send message right now. Please try again.'
+              ),
             };
           }
           if (data.emailId) serverEmailId = data.emailId;
@@ -1916,8 +1919,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         } catch (err: any) {
           return {
             ok: false,
-            smtpMessage:
-              err?.message || 'Network error while connecting to mail server.',
+            smtpMessage: sanitizeUserError(
+              err,
+              'Unable to reach mail service. Please check your connection and try again.'
+            ),
           };
         }
       } else if (targetDraftId) {

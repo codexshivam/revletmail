@@ -124,7 +124,7 @@ export function CommandPalette({
           </CommandItem>
           <CommandItem onSelect={handleRules} className="cursor-pointer">
             <Sliders className="mr-2 h-4 w-4 text-purple-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Visual Sieve Filter Rules</span>
+            <span>Email Filter Rules</span>
           </CommandItem>
           <CommandItem onSelect={handleShortcuts} className="cursor-pointer">
             <Keyboard className="mr-2 h-4 w-4 text-amber-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
