@@ -27,7 +27,7 @@ interface SieveRuleBuilderModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialCriteria?: {
-    field: 'from' | 'subject' | 'to';
+    field: 'from' | 'subject' | 'to' | 'body';
     value: string;
   };
 }

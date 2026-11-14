@@ -363,10 +363,7 @@ export function JmapWebmailClient({
     if (filterSubject.trim()) parts.push(`subject:${quoteFilterValue(filterSubject)}`);
     if (filterHasWords.trim()) parts.push(filterHasWords.trim());
     if (filterDoesntHave.trim()) {
-      filterDoesntHave
-        .trim()
-        .split(/\s+/)
-        .forEach((w) => parts.push(`-${w}`));
+      tokenizeSearchQuery(filterDoesntHave.trim()).forEach((w) => parts.push(`-${w}`));
     }
     if (filterSizeVal.trim()) {
       const op = filterSizeOp === 'greater' ? '>' : '<';
@@ -421,12 +418,12 @@ export function JmapWebmailClient({
   };
 
   const [ruleInitialCriteria, setRuleInitialCriteria] = useState<{
-    field: 'from' | 'subject' | 'to';
+    field: 'from' | 'subject' | 'to' | 'body';
     value: string;
   } | undefined>(undefined);
 
   const handleCreateFilterRule = () => {
-    let field: 'from' | 'subject' | 'to' = 'from';
+    let field: 'from' | 'subject' | 'to' | 'body' = 'from';
     let value = '';
     if (filterFrom.trim()) {
       field = 'from';
@@ -437,6 +434,9 @@ export function JmapWebmailClient({
     } else if (filterTo.trim()) {
       field = 'to';
       value = filterTo.trim();
+    } else if (filterHasWords.trim()) {
+      field = 'body';
+      value = filterHasWords.trim();
     }
     setRuleInitialCriteria(value ? { field, value } : undefined);
     setIsSearchFilterOpen(false);
@@ -470,6 +470,11 @@ export function JmapWebmailClient({
             .replace(/<script[\s\S]*?<\/script>/gi, ' ')
             .replace(/<[^>]+>/g, ' ')
             .replace(/&nbsp;/gi, ' ')
+            .replace(/&amp;/gi, '&')
+            .replace(/&lt;/gi, '<')
+            .replace(/&gt;/gi, '>')
+            .replace(/&quot;/gi, '"')
+            .replace(/&#0?39;/gi, "'")
         : '';
       const fullText = [
         email.subject || '',
@@ -2127,7 +2132,7 @@ export function JmapWebmailClient({
                 {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery('')}
+                    onClick={handleResetFilter}
                     className="p-1 text-slate-400 hover:text-slate-700 rounded transition"
                     title="Clear search"
                   >
