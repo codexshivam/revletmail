@@ -84,7 +84,8 @@ export function FloatingComposeModal() {
   useEffect(() => {
     setQuotedText(composeState.quotedText || '');
     setShowQuotedText(false);
-  }, [composeState.replyToMessageId, composeState.quotedText, composeState.draftId]);
+    setAttachments(composeState.attachments ? [...composeState.attachments] : []);
+  }, [composeState.replyToMessageId, composeState.quotedText, composeState.draftId, composeState.attachments]);
 
   useEffect(() => {
     const loadSnippets = () => {

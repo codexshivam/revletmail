@@ -56,6 +56,7 @@ interface ComposePrefill {
   replyThreadId?: string | null;
   replyInReplyTo?: string[];
   replyReferences?: string[];
+  attachments?: JmapAttachment[];
   autoMatchedAlias?: string | null;
 }
 
@@ -194,6 +195,7 @@ interface RevletMailContextValue {
   composeState: ComposePrefill;
   openComposeNew: (defaultFromIdentityId?: string, prefillTo?: string) => void;
   openSmartReply: (email: JmapEmail, mode?: 'reply' | 'reply_all') => void;
+  openSmartForward: (email: JmapEmail) => void;
   openComposeDraft: (draftEmail: JmapEmail) => void;
   saveDraft: (draft: {
     draftId?: string | null;
@@ -2212,6 +2214,84 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         replyThreadId: email.threadId || null,
         replyInReplyTo: parentMsgId ? [parentMsgId] : [],
         replyReferences: nextRefs,
+        attachments: [],
+        autoMatchedAlias: !matchedIdentity.isPrimary ? matchedIdentity.email : null,
+      });
+    },
+    [sortedJmapIdentities]
+  );
+
+  const openSmartForward = useCallback(
+    (email: JmapEmail) => {
+      const matchedIdentity = StalwartAdminService.matchReplyFromIdentity(
+        sortedJmapIdentities,
+        email.deliveredTo,
+        email.to
+      );
+
+      const cleanSubj = (email.subject || '(No Subject)').trim();
+      const fwdSubject = /^(fwd?|fw):/i.test(cleanSubj)
+        ? cleanSubj
+        : `Fwd: ${cleanSubj}`;
+
+      const formatAddr = (a: { name?: string; email: string }) =>
+        a.name && a.name.toLowerCase() !== a.email.toLowerCase()
+          ? `${a.name} <${a.email}>`
+          : a.email;
+
+      const toLine =
+        email.to && email.to.length > 0
+          ? email.to.map(formatAddr).join(', ')
+          : email.deliveredTo || '';
+      const ccLine =
+        email.cc && email.cc.length > 0
+          ? `\nCc: ${email.cc.map(formatAddr).join(', ')}`
+          : '';
+
+      const htmlFallback = (email.bodyHtml || '')
+        .replace(/<style[\s\S]*?<\/style>/gi, '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .trim();
+      const fullOriginalBody = (email.bodyText || '').trim() || htmlFallback || email.snippet || '';
+
+      const rawSig =
+        matchedIdentity?.htmlSignature ||
+        (matchedIdentity?.email && typeof window !== 'undefined'
+          ? localStorage.getItem(`revlet_signature_${matchedIdentity.email.toLowerCase()}`)
+          : null) ||
+        '';
+      const cleanSig = rawSig ? rawSig.replace(/<[^>]+>/g, ' ').trim() : '';
+      const sigPrefix = cleanSig ? `\n\n--\n${cleanSig}` : '';
+
+      const forwardedBlock =
+        `\n\n---------- Forwarded message ---------\n` +
+        `From: ${formatAddr(email.from)}\n` +
+        `Date: ${new Date(email.receivedAt).toLocaleString()}\n` +
+        `Subject: ${cleanSubj}\n` +
+        `To: ${toLine}${ccLine}\n\n` +
+        `${fullOriginalBody}`;
+
+      setComposeState({
+        isOpen: true,
+        draftId: null,
+        fromIdentityId: matchedIdentity.id,
+        to: [],
+        cc: [],
+        bcc: [],
+        subject: fwdSubject,
+        bodyText: `${sigPrefix}${forwardedBlock}`,
+        quotedText: '',
+        replyToMessageId: undefined,
+        replyThreadId: null,
+        replyInReplyTo: [],
+        replyReferences: [],
+        attachments: email.attachments ? [...email.attachments] : [],
         autoMatchedAlias: !matchedIdentity.isPrimary ? matchedIdentity.email : null,
       });
     },
@@ -2529,6 +2609,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       composeState,
       openComposeNew,
       openSmartReply,
+      openSmartForward,
       openComposeDraft,
       saveDraft,
       discardDraft,
@@ -2605,6 +2686,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       composeState,
       openComposeNew,
       openSmartReply,
+      openSmartForward,
       openComposeDraft,
       saveDraft,
       discardDraft,

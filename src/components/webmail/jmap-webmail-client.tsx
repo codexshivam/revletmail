@@ -113,6 +113,7 @@ export function JmapWebmailClient({
     permanentlyDeleteEmails,
     openComposeNew,
     openSmartReply,
+    openSmartForward,
     openComposeDraft,
     discardDraft,
     sendOutboundEmail,
@@ -751,6 +752,15 @@ export function JmapWebmailClient({
         }
         return;
       }
+
+      // 'f' -> Forward active email
+      if (e.key === 'f') {
+        e.preventDefault();
+        if (selectedEmail && selectedEmail.folder !== 'drafts') {
+          openSmartForward(selectedEmail);
+        }
+        return;
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -762,6 +772,7 @@ export function JmapWebmailClient({
     checkedIds,
     openComposeNew,
     openSmartReply,
+    openSmartForward,
     moveEmailToFolder,
     toggleEmailStar,
     permanentlyDeleteEmails,
@@ -2333,13 +2344,7 @@ export function JmapWebmailClient({
                         {/* Forward */}
                         <button
                           type="button"
-                          onClick={() => {
-                            openComposeNew(undefined, '');
-                            updateComposeState({
-                              subject: `Fwd: ${selectedEmail.subject}`,
-                              bodyText: `\n\n---------- Forwarded message ---------\nFrom: ${selectedEmail.from.name || selectedEmail.from.email} <${selectedEmail.from.email}>\nDate: ${new Date(selectedEmail.receivedAt).toLocaleString()}\nSubject: ${selectedEmail.subject}\nTo: ${selectedEmail.deliveredTo}\n\n${selectedEmail.snippet}`,
-                            });
-                          }}
+                          onClick={() => openSmartForward(latestThreadMessage || selectedEmail)}
                           className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 hover:text-slate-950 flex items-center gap-1.5 transition-colors shadow-2xs"
                           title="Forward"
                         >
@@ -2836,6 +2841,14 @@ export function JmapWebmailClient({
                               >
                                 <ReplyAll className="w-3 h-3" />
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => openSmartForward(threadMsg)}
+                                title="Forward"
+                                className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                              >
+                                <Forward className="w-3 h-3" />
+                              </button>
                             </div>
                           </div>
 
@@ -3051,13 +3064,7 @@ export function JmapWebmailClient({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      openComposeNew(undefined, '');
-                      updateComposeState({
-                        subject: `Fwd: ${selectedEmail.subject}`,
-                        bodyText: `\n\n---------- Forwarded message ---------\nFrom: ${selectedEmail.from.name || selectedEmail.from.email} <${selectedEmail.from.email}>\nDate: ${new Date(selectedEmail.receivedAt).toLocaleString()}\nSubject: ${selectedEmail.subject}\nTo: ${selectedEmail.deliveredTo}\n\n${selectedEmail.snippet}`,
-                      });
-                    }}
+                    onClick={() => openSmartForward(latestThreadMessage || selectedEmail)}
                     className="flex-1 flex items-center justify-center gap-1.5 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 shadow-2xs transition-colors"
                   >
                     <Forward className="w-3.5 h-3.5" />
