@@ -591,16 +591,10 @@ export function JmapWebmailClient({
     return null;
   };
 
-  // Filtered emails based on active folder, alias selection, search query, active rules, and blocked senders
+  // Filtered emails based on active folder, alias selection, search query, and blocked senders
   const filteredEmails = useMemo(() => {
-    // Read real user-defined rules and blocked senders from persistent storage
-    let userRules: any[] = [];
     let blockedSendersList: string[] = [];
     if (typeof window !== 'undefined') {
-      try {
-        const rRaw = localStorage.getItem('revletmail_sieve_rules');
-        if (rRaw) userRules = JSON.parse(rRaw);
-      } catch {}
       try {
         const bRaw = localStorage.getItem('revlet_blocked_senders');
         if (bRaw) blockedSendersList = JSON.parse(bRaw);
@@ -616,25 +610,6 @@ export function JmapWebmailClient({
       // 1. Blocked sender check
       if (Array.isArray(blockedSendersList) && blockedSendersList.includes(email.from.email.toLowerCase())) {
         if (activeFolder === 'inbox' && !searchScope) return false;
-      }
-
-      // 2. Active filter rules check
-      if (Array.isArray(userRules)) {
-        for (const rule of userRules) {
-          if (!rule.is_active) continue;
-          let fieldVal = '';
-          if (rule.conditionField === 'from') fieldVal = `${email.from.name || ''} ${email.from.email || ''}`;
-          else if (rule.conditionField === 'subject') fieldVal = email.subject || '';
-          else if (rule.conditionField === 'to') fieldVal = `${email.deliveredTo || ''} ${(email.to || []).map((t: any) => t.email).join(' ')}`;
-          else if (rule.conditionField === 'body') fieldVal = searchableTextById.get(email.id) || email.bodyText || email.snippet || '';
-          const matchVal = (rule.conditionValue || '').toLowerCase();
-          const fLower = fieldVal.toLowerCase();
-          const isMatch = rule.conditionOperator === 'is' ? fLower === matchVal : rule.conditionOperator === 'starts_with' ? fLower.startsWith(matchVal) : fLower.includes(matchVal);
-          if (isMatch && rule.action === 'apply_folder' && rule.actionTarget) {
-            if (activeFolder === 'inbox' && !searchScope && rule.actionTarget !== 'inbox') return false;
-            if (!searchScope && activeFolder === rule.actionTarget) return true;
-          }
-        }
       }
 
       // Folder / Starred / Search Scope filter
@@ -1118,6 +1093,89 @@ export function JmapWebmailClient({
     }
     return selectedEmail;
   }, [activeThreadEmails, selectedEmail]);
+
+  // Execute active Sieve filter rules against Inbox emails and persist actions to Stalwart JMAP
+  const appliedSieveKeysRef = React.useRef<Set<string>>(new Set());
+
+  const runSieveRulesOnInbox = React.useCallback(
+    (forceReset = false) => {
+      if (typeof window === 'undefined') return;
+      if (forceReset) {
+        appliedSieveKeysRef.current.clear();
+      }
+      let userRules: any[] = [];
+      try {
+        const rRaw = localStorage.getItem('revletmail_sieve_rules');
+        if (rRaw) userRules = JSON.parse(rRaw);
+      } catch {
+        return;
+      }
+      if (!Array.isArray(userRules) || userRules.length === 0) return;
+
+      const activeRules = userRules.filter((r) => r && r.is_active && (r.conditionValue || '').trim());
+      if (activeRules.length === 0) return;
+
+      const matchValue = (candidates: string[], operator: string, target: string) => {
+        const needle = target.trim().toLowerCase();
+        if (!needle) return false;
+        return candidates.some((raw) => {
+          const hay = (raw || '').trim().toLowerCase();
+          if (!hay) return false;
+          if (operator === 'is') return hay === needle;
+          if (operator === 'starts_with') return hay.startsWith(needle);
+          return hay.includes(needle);
+        });
+      };
+
+      const inboxEmails = activeMailboxEmails.filter((e) => e.folder === 'inbox');
+      for (const email of inboxEmails) {
+        for (const rule of activeRules) {
+          const execKey = `${email.id}::${rule.id}::${rule.action}::${rule.actionTarget || ''}`;
+          if (appliedSieveKeysRef.current.has(execKey)) continue;
+
+          let candidates: string[] = [];
+          if (rule.conditionField === 'from') {
+            candidates = [email.from?.email || '', email.from?.name || ''];
+          } else if (rule.conditionField === 'subject') {
+            candidates = [email.subject || ''];
+          } else if (rule.conditionField === 'to') {
+            candidates = [
+              email.deliveredTo || '',
+              ...(email.to || []).flatMap((t) => [t.email || '', t.name || '']),
+              ...(email.cc || []).flatMap((c) => [c.email || '', c.name || '']),
+            ];
+          } else if (rule.conditionField === 'body') {
+            candidates = [searchableTextById.get(email.id) || email.bodyText || email.snippet || ''];
+          }
+
+          if (!matchValue(candidates, rule.conditionOperator, rule.conditionValue)) {
+            continue;
+          }
+
+          appliedSieveKeysRef.current.add(execKey);
+
+          if (rule.action === 'apply_folder' && rule.actionTarget && rule.actionTarget !== 'inbox') {
+            moveEmailToFolder(email.id, rule.actionTarget as JmapFolderRole);
+          } else if (rule.action === 'star' && !email.isFlagged) {
+            toggleEmailStar(email.id);
+          } else if (rule.action === 'mark_read' && email.isUnread) {
+            toggleEmailRead(email.id, true);
+          }
+        }
+      }
+    },
+    [activeMailboxEmails, searchableTextById, moveEmailToFolder, toggleEmailStar, toggleEmailRead]
+  );
+
+  useEffect(() => {
+    runSieveRulesOnInbox(false);
+  }, [runSieveRulesOnInbox, settingsVersion]);
+
+  useEffect(() => {
+    const handleRunNow = () => runSieveRulesOnInbox(true);
+    window.addEventListener('revlet_sieve_run_now', handleRunNow);
+    return () => window.removeEventListener('revlet_sieve_run_now', handleRunNow);
+  }, [runSieveRulesOnInbox]);
 
   const activeThreadIds = useMemo(() => {
     if (activeThreadEmails.length > 0) return activeThreadEmails.map((m) => m.id);

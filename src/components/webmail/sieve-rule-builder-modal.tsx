@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { VisualSieveRule, JmapFolderRole } from '@/types/schema';
-import { Sliders, Plus, Trash2, ArrowRight, X, Filter, ChevronLeft } from 'lucide-react';
+import { Sliders, Plus, Trash2, ArrowRight, X, Filter, ChevronLeft, Edit3, Play } from 'lucide-react';
 
 interface SieveRuleBuilderModalProps {
   isOpen: boolean;
@@ -40,17 +40,18 @@ export function SieveRuleBuilderModal({
   const { toast } = useToast();
   const [rules, setRules] = useState<VisualSieveRule[]>([]);
   const [isCreating, setIsCreating] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
 
-  // New Rule Form State
+  // New / Edit Rule Form State
   const [name, setName] = useState('');
   const [conditionField, setConditionField] = useState<'from' | 'subject' | 'to' | 'body'>('from');
   const [conditionOperator, setConditionOperator] = useState<'contains' | 'is' | 'starts_with'>('contains');
   const [conditionValue, setConditionValue] = useState('');
   const [action, setAction] = useState<'apply_folder' | 'mark_read' | 'star'>('apply_folder');
   const [actionTarget, setActionTarget] = useState<string>('archive');
+  const [applyToExisting, setApplyToExisting] = useState(true);
 
-  // Load real rules from localStorage on mount
-  useEffect(() => {
+  const loadRulesFromStorage = () => {
     try {
       const stored = localStorage.getItem('revletmail_sieve_rules');
       if (stored) {
@@ -62,11 +63,19 @@ export function SieveRuleBuilderModal({
     } catch {
       // ignore
     }
-  }, []);
+  };
+
+  // Load real rules from localStorage on mount and when opened
+  useEffect(() => {
+    if (isOpen) {
+      loadRulesFromStorage();
+    }
+  }, [isOpen]);
 
   // When opened with initialCriteria (e.g. from search filter "Create filter" button)
   useEffect(() => {
     if (isOpen && initialCriteria && initialCriteria.value) {
+      setEditingRuleId(null);
       setConditionField(initialCriteria.field);
       setConditionValue(initialCriteria.value);
       setName(`Filter for ${initialCriteria.value}`);
@@ -74,23 +83,56 @@ export function SieveRuleBuilderModal({
     }
   }, [isOpen, initialCriteria]);
 
-  const saveRules = (newRules: VisualSieveRule[]) => {
+  const saveRules = (newRules: VisualSieveRule[], triggerApply = false) => {
     setRules(newRules);
     try {
       localStorage.setItem('revletmail_sieve_rules', JSON.stringify(newRules));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('revlet_settings_updated'));
+        if (triggerApply) {
+          window.dispatchEvent(new Event('revlet_sieve_run_now'));
+        }
+      }
     } catch {
       // ignore
     }
   };
 
+  const resetForm = () => {
+    setIsCreating(false);
+    setEditingRuleId(null);
+    setName('');
+    setConditionField('from');
+    setConditionOperator('contains');
+    setConditionValue('');
+    setAction('apply_folder');
+    setActionTarget('archive');
+    setApplyToExisting(true);
+  };
+
   const handleToggleRule = (id: string, active: boolean) => {
     const updated = rules.map((r) => (r.id === id ? { ...r, is_active: active } : r));
-    saveRules(updated);
+    saveRules(updated, active);
+  };
+
+  const handleEditRule = (rule: VisualSieveRule) => {
+    setEditingRuleId(rule.id);
+    setName(rule.name);
+    setConditionField(rule.conditionField);
+    setConditionOperator(rule.conditionOperator);
+    setConditionValue(rule.conditionValue);
+    setAction(rule.action === 'forward' ? 'apply_folder' : rule.action);
+    setActionTarget((rule.actionTarget as string) || 'archive');
+    setApplyToExisting(true);
+    setIsCreating(true);
   };
 
   const handleDeleteRule = (id: string) => {
     const updated = rules.filter((r) => r.id !== id);
     saveRules(updated);
+    if (editingRuleId === id) {
+      resetForm();
+    }
     toast({ title: 'Rule deleted' });
   };
 
@@ -102,6 +144,29 @@ export function SieveRuleBuilderModal({
         description: 'Please provide both a rule name and a condition value.',
         variant: 'destructive',
       });
+      return;
+    }
+
+    if (editingRuleId) {
+      const updated = rules.map((r) =>
+        r.id === editingRuleId
+          ? {
+              ...r,
+              name: name.trim(),
+              conditionField,
+              conditionOperator,
+              conditionValue: conditionValue.trim(),
+              action,
+              actionTarget: action === 'apply_folder' ? actionTarget : undefined,
+            }
+          : r
+      );
+      saveRules(updated, applyToExisting);
+      toast({
+        title: 'Filter rule updated',
+        description: `Rule "${name.trim()}" saved${applyToExisting ? ' and applied to matching Inbox mail' : ''}.`,
+      });
+      resetForm();
       return;
     }
 
@@ -117,13 +182,11 @@ export function SieveRuleBuilderModal({
     };
 
     const updated = [...rules, newRule];
-    saveRules(updated);
-    setIsCreating(false);
-    setName('');
-    setConditionValue('');
+    saveRules(updated, applyToExisting);
+    resetForm();
     toast({
       title: 'Filter rule created',
-      description: `Rule "${newRule.name}" is now active.`,
+      description: `Rule "${newRule.name}" is now active${applyToExisting ? ' and applied to matching Inbox mail' : ''}.`,
     });
   };
 
@@ -167,35 +230,62 @@ export function SieveRuleBuilderModal({
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {/* Rules List Header */}
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
               Configured Rules ({rules.length})
             </h4>
-            {!isCreating && (
-              <Button
-                size="sm"
-                onClick={() => setIsCreating(true)}
-                className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium gap-1.5 shadow-2xs"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Create Rule
-              </Button>
-            )}
+            <div className="flex items-center gap-2">
+              {rules.some((r) => r.is_active) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new Event('revlet_sieve_run_now'));
+                    }
+                    toast({
+                      title: 'Filters applied',
+                      description: 'Evaluated active rules against Inbox messages.',
+                    });
+                  }}
+                  className="h-8 text-xs font-medium border-slate-300 text-slate-700 hover:bg-slate-100 gap-1.5"
+                >
+                  <Play className="w-3 h-3 text-emerald-600" />
+                  Run on Inbox
+                </Button>
+              )}
+              {!isCreating && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    resetForm();
+                    setIsCreating(true);
+                  }}
+                  className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium gap-1.5 shadow-2xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Create Rule
+                </Button>
+              )}
+            </div>
           </div>
 
-          {/* New Rule Inline Form */}
+          {/* New / Edit Rule Inline Form */}
           {isCreating && (
             <form
               onSubmit={handleCreateRule}
               className="p-5 border border-blue-200 bg-blue-50/40 rounded-xl space-y-4 animate-in fade-in"
             >
               <div className="flex items-center justify-between border-b border-blue-100 pb-2.5">
-                <span className="text-xs font-bold text-blue-900">New Email Filter</span>
+                <span className="text-xs font-bold text-blue-900">
+                  {editingRuleId ? 'Edit Email Filter' : 'New Email Filter'}
+                </span>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setIsCreating(false)}
+                  onClick={resetForm}
                   className="h-6 px-2 text-xs text-slate-500 hover:text-slate-800"
                 >
                   Cancel
@@ -225,7 +315,8 @@ export function SieveRuleBuilderModal({
                     <SelectContent>
                       <SelectItem value="from">Sender (From)</SelectItem>
                       <SelectItem value="subject">Subject Line</SelectItem>
-                      <SelectItem value="to">Recipient (To)</SelectItem>
+                      <SelectItem value="to">Recipient (To / Cc)</SelectItem>
+                      <SelectItem value="body">Message Body</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -296,13 +387,22 @@ export function SieveRuleBuilderModal({
                 )}
               </div>
 
-              <div className="flex justify-end pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={applyToExisting}
+                    onChange={(e) => setApplyToExisting(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <span>Also apply filter to matching conversations in Inbox</span>
+                </label>
                 <Button
                   size="sm"
                   type="submit"
                   className="h-8 px-4 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
                 >
-                  Save & Apply Rule
+                  {editingRuleId ? 'Update & Apply Rule' : 'Save & Apply Rule'}
                 </Button>
               </div>
             </form>
@@ -340,11 +440,20 @@ export function SieveRuleBuilderModal({
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-3">
+                  <div className="flex items-center space-x-2">
                     <Switch
                       checked={rule.is_active}
                       onCheckedChange={(checked) => handleToggleRule(rule.id, checked)}
                     />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleEditRule(rule)}
+                      className="h-7 w-7 p-0 text-slate-400 hover:text-blue-600 hover:bg-blue-50"
+                      title="Edit rule"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </Button>
                     <Button
                       size="sm"
                       variant="ghost"
