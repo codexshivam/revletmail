@@ -106,6 +106,7 @@ export function JmapWebmailClient({
     setIsUnifiedInbox,
     snoozeEmail,
     batchSnoozeEmails,
+    unsnoozeEmails,
     toggleEmailStar,
     toggleEmailRead,
     moveEmailToFolder,
@@ -245,12 +246,25 @@ export function JmapWebmailClient({
     }
   };
 
-  const handleSnoozeSelected = (
-    preset: 'today_evening' | 'tomorrow_morning' | 'this_weekend' | 'next_week'
-  ) => {
+  type SnoozePreset = 'today_evening' | 'tomorrow_morning' | 'this_weekend' | 'next_week';
+
+  const getDefaultCustomSnoozeValue = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const [customSnoozeInput, setCustomSnoozeInput] = useState<string>(getDefaultCustomSnoozeValue);
+
+  const computeSnoozeDate = (preset: SnoozePreset): Date => {
     const d = new Date();
     if (preset === 'today_evening') {
       d.setHours(18, 0, 0, 0);
+      if (d.getTime() <= Date.now()) {
+        d.setDate(d.getDate() + 1);
+      }
     } else if (preset === 'tomorrow_morning') {
       d.setDate(d.getDate() + 1);
       d.setHours(8, 0, 0, 0);
@@ -261,41 +275,70 @@ export function JmapWebmailClient({
       d.setDate(d.getDate() + ((1 + 7 - d.getDay()) % 7 || 7));
       d.setHours(8, 0, 0, 0);
     }
+    return d;
+  };
+
+  const resolveSnoozeTarget = (target: SnoozePreset | Date): Date | null => {
+    const d = target instanceof Date ? target : computeSnoozeDate(target);
+    if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) {
+      toast({
+        title: 'Choose a future time',
+        description: 'Snooze time must be in the future.',
+        variant: 'destructive',
+      });
+      return null;
+    }
+    return d;
+  };
+
+  const showSnoozeToast = (ids: string[], d: Date, title: string) => {
+    toast({
+      title,
+      description: `Resurfacing in Inbox on ${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+      action: (
+        <button
+          type="button"
+          onClick={() => {
+            unsnoozeEmails(ids);
+            toast({ title: 'Snooze undone' });
+          }}
+          className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+        >
+          Undo
+        </button>
+      ),
+    });
+  };
+
+  const handleSnoozeSelected = (target: SnoozePreset | Date) => {
+    const d = resolveSnoozeTarget(target);
+    if (!d) return;
 
     const ids = Array.from(checkedIds);
     if (ids.length > 0) {
       batchSnoozeEmails(ids, d);
       setCheckedIds(new Set());
-      toast({
-        title: `Snoozed ${ids.length} thread(s)`,
-        description: `Resurfacing in Inbox on ${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-      });
+      showSnoozeToast(ids, d, `Snoozed ${ids.length} thread(s)`);
     }
   };
 
-  const handleSnoozeSingle = (
-    id: string,
-    preset: 'today_evening' | 'tomorrow_morning' | 'this_weekend' | 'next_week'
-  ) => {
-    const d = new Date();
-    if (preset === 'today_evening') {
-      d.setHours(18, 0, 0, 0);
-    } else if (preset === 'tomorrow_morning') {
-      d.setDate(d.getDate() + 1);
-      d.setHours(8, 0, 0, 0);
-    } else if (preset === 'this_weekend') {
-      d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
-      d.setHours(9, 0, 0, 0);
-    } else if (preset === 'next_week') {
-      d.setDate(d.getDate() + ((1 + 7 - d.getDay()) % 7 || 7));
-      d.setHours(8, 0, 0, 0);
-    }
+  const handleUnsnoozeSelected = () => {
+    const ids = Array.from(checkedIds);
+    if (ids.length === 0) return;
+    unsnoozeEmails(ids);
+    setCheckedIds(new Set());
+    toast({
+      title: `Unsnoozed ${ids.length} thread(s)`,
+      description: 'Moved back to Inbox',
+    });
+  };
+
+  const handleSnoozeSingle = (id: string, target: SnoozePreset | Date) => {
+    const d = resolveSnoozeTarget(target);
+    if (!d) return;
 
     snoozeEmail(id, d);
-    toast({
-      title: 'Thread snoozed',
-      description: `Resurfacing in Inbox on ${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-    });
+    showSnoozeToast([id], d, 'Thread snoozed');
   };
 
   // Close search filter popover when clicking outside
@@ -1134,28 +1177,26 @@ export function JmapWebmailClient({
     }
   };
 
-  const handleThreadSnooze = (
-    preset: 'today_evening' | 'tomorrow_morning' | 'this_weekend' | 'next_week'
-  ) => {
+  const handleThreadSnooze = (target: SnoozePreset | Date) => {
     if (activeThreadIds.length === 0) return;
-    const d = new Date();
-    if (preset === 'today_evening') {
-      d.setHours(18, 0, 0, 0);
-    } else if (preset === 'tomorrow_morning') {
-      d.setDate(d.getDate() + 1);
-      d.setHours(8, 0, 0, 0);
-    } else if (preset === 'this_weekend') {
-      d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
-      d.setHours(9, 0, 0, 0);
-    } else if (preset === 'next_week') {
-      d.setDate(d.getDate() + ((1 + 7 - d.getDay()) % 7 || 7));
-      d.setHours(8, 0, 0, 0);
-    }
-    batchSnoozeEmails(activeThreadIds, d);
+    const d = resolveSnoozeTarget(target);
+    if (!d) return;
+    const ids = [...activeThreadIds];
+    batchSnoozeEmails(ids, d);
     setSelectedEmailId(null);
+    showSnoozeToast(ids, d, 'Conversation snoozed');
+  };
+
+  const handleThreadUnsnooze = () => {
+    if (activeThreadIds.length === 0) return;
+    const ids = [...activeThreadIds];
+    unsnoozeEmails(ids);
+    if (activeFolder === 'snoozed') {
+      setSelectedEmailId(null);
+    }
     toast({
-      title: 'Conversation snoozed',
-      description: `Resurfacing in Inbox on ${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+      title: 'Moved back to Inbox',
+      description: 'Conversation unsnoozed.',
     });
   };
 
@@ -2530,6 +2571,18 @@ export function JmapWebmailClient({
                       );
                     })()}
 
+                    {/* Batch Unsnooze (when in Snoozed) */}
+                    {activeFolder === 'snoozed' && (
+                      <button
+                        type="button"
+                        onClick={handleUnsnoozeSelected}
+                        className="px-2 py-0.5 rounded text-[11px] hover:bg-amber-100 bg-amber-50 text-amber-800 border border-amber-200 font-semibold flex items-center gap-1"
+                      >
+                        <Inbox className="w-3 h-3 text-amber-700" />
+                        <span>Unsnooze</span>
+                      </button>
+                    )}
+
                     {/* Batch Snooze */}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -2538,10 +2591,10 @@ export function JmapWebmailClient({
                           className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium flex items-center gap-1"
                         >
                           <Clock className="w-3 h-3 text-indigo-600" />
-                          <span>Snooze</span>
+                          <span>{activeFolder === 'snoozed' ? 'Reschedule' : 'Snooze'}</span>
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-52 text-xs">
+                      <DropdownMenuContent align="start" className="w-60 text-xs">
                         <div className="px-2 py-1 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
                           Snooze until...
                         </div>
@@ -2557,6 +2610,29 @@ export function JmapWebmailClient({
                         <DropdownMenuItem onClick={() => handleSnoozeSelected('next_week')}>
                           Next week &middot; Mon 8:00 AM
                         </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <div
+                          className="p-2 space-y-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          <div className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
+                            Pick date &amp; time
+                          </div>
+                          <input
+                            type="datetime-local"
+                            value={customSnoozeInput}
+                            onChange={(e) => setCustomSnoozeInput(e.target.value)}
+                            className="w-full rounded border border-zinc-200 px-2 py-1 text-[11px] text-zinc-800 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSnoozeSelected(new Date(customSnoozeInput))}
+                            className="w-full rounded bg-indigo-600 hover:bg-indigo-700 text-white py-1 text-[11px] font-semibold transition-colors"
+                          >
+                            Snooze
+                          </button>
+                        </div>
                       </DropdownMenuContent>
                     </DropdownMenu>
                     {activeFolder === 'spam' ? (
@@ -2921,6 +2997,22 @@ export function JmapWebmailClient({
                         {email.snippet}
                       </p>
 
+                      {/* Snoozed Until Indicator */}
+                      {(activeFolder === 'snoozed' || email.folder === 'snoozed') && email.snoozedUntil && (
+                        <div className="pt-0.5 flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                          <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                          <span>
+                            Snoozed until{' '}
+                            {new Date(email.snoozedUntil).toLocaleString([], {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                      )}
+
                       {/* Quiet Target Alias Indicator */}
                       {(() => {
                         const primaryLower = activeMailbox?.primary_email.toLowerCase();
@@ -3202,18 +3294,35 @@ export function JmapWebmailClient({
                           )}
                         </button>
 
+                        {/* Unsnooze (when viewing a snoozed thread) */}
+                        {(selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed') && (
+                          <button
+                            type="button"
+                            onClick={handleThreadUnsnooze}
+                            className="h-8 px-2.5 rounded border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 flex items-center gap-1.5 text-xs font-semibold transition-colors shadow-2xs"
+                            title="Unsnooze and move back to Inbox"
+                          >
+                            <Inbox className="w-3.5 h-3.5 text-amber-700" />
+                            <span>Unsnooze</span>
+                          </button>
+                        )}
+
                         {/* Snooze Thread */}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <button
                               type="button"
                               className="h-8 w-8 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-950 flex items-center justify-center transition-colors shadow-2xs"
-                              title="Snooze thread"
+                              title={
+                                selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed'
+                                  ? 'Reschedule snooze'
+                                  : 'Snooze thread'
+                              }
                             >
                               <Clock className="w-3.5 h-3.5 text-slate-600" />
                             </button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-52 text-xs">
+                          <DropdownMenuContent align="end" className="w-60 text-xs">
                             <div className="px-2 py-1 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
                               Snooze until...
                             </div>
@@ -3229,6 +3338,29 @@ export function JmapWebmailClient({
                             <DropdownMenuItem onClick={() => handleThreadSnooze('next_week')}>
                               Next week &middot; Mon 8:00 AM
                             </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <div
+                              className="p-2 space-y-1.5"
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => e.stopPropagation()}
+                            >
+                              <div className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
+                                Pick date &amp; time
+                              </div>
+                              <input
+                                type="datetime-local"
+                                value={customSnoozeInput}
+                                onChange={(e) => setCustomSnoozeInput(e.target.value)}
+                                className="w-full rounded border border-zinc-200 px-2 py-1 text-[11px] text-zinc-800 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleThreadSnooze(new Date(customSnoozeInput))}
+                                className="w-full rounded bg-indigo-600 hover:bg-indigo-700 text-white py-1 text-[11px] font-semibold transition-colors"
+                              >
+                                Snooze
+                              </button>
+                            </div>
                           </DropdownMenuContent>
                         </DropdownMenu>
 
@@ -3538,6 +3670,33 @@ export function JmapWebmailClient({
                         Delete forever
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {/* Gmail-style Snoozed Banner */}
+                {(selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed') && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-amber-200 bg-amber-50/90 text-xs text-amber-900">
+                    <div className="flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>
+                        {selectedEmail.snoozedUntil
+                          ? `Snoozed until ${new Date(selectedEmail.snoozedUntil).toLocaleString([], {
+                              weekday: 'short',
+                              month: 'short',
+                              day: 'numeric',
+                              hour: 'numeric',
+                              minute: '2-digit',
+                            })}.`
+                          : 'This conversation is snoozed.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleThreadUnsnooze}
+                      className="px-2.5 py-1 rounded-md bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-semibold transition-colors"
+                    >
+                      Unsnooze
+                    </button>
                   </div>
                 )}
 

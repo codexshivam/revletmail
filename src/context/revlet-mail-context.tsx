@@ -164,6 +164,7 @@ interface RevletMailContextValue {
   moveEmailToFolder: (emailId: string, folder: JmapFolderRole) => void;
   snoozeEmail: (emailId: string, until: Date | string) => Promise<void>;
   batchSnoozeEmails: (emailIds: string[], until: Date | string) => Promise<void>;
+  unsnoozeEmails: (emailIds: string[]) => Promise<void>;
   batchActionEmails: (
     emailIds: string[],
     action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'destroy'
@@ -301,6 +302,25 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     >
   >(new Map());
 
+  const readSnoozeMap = (): Record<string, string> => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = localStorage.getItem('revlet_snoozed_until_map');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeSnoozeMap = (updater: (map: Record<string, string>) => void) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const next = readSnoozeMap();
+      updater(next);
+      localStorage.setItem('revlet_snoozed_until_map', JSON.stringify(next));
+    } catch {}
+  };
+
   const isFetchingEmailsRef = React.useRef(false);
 
   const fetchLiveEmails = useCallback(async () => {
@@ -312,6 +332,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const data = await res.json();
       if (data.ok && Array.isArray(data.emails)) {
         const now = Date.now();
+        const snoozeMap = readSnoozeMap();
         // Merge server response with any recent local pending user mutations
         const mergedLive: JmapEmail[] = data.emails
           .filter((e: JmapEmail) => {
@@ -323,58 +344,62 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             return true;
           })
           .map((e: JmapEmail) => {
-          const pending = pendingMutationsRef.current.get(e.id);
-          if (!pending) return e;
-
-          // Discard mutation if older than 15s
-          if (now - pending.timestamp > 15000) {
-            pendingMutationsRef.current.delete(e.id);
-            return e;
-          }
-
-          let stillPending = false;
-          let nextFlagged = e.isFlagged;
-          let nextUnread = e.isUnread;
-          let nextFolder = e.folder;
-
-          if (pending.isFlagged !== undefined) {
-            if (pending.isFlagged === e.isFlagged) {
-              pending.isFlagged = undefined;
-            } else {
-              nextFlagged = pending.isFlagged;
-              stillPending = true;
+            const pending = pendingMutationsRef.current.get(e.id);
+            const persistedSnooze = e.folder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null;
+            if (!pending) {
+              return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
             }
-          }
 
-          if (pending.isUnread !== undefined) {
-            if (pending.isUnread === e.isUnread) {
-              pending.isUnread = undefined;
-            } else {
-              nextUnread = pending.isUnread;
-              stillPending = true;
+            // Discard mutation if older than 15s
+            if (now - pending.timestamp > 15000) {
+              pendingMutationsRef.current.delete(e.id);
+              return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
             }
-          }
 
-          if (pending.folder !== undefined) {
-            if (pending.folder === e.folder) {
-              pending.folder = undefined;
-            } else {
-              nextFolder = pending.folder;
-              stillPending = true;
+            let stillPending = false;
+            let nextFlagged = e.isFlagged;
+            let nextUnread = e.isUnread;
+            let nextFolder = e.folder;
+
+            if (pending.isFlagged !== undefined) {
+              if (pending.isFlagged === e.isFlagged) {
+                pending.isFlagged = undefined;
+              } else {
+                nextFlagged = pending.isFlagged;
+                stillPending = true;
+              }
             }
-          }
 
-          if (!stillPending) {
-            pendingMutationsRef.current.delete(e.id);
-          }
+            if (pending.isUnread !== undefined) {
+              if (pending.isUnread === e.isUnread) {
+                pending.isUnread = undefined;
+              } else {
+                nextUnread = pending.isUnread;
+                stillPending = true;
+              }
+            }
 
-          return {
-            ...e,
-            isFlagged: nextFlagged,
-            isUnread: nextUnread,
-            folder: nextFolder,
-          };
-        });
+            if (pending.folder !== undefined) {
+              if (pending.folder === e.folder) {
+                pending.folder = undefined;
+              } else {
+                nextFolder = pending.folder;
+                stillPending = true;
+              }
+            }
+
+            if (!stillPending) {
+              pendingMutationsRef.current.delete(e.id);
+            }
+
+            return {
+              ...e,
+              isFlagged: nextFlagged,
+              isUnread: nextUnread,
+              folder: nextFolder,
+              snoozedUntil: nextFolder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null,
+            };
+          });
 
         setEmails(mergedLive);
       }
@@ -1385,6 +1410,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const snoozeEmail = useCallback(
     async (emailId: string, until: Date | string) => {
       const untilIso = typeof until === 'string' ? until : until.toISOString();
+      writeSnoozeMap((map) => {
+        map[emailId] = untilIso;
+      });
       setEmails((prev) =>
         prev.map((e) =>
           e.id === emailId ? { ...e, folder: 'snoozed', snoozedUntil: untilIso } : e
@@ -1418,6 +1446,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       if (!emailIds.length) return;
       const untilIso = typeof until === 'string' ? until : until.toISOString();
       const idSet = new Set(emailIds);
+      writeSnoozeMap((map) => {
+        for (const id of emailIds) map[id] = untilIso;
+      });
       setEmails((prev) =>
         prev.map((e) =>
           idSet.has(e.id) ? { ...e, folder: 'snoozed', snoozedUntil: untilIso } : e
@@ -1448,32 +1479,102 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [fetchLiveEmails]
   );
 
-  // Auto-resurface snoozed emails when due date is reached
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const now = Date.now();
-      setEmails((prev) => {
-        let changed = false;
-        const next = prev.map((e) => {
-          if (e.folder === 'snoozed' && e.snoozedUntil) {
-            const untilTime = new Date(e.snoozedUntil).getTime();
-            if (now >= untilTime) {
-              changed = true;
-              return {
-                ...e,
-                folder: 'inbox' as JmapFolderRole,
-                isUnread: true,
-                snoozedUntil: null,
-              };
-            }
-          }
-          return e;
-        });
-        return changed ? next : prev;
+  const unsnoozeEmails = useCallback(
+    async (emailIds: string[]) => {
+      if (!emailIds.length) return;
+      const idSet = new Set(emailIds);
+      writeSnoozeMap((map) => {
+        for (const id of emailIds) delete map[id];
       });
-    }, 15000);
+      setEmails((prev) =>
+        prev.map((e) =>
+          idSet.has(e.id) ? { ...e, folder: 'inbox', snoozedUntil: null } : e
+        )
+      );
+      const now = Date.now();
+      for (const id of emailIds) {
+        const existing = pendingMutationsRef.current.get(id) || { timestamp: now };
+        pendingMutationsRef.current.set(id, {
+          ...existing,
+          folder: 'inbox',
+          timestamp: now,
+        });
+      }
+      try {
+        await fetch('/api/mail/emails', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailIds, action: 'move', folder: 'inbox' }),
+        });
+      } catch (err) {
+        console.warn('[unsnoozeEmails] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    },
+    [fetchLiveEmails]
+  );
+
+  // Auto-resurface snoozed emails when due date is reached (persisting to Stalwart JMAP)
+  useEffect(() => {
+    const checkDueSnoozes = async () => {
+      const now = Date.now();
+      const dueIds: string[] = [];
+      for (const e of emails) {
+        if (e.folder === 'snoozed' && e.snoozedUntil) {
+          const untilTime = new Date(e.snoozedUntil).getTime();
+          if (!isNaN(untilTime) && now >= untilTime) {
+            dueIds.push(e.id);
+          }
+        }
+      }
+      if (!dueIds.length) return;
+
+      const dueSet = new Set(dueIds);
+      writeSnoozeMap((map) => {
+        for (const id of dueIds) delete map[id];
+      });
+      setEmails((prev) =>
+        prev.map((e) =>
+          dueSet.has(e.id)
+            ? { ...e, folder: 'inbox' as JmapFolderRole, isUnread: true, snoozedUntil: null }
+            : e
+        )
+      );
+      for (const id of dueIds) {
+        const existing = pendingMutationsRef.current.get(id) || { timestamp: now };
+        pendingMutationsRef.current.set(id, {
+          ...existing,
+          folder: 'inbox',
+          isUnread: true,
+          timestamp: now,
+        });
+      }
+      try {
+        await Promise.all([
+          fetch('/api/mail/emails', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emailIds: dueIds, action: 'move', folder: 'inbox' }),
+          }),
+          fetch('/api/mail/emails', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emailIds: dueIds, action: 'unread' }),
+          }),
+        ]);
+      } catch (err) {
+        console.warn('[autoResurfaceSnoozed] Error:', err);
+      } finally {
+        fetchLiveEmails();
+      }
+    };
+
+    const timer = setInterval(() => {
+      void checkDueSnoozes();
+    }, 10000);
     return () => clearInterval(timer);
-  }, []);
+  }, [emails, fetchLiveEmails]);
 
   const batchActionEmails = useCallback(
     async (
@@ -2674,6 +2775,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       moveEmailToFolder,
       snoozeEmail,
       batchSnoozeEmails,
+      unsnoozeEmails,
       batchActionEmails,
       permanentlyDeleteEmails,
       sendOutboundEmail,
@@ -2751,6 +2853,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       moveEmailToFolder,
       snoozeEmail,
       batchSnoozeEmails,
+      unsnoozeEmails,
       batchActionEmails,
       permanentlyDeleteEmails,
       sendOutboundEmail,
