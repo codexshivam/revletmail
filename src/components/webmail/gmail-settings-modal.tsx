@@ -186,27 +186,36 @@ export function GmailSettingsModal({
     toast({ title: 'Snippet deleted' });
   };
 
-  // Sync identities selection
+  // Sync identities selection when modal opens or identities load
   useEffect(() => {
-    if (sortedJmapIdentities.length > 0 && !selectedIdentityId) {
-      const first = sortedJmapIdentities[0];
-      const savedSig =
-        typeof window !== 'undefined'
-          ? localStorage.getItem(`revlet_signature_${first.email.toLowerCase()}`) ?? first.htmlSignature ?? ''
-          : first.htmlSignature ?? '';
-      const savedName =
-        typeof window !== 'undefined'
-          ? localStorage.getItem(`revlet_display_name_${first.email.toLowerCase()}`) ?? first.name ?? ''
-          : first.name ?? '';
+    if (!isOpen || sortedJmapIdentities.length === 0) return;
+    const active =
+      sortedJmapIdentities.find((i) => i.id === selectedIdentityId) ||
+      sortedJmapIdentities[0];
+    const savedSig =
+      typeof window !== 'undefined'
+        ? localStorage.getItem(`revlet_signature_${active.email.toLowerCase()}`) ?? active.htmlSignature ?? ''
+        : active.htmlSignature ?? '';
+    const savedName =
+      typeof window !== 'undefined'
+        ? localStorage.getItem(`revlet_display_name_${active.email.toLowerCase()}`) ?? active.name ?? ''
+        : active.name ?? '';
 
-      setSelectedIdentityId(first.id);
-      setSignatureName(savedName);
-      setSignatureHtml(savedSig);
-    }
-  }, [sortedJmapIdentities, selectedIdentityId]);
+    setSelectedIdentityId(active.id);
+    setSignatureName(savedName);
+    setSignatureHtml(savedSig);
+    setIdentityDrafts({});
+  }, [isOpen, sortedJmapIdentities]);
 
-  // Load persisted user preferences from localStorage
+  // Load persisted user preferences from localStorage whenever modal opens
   useEffect(() => {
+    if (!isOpen) return;
+    loadSnippets();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
     try {
       const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
       if (savedPageSize) setPageSize(savedPageSize);
@@ -232,7 +241,7 @@ export function GmailSettingsModal({
     } catch {
       // ignore
     }
-  }, []);
+  }, [isOpen]);
 
   const handleIdentityChange = (nextId: string) => {
     // 1. Stash current working edits for selectedIdentityId
@@ -377,7 +386,14 @@ export function GmailSettingsModal({
   const handleAddBlockedSender = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newBlockedSender.trim().toLowerCase();
-    if (!clean || !clean.includes('@')) return;
+    if (!clean || !clean.includes('@')) {
+      toast({
+        title: 'Invalid email address',
+        description: 'Enter a valid email address to block (e.g. spammer@domain.com).',
+        variant: 'destructive',
+      });
+      return;
+    }
     if (!blockedSenders.includes(clean)) {
       const updated = [...blockedSenders, clean];
       setBlockedSenders(updated);
@@ -387,6 +403,9 @@ export function GmailSettingsModal({
       }
       setNewBlockedSender('');
       toast({ title: `Blocked ${clean}` });
+    } else {
+      setNewBlockedSender('');
+      toast({ title: `${clean} is already blocked` });
     }
   };
 
@@ -481,6 +500,7 @@ export function GmailSettingsModal({
                       onChange={(e) => setPageSize(e.target.value)}
                       className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
                     >
+                      <option value="15">15 conversations</option>
                       <option value="25">25 conversations</option>
                       <option value="50">50 conversations</option>
                       <option value="100">100 conversations</option>
@@ -541,6 +561,38 @@ export function GmailSettingsModal({
                   </label>
                 </div>
               </div>
+
+              {/* Keyboard Shortcuts */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start pt-5">
+                <div className="font-semibold text-slate-900 pt-0.5">Keyboard shortcuts:</div>
+                <div className="sm:col-span-2 space-y-1.5">
+                  <div className="flex items-center gap-6">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="keyboardShortcuts"
+                        checked={keyboardShortcuts}
+                        onChange={() => setKeyboardShortcuts(true)}
+                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                      <span className="font-medium text-slate-800">Keyboard shortcuts on</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="keyboardShortcuts"
+                        checked={!keyboardShortcuts}
+                        onChange={() => setKeyboardShortcuts(false)}
+                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                      <span className="font-medium text-slate-800">Keyboard shortcuts off</span>
+                    </label>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Press <kbd className="px-1 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px]">?</kbd> in webmail to view available shortcuts (c to compose, / to search, j/k to navigate).
+                  </p>
+                </div>
+              </div>
             </div>
           )}
 
@@ -591,9 +643,20 @@ export function GmailSettingsModal({
                     <Label className="text-xs font-semibold text-slate-800">
                       Email Signature:
                     </Label>
-                    <span className="text-[11px] text-slate-400">
-                      Automatically appended to outgoing emails
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-slate-400">
+                        Automatically appended to outgoing emails (supports HTML)
+                      </span>
+                      {signatureHtml && (
+                        <button
+                          type="button"
+                          onClick={() => setSignatureHtml('')}
+                          className="text-[11px] font-medium text-rose-600 hover:underline"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <Textarea
                     value={signatureHtml}
@@ -602,6 +665,21 @@ export function GmailSettingsModal({
                     rows={5}
                     className="text-xs font-mono bg-white resize-y"
                   />
+                  {signatureHtml.trim() && (
+                    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3 space-y-1">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Signature Preview
+                      </div>
+                      <div
+                        className="text-xs text-slate-700 prose prose-sm max-w-none"
+                        dangerouslySetInnerHTML={{
+                          __html: signatureHtml.includes('<')
+                            ? signatureHtml
+                            : signatureHtml.replace(/\n/g, '<br />'),
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
