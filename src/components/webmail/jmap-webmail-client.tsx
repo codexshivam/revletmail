@@ -885,6 +885,101 @@ export function JmapWebmailClient({
     return selectedEmail;
   }, [activeThreadEmails, selectedEmail]);
 
+  const activeThreadIds = useMemo(() => {
+    if (activeThreadEmails.length > 0) return activeThreadEmails.map((m) => m.id);
+    return selectedEmail ? [selectedEmail.id] : [];
+  }, [activeThreadEmails, selectedEmail]);
+
+  const isThreadStarred = useMemo(
+    () => activeThreadEmails.some((m) => m.isFlagged) || Boolean(selectedEmail?.isFlagged),
+    [activeThreadEmails, selectedEmail]
+  );
+
+  const isThreadUnread = useMemo(
+    () => activeThreadEmails.some((m) => m.isUnread) || Boolean(selectedEmail?.isUnread),
+    [activeThreadEmails, selectedEmail]
+  );
+
+  const handleThreadStarToggle = () => {
+    if (!selectedEmail) return;
+    if (isThreadStarred) {
+      const starredMsgs = activeThreadEmails.filter((m) => m.isFlagged);
+      if (starredMsgs.length > 0) {
+        starredMsgs.forEach((m) => toggleEmailStar(m.id));
+      } else {
+        toggleEmailStar(selectedEmail.id);
+      }
+      toast({ title: 'Removed from starred' });
+    } else {
+      const target = latestThreadMessage || selectedEmail;
+      toggleEmailStar(target.id);
+      toast({ title: 'Starred conversation' });
+    }
+  };
+
+  const handleThreadReadToggle = () => {
+    if (activeThreadIds.length === 0) return;
+    if (isThreadUnread) {
+      batchActionEmails(activeThreadIds, 'read');
+      toast({ title: 'Marked conversation as read' });
+    } else {
+      batchActionEmails(activeThreadIds, 'unread');
+      toast({ title: 'Marked conversation as unread' });
+    }
+  };
+
+  const handleThreadMove = async (targetFolder: JmapFolderRole, successTitle: string) => {
+    if (activeThreadIds.length === 0) return;
+    if (targetFolder === 'archive') {
+      await batchActionEmails(activeThreadIds, 'archive');
+    } else if (targetFolder === 'trash') {
+      await batchActionEmails(activeThreadIds, 'delete');
+    } else {
+      await Promise.all(activeThreadIds.map((id) => moveEmailToFolder(id, targetFolder)));
+    }
+    if (activeFolder !== targetFolder) {
+      setSelectedEmailId(null);
+    }
+    toast({ title: successTitle });
+  };
+
+  const handleThreadSnooze = (
+    preset: 'today_evening' | 'tomorrow_morning' | 'this_weekend' | 'next_week'
+  ) => {
+    if (activeThreadIds.length === 0) return;
+    const d = new Date();
+    if (preset === 'today_evening') {
+      d.setHours(18, 0, 0, 0);
+    } else if (preset === 'tomorrow_morning') {
+      d.setDate(d.getDate() + 1);
+      d.setHours(8, 0, 0, 0);
+    } else if (preset === 'this_weekend') {
+      d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
+      d.setHours(9, 0, 0, 0);
+    } else if (preset === 'next_week') {
+      d.setDate(d.getDate() + ((1 + 7 - d.getDay()) % 7 || 7));
+      d.setHours(8, 0, 0, 0);
+    }
+    batchSnoozeEmails(activeThreadIds, d);
+    setSelectedEmailId(null);
+    toast({
+      title: 'Conversation snoozed',
+      description: `Resurfacing in Inbox on ${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+    });
+  };
+
+  const handleThreadDestroy = async () => {
+    if (activeThreadIds.length === 0) return;
+    await permanentlyDeleteEmails(activeThreadIds);
+    setSelectedEmailId(null);
+    toast({
+      title:
+        activeThreadIds.length > 1
+          ? `Permanently deleted ${activeThreadIds.length} messages`
+          : 'Message permanently deleted',
+    });
+  };
+
   useEffect(() => {
     if (!selectedEmail) {
       setExpandedThreadIds(new Set());
@@ -2553,47 +2648,36 @@ export function JmapWebmailClient({
                           <span className="hidden sm:inline">Forward</span>
                         </button>
 
-                        {/* Star / Unstar */}
+                        {/* Star / Unstar (Thread-level) */}
                         <button
                           type="button"
-                          onClick={() => {
-                            toggleEmailStar(selectedEmail.id);
-                            toast({
-                              title: selectedEmail.isFlagged ? 'Removed from starred' : 'Starred message',
-                            });
-                          }}
+                          onClick={handleThreadStarToggle}
                           className="h-8 w-8 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-950 flex items-center justify-center transition-colors shadow-2xs"
-                          title={selectedEmail.isFlagged ? 'Unstar' : 'Star'}
+                          title={isThreadStarred ? 'Unstar conversation' : 'Star conversation'}
                         >
                           <Star
                             className={cn(
                               'w-3.5 h-3.5',
-                              selectedEmail.isFlagged && 'fill-amber-400 text-amber-500'
+                              isThreadStarred && 'fill-amber-400 text-amber-500'
                             )}
                           />
                         </button>
 
-                        {/* Mark as Unread / Read */}
+                        {/* Mark as Unread / Read (Thread-level) */}
                         <button
                           type="button"
-                          onClick={() => {
-                            const targetReadState = selectedEmail.isUnread;
-                            toggleEmailRead(selectedEmail.id, targetReadState);
-                            toast({
-                              title: targetReadState ? 'Marked as read' : 'Marked as unread',
-                            });
-                          }}
+                          onClick={handleThreadReadToggle}
                           className="h-8 w-8 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-950 flex items-center justify-center transition-colors shadow-2xs"
-                          title={selectedEmail.isUnread ? 'Mark as read' : 'Mark as unread'}
+                          title={isThreadUnread ? 'Mark conversation as read' : 'Mark conversation as unread'}
                         >
-                          {selectedEmail.isUnread ? (
+                          {isThreadUnread ? (
                             <MailOpen className="w-3.5 h-3.5" />
                           ) : (
                             <Mail className="w-3.5 h-3.5" />
                           )}
                         </button>
 
-                        {/* Snooze Single Email */}
+                        {/* Snooze Thread */}
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <button
@@ -2608,16 +2692,16 @@ export function JmapWebmailClient({
                             <div className="px-2 py-1 text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
                               Snooze until...
                             </div>
-                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'today_evening')}>
+                            <DropdownMenuItem onClick={() => handleThreadSnooze('today_evening')}>
                               Later today &middot; 6:00 PM
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'tomorrow_morning')}>
+                            <DropdownMenuItem onClick={() => handleThreadSnooze('tomorrow_morning')}>
                               Tomorrow &middot; 8:00 AM
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'this_weekend')}>
+                            <DropdownMenuItem onClick={() => handleThreadSnooze('this_weekend')}>
                               This weekend &middot; Sat 9:00 AM
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => handleSnoozeSingle(selectedEmail.id, 'next_week')}>
+                            <DropdownMenuItem onClick={() => handleThreadSnooze('next_week')}>
                               Next week &middot; Mon 8:00 AM
                             </DropdownMenuItem>
                           </DropdownMenuContent>
@@ -2627,10 +2711,9 @@ export function JmapWebmailClient({
                         {selectedEmail.folder === 'spam' && (
                           <button
                             type="button"
-                            onClick={() => {
-                              moveEmailToFolder(selectedEmail.id, 'inbox');
-                              toast({ title: 'Moved to Inbox (Marked as not spam)' });
-                            }}
+                            onClick={() =>
+                              handleThreadMove('inbox', 'Moved to Inbox (Marked as not spam)')
+                            }
                             className="h-8 px-2.5 rounded border border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 flex items-center gap-1.5 transition-colors shadow-2xs"
                             title="Mark as not spam"
                           >
@@ -2639,14 +2722,11 @@ export function JmapWebmailClient({
                           </button>
                         )}
 
-                        {/* Archive / Unarchive */}
+                        {/* Archive / Unarchive (Thread-level) */}
                         {selectedEmail.folder === 'archive' ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              moveEmailToFolder(selectedEmail.id, 'inbox');
-                              toast({ title: 'Moved to inbox (Unarchived)' });
-                            }}
+                            onClick={() => handleThreadMove('inbox', 'Moved to inbox (Unarchived)')}
                             className="h-8 px-2.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 hover:text-slate-950 flex items-center gap-1.5 transition-colors shadow-2xs"
                             title="Move to inbox"
                           >
@@ -2656,10 +2736,7 @@ export function JmapWebmailClient({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => {
-                              moveEmailToFolder(selectedEmail.id, 'archive');
-                              toast({ title: 'Moved to archive' });
-                            }}
+                            onClick={() => handleThreadMove('archive', 'Archived conversation')}
                             className="h-8 w-8 rounded border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-950 flex items-center justify-center transition-colors shadow-2xs"
                             title="Archive"
                           >
@@ -2667,15 +2744,12 @@ export function JmapWebmailClient({
                           </button>
                         )}
 
-                        {/* Trash */}
+                        {/* Trash (Thread-level) */}
                         <button
                           type="button"
-                          onClick={() => {
-                            moveEmailToFolder(selectedEmail.id, 'trash');
-                            toast({ title: 'Moved to trash' });
-                          }}
+                          onClick={() => handleThreadMove('trash', 'Moved conversation to trash')}
                           className="h-8 w-8 rounded border border-slate-300 text-slate-700 hover:text-red-600 hover:bg-slate-100 flex items-center justify-center transition-colors shadow-2xs"
-                          title="Trash"
+                          title="Delete conversation"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -2726,10 +2800,7 @@ export function JmapWebmailClient({
                         ) : selectedEmail.folder === 'trash' ? (
                           <>
                             <DropdownMenuItem
-                              onClick={() => {
-                                moveEmailToFolder(selectedEmail.id, 'inbox');
-                                toast({ title: 'Restored from trash' });
-                              }}
+                              onClick={() => handleThreadMove('inbox', 'Restored from trash')}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
                               <RotateCcw className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
@@ -2768,11 +2839,7 @@ export function JmapWebmailClient({
                             </DropdownMenuItem>
                             <DropdownMenuSeparator className="my-1 border-slate-100" />
                             <DropdownMenuItem
-                              onClick={() => {
-                                permanentlyDeleteEmails([selectedEmail.id]);
-                                setSelectedEmailId(null);
-                                toast({ title: 'Message permanently deleted' });
-                              }}
+                              onClick={handleThreadDestroy}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-red-600 font-medium hover:bg-red-50"
                             >
                               <Trash2 className="w-3.5 h-3.5 text-red-600 transition-colors" />
@@ -2782,14 +2849,11 @@ export function JmapWebmailClient({
                         ) : (
                           <>
                             <DropdownMenuItem
-                              onClick={() => {
-                                toggleEmailRead(selectedEmail.id, false);
-                                toast({ title: 'Marked as unread' });
-                              }}
+                              onClick={handleThreadReadToggle}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
                               <Mail className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Mark as unread</span>
+                              <span>{isThreadUnread ? 'Mark as read' : 'Mark as unread'}</span>
                             </DropdownMenuItem>
 
                             <DropdownMenuItem
@@ -2831,10 +2895,9 @@ export function JmapWebmailClient({
 
                             {selectedEmail.folder === 'spam' ? (
                               <DropdownMenuItem
-                                onClick={() => {
-                                  moveEmailToFolder(selectedEmail.id, 'inbox');
-                                  toast({ title: 'Moved to Inbox (Marked as not spam)' });
-                                }}
+                                onClick={() =>
+                                  handleThreadMove('inbox', 'Moved to Inbox (Marked as not spam)')
+                                }
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
                               >
                                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
@@ -2842,10 +2905,7 @@ export function JmapWebmailClient({
                               </DropdownMenuItem>
                             ) : (
                               <DropdownMenuItem
-                                onClick={() => {
-                                  moveEmailToFolder(selectedEmail.id, 'spam');
-                                  toast({ title: 'Reported as spam' });
-                                }}
+                                onClick={() => handleThreadMove('spam', 'Reported as spam')}
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
                               >
                                 <AlertOctagon className="w-3.5 h-3.5 text-amber-600 transition-colors" />
@@ -2855,10 +2915,7 @@ export function JmapWebmailClient({
 
                             {selectedEmail.folder === 'archive' ? (
                               <DropdownMenuItem
-                                onClick={() => {
-                                  moveEmailToFolder(selectedEmail.id, 'inbox');
-                                  toast({ title: 'Moved to inbox' });
-                                }}
+                                onClick={() => handleThreadMove('inbox', 'Moved to inbox')}
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                               >
                                 <Inbox className="w-3.5 h-3.5 text-slate-500 transition-colors" />
@@ -2866,10 +2923,7 @@ export function JmapWebmailClient({
                               </DropdownMenuItem>
                             ) : (
                               <DropdownMenuItem
-                                onClick={() => {
-                                  moveEmailToFolder(selectedEmail.id, 'archive');
-                                  toast({ title: 'Moved to archive' });
-                                }}
+                                onClick={() => handleThreadMove('archive', 'Archived conversation')}
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                               >
                                 <Archive className="w-3.5 h-3.5 text-slate-500 transition-colors" />
@@ -2878,10 +2932,9 @@ export function JmapWebmailClient({
                             )}
 
                             <DropdownMenuItem
-                              onClick={() => {
-                                moveEmailToFolder(selectedEmail.id, 'trash');
-                                toast({ title: 'Moved to trash' });
-                              }}
+                              onClick={() =>
+                                handleThreadMove('trash', 'Moved conversation to trash')
+                              }
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
                               <Trash2 className="w-3.5 h-3.5 text-red-500 transition-colors" />
@@ -2963,9 +3016,34 @@ export function JmapWebmailClient({
                                 </p>
                               </div>
                             </div>
-                            <span className="font-mono text-[11px] text-slate-500 shrink-0">
-                              {formatChatListDate(threadMsg.receivedAt)}
-                            </span>
+                            <div
+                              className="flex items-center gap-2 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  toggleEmailStar(threadMsg.id);
+                                  toast({
+                                    title: threadMsg.isFlagged
+                                      ? "Removed star from message"
+                                      : "Starred message",
+                                  });
+                                }}
+                                title={threadMsg.isFlagged ? "Unstar message" : "Star message"}
+                                className="p-1 rounded hover:bg-slate-200/70 text-slate-400 hover:text-amber-500 transition-colors"
+                              >
+                                <Star
+                                  className={cn(
+                                    "w-3.5 h-3.5",
+                                    threadMsg.isFlagged && "fill-amber-400 text-amber-500"
+                                  )}
+                                />
+                              </button>
+                              <span className="font-mono text-[11px] text-slate-500">
+                                {formatChatListDate(threadMsg.receivedAt)}
+                              </span>
+                            </div>
                           </div>
                         );
                       }
@@ -3052,6 +3130,26 @@ export function JmapWebmailClient({
                               </span>
                               <button
                                 type="button"
+                                onClick={() => {
+                                  toggleEmailStar(threadMsg.id);
+                                  toast({
+                                    title: threadMsg.isFlagged
+                                      ? "Removed star from message"
+                                      : "Starred message",
+                                  });
+                                }}
+                                title={threadMsg.isFlagged ? "Unstar message" : "Star message"}
+                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-amber-500 flex items-center justify-center transition-colors"
+                              >
+                                <Star
+                                  className={cn(
+                                    "w-3.5 h-3.5",
+                                    threadMsg.isFlagged && "fill-amber-400 text-amber-500"
+                                  )}
+                                />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => openSmartReply(threadMsg, "reply")}
                                 title="Reply"
                                 className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
@@ -3075,6 +3173,49 @@ export function JmapWebmailClient({
                               >
                                 <Forward className="w-3 h-3" />
                               </button>
+                              {arr.length > 1 && (
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <button
+                                      type="button"
+                                      title="Message actions"
+                                      className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center transition-colors"
+                                    >
+                                      <MoreVertical className="w-3.5 h-3.5" />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-48 bg-white border border-slate-200 shadow-md p-1 rounded-lg">
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        setSecurityEmail(threadMsg);
+                                        setIsSecurityModalOpen(true);
+                                      }}
+                                      className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                                    >
+                                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                      <span>Show security details</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() => downloadMessageAsEml(threadMsg)}
+                                      className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                                    >
+                                      <Download className="w-3.5 h-3.5 text-slate-500" />
+                                      <span>Download message (.eml)</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator className="my-1 border-slate-100" />
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        moveEmailToFolder(threadMsg.id, "trash");
+                                        toast({ title: "Message moved to trash" });
+                                      }}
+                                      className="text-xs cursor-pointer gap-2 py-1.5 text-red-600"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                                      <span>Delete this message</span>
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              )}
                             </div>
                           </div>
 
