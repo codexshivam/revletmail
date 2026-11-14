@@ -67,7 +67,15 @@ import {
   Calendar,
   Smartphone,
   Menu,
+  Lock,
+  Eye,
+  EyeOff,
+  AlertCircle,
+  Check,
+  Loader2,
 } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
@@ -122,6 +130,64 @@ export function JmapWebmailClient({
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Profile modal password update state
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [profileCurrentPass, setProfileCurrentPass] = useState('');
+  const [profileNewPass, setProfileNewPass] = useState('');
+  const [profileConfirmPass, setProfileConfirmPass] = useState('');
+  const [showProfileCurrentPass, setShowProfileCurrentPass] = useState(false);
+  const [showProfileNewPass, setShowProfileNewPass] = useState(false);
+  const [showProfileConfirmPass, setShowProfileConfirmPass] = useState(false);
+  const [profilePassError, setProfilePassError] = useState<string | null>(null);
+  const [profilePassSuccess, setProfilePassSuccess] = useState<string | null>(null);
+  const [isUpdatingProfilePass, setIsUpdatingProfilePass] = useState(false);
+
+  const handleUpdatePasswordInProfile = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setProfilePassError(null);
+    setProfilePassSuccess(null);
+
+    if (!profileCurrentPass) {
+      setProfilePassError('Please enter your current password.');
+      return;
+    }
+
+    if (profileNewPass.length < 8) {
+      setProfilePassError('New password must be at least 8 characters long.');
+      return;
+    }
+
+    if (profileNewPass !== profileConfirmPass) {
+      setProfilePassError('New passwords do not match.');
+      return;
+    }
+
+    setIsUpdatingProfilePass(true);
+    try {
+      const res = await fetch('/api/auth/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: profileCurrentPass, newPassword: profileNewPass }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Failed to update password.');
+      }
+      setProfilePassSuccess('Your mailbox password has been successfully updated.');
+      setProfileCurrentPass('');
+      setProfileNewPass('');
+      setProfileConfirmPass('');
+      toast({
+        title: 'Password updated',
+        description: 'Your mailbox password has been successfully updated.',
+      });
+    } catch (err: any) {
+      setProfilePassError(err.message || 'Failed to update password.');
+    } finally {
+      setIsUpdatingProfilePass(false);
+    }
+  };
 
   // Power feature modals state
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -1015,16 +1081,21 @@ export function JmapWebmailClient({
         </div>
 
         {/* Compose Action */}
-        <div className="px-3 pb-3.5 shrink-0">
+        <div className={cn("shrink-0", isMobileDrawer ? "px-4 pb-4 pt-1" : "px-3 pb-3.5")}>
           <button
             type="button"
             onClick={() => {
               openComposeNew();
               if (isMobileDrawer) setIsMobileDrawerOpen(false);
             }}
-            className="w-full flex items-center justify-start gap-2.5 px-3 h-9 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-xs shadow-xs hover:shadow transition-all tracking-tight group"
+            className={cn(
+              "w-full flex items-center justify-start gap-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium shadow-xs hover:shadow transition-all tracking-tight group",
+              isMobileDrawer
+                ? "px-4 h-11 rounded-xl text-sm font-semibold"
+                : "px-3 h-9 rounded-lg text-xs"
+            )}
           >
-            <Plus className="w-4 h-4 stroke-[2.25] text-white/90 group-hover:text-white transition-colors" />
+            <Plus className={cn("stroke-[2.25] text-white/90 group-hover:text-white transition-colors", isMobileDrawer ? "w-5 h-5" : "w-4 h-4")} />
             <span>Compose</span>
           </button>
         </div>
@@ -1255,18 +1326,20 @@ export function JmapWebmailClient({
               <kbd className="ml-auto text-[10px] font-mono text-slate-500 bg-slate-200/80 px-1 rounded">?</kbd>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setIsSettingsModalOpen(true);
-              if (isMobileDrawer) setIsMobileDrawerOpen(false);
-            }}
-            className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
-            title="RevletMail Settings"
-          >
-            <Settings className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-slate-950 group-hover:rotate-45 transition-all stroke-[2]" />
-            <span>Settings</span>
-          </button>
+          {!isMobileDrawer && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsSettingsModalOpen(true);
+                if (isMobileDrawer) setIsMobileDrawerOpen(false);
+              }}
+              className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
+              title="RevletMail Settings"
+            >
+              <Settings className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-slate-950 group-hover:rotate-45 transition-all stroke-[2]" />
+              <span>Settings</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -1853,7 +1926,7 @@ export function JmapWebmailClient({
                   >
                     {/* Left Active Marker */}
                     {isSelected && (
-                      <span className="absolute left-0 top-0 bottom-0 w-1 bg-zinc-950" />
+                      <span className="hidden md:block absolute left-0 top-0 bottom-0 w-1 bg-zinc-950" />
                     )}
 
                     {/* Selection Checkbox */}
@@ -2931,7 +3004,7 @@ export function JmapWebmailClient({
         <button
           type="button"
           onClick={() => openComposeNew()}
-          className="md:hidden fixed bottom-6 right-5 z-30 h-13 w-13 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-xl flex items-center justify-center transition-all active:scale-95"
+          className="md:hidden fixed bottom-6 right-5 z-30 h-14 w-14 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-xl flex items-center justify-center p-3.5 transition-all active:scale-95"
           title="Compose new message"
           aria-label="Compose new message"
         >
@@ -3034,6 +3107,125 @@ export function JmapWebmailClient({
                   </div>
                 </div>
               )}
+              {/* Update Password Option */}
+              <div className="pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsChangingPassword(!isChangingPassword);
+                    setProfilePassError(null);
+                    setProfilePassSuccess(null);
+                  }}
+                  className="w-full flex items-center justify-between py-2 text-xs font-semibold text-slate-800 hover:text-slate-950 transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Lock className="w-3.5 h-3.5 text-slate-500 stroke-[2]" />
+                    <span>Change Mailbox Password</span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "w-4 h-4 text-slate-400 transition-transform duration-200",
+                      isChangingPassword && "rotate-180"
+                    )}
+                  />
+                </button>
+
+                {isChangingPassword && (
+                  <form
+                    onSubmit={handleUpdatePasswordInProfile}
+                    className="mt-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-3 animate-in fade-in"
+                  >
+                    {profilePassError && (
+                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
+                        <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                        <span className="leading-tight">{profilePassError}</span>
+                      </div>
+                    )}
+                    {profilePassSuccess && (
+                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 flex items-start gap-2">
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span className="leading-tight">{profilePassSuccess}</span>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-slate-700">Current Password</Label>
+                      <div className="relative">
+                        <Input
+                          type={showProfileCurrentPass ? 'text' : 'password'}
+                          value={profileCurrentPass}
+                          onChange={(e) => setProfileCurrentPass(e.target.value)}
+                          placeholder="Current password"
+                          className="h-8 text-xs bg-white pr-8"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowProfileCurrentPass(!showProfileCurrentPass)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        >
+                          {showProfileCurrentPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-slate-700">New Password</Label>
+                      <div className="relative">
+                        <Input
+                          type={showProfileNewPass ? 'text' : 'password'}
+                          value={profileNewPass}
+                          onChange={(e) => setProfileNewPass(e.target.value)}
+                          placeholder="At least 8 characters"
+                          className="h-8 text-xs bg-white pr-8"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowProfileNewPass(!showProfileNewPass)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        >
+                          {showProfileNewPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-medium text-slate-700">Confirm New Password</Label>
+                      <div className="relative">
+                        <Input
+                          type={showProfileConfirmPass ? 'text' : 'password'}
+                          value={profileConfirmPass}
+                          onChange={(e) => setProfileConfirmPass(e.target.value)}
+                          placeholder="Repeat new password"
+                          className="h-8 text-xs bg-white pr-8"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowProfileConfirmPass(!showProfileConfirmPass)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        >
+                          {showProfileConfirmPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={isUpdatingProfilePass}
+                      className="w-full h-8 text-xs bg-slate-900 hover:bg-slate-950 text-white font-medium rounded-lg"
+                    >
+                      {isUpdatingProfilePass ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
+                          <span>Updating...</span>
+                        </>
+                      ) : (
+                        'Save New Password'
+                      )}
+                    </Button>
+                  </form>
+                )}
+              </div>
             </div>
 
             {/* Quick Actions */}
@@ -3044,7 +3236,7 @@ export function JmapWebmailClient({
                   setIsProfileModalOpen(false);
                   setIsSettingsModalOpen(true);
                 }}
-                className="w-full h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors"
+                className="hidden md:flex w-full h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold items-center justify-center gap-2 shadow-xs transition-colors"
               >
                 <Settings className="w-4 h-4 stroke-[2]" />
                 <span>Account Settings</span>
