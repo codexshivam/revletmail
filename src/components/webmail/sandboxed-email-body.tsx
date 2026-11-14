@@ -1,34 +1,109 @@
 "use client";
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { inspectRemoteImages } from '@/lib/email-parsers';
 import { Button } from '@/components/ui/button';
-import { ShieldAlert, Image as ImageIcon } from 'lucide-react';
+import { ShieldAlert, Image as ImageIcon, MoreHorizontal } from 'lucide-react';
 
 interface SandboxedEmailBodyProps {
   html: string;
   text?: string;
+  compact?: boolean;
 }
 
-export function SandboxedEmailBody({ html, text }: SandboxedEmailBodyProps) {
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function splitQuotedContent(
+  rawHtml: string,
+  rawText?: string
+): { mainHtml: string; quotedHtml: string } {
+  const trimmedHtml = (rawHtml || '').trim();
+
+  if (trimmedHtml) {
+    // 1. Standard Gmail / modern client quote blocks
+    const gmailExtraIdx = trimmedHtml.search(/<div[^>]*class=["'][^"']*gmail_extra[^"']*["'][^>]*>/i);
+    if (gmailExtraIdx > 0) {
+      return {
+        mainHtml: trimmedHtml.slice(0, gmailExtraIdx).trim(),
+        quotedHtml: trimmedHtml.slice(gmailExtraIdx).trim(),
+      };
+    }
+
+    const blockquoteIdx = trimmedHtml.search(/<blockquote[^>]*class=["'][^"']*gmail_quote[^"']*["'][^>]*>/i);
+    if (blockquoteIdx > 0) {
+      // Also capture preceding "On ... wrote:" line if inside a nearby <div class="gmail_attr">
+      const attrIdx = trimmedHtml.slice(0, blockquoteIdx).search(/<div[^>]*class=["'][^"']*gmail_attr[^"']*["'][^>]*>[^<]*<\/div>\s*$/i);
+      const cutIdx = attrIdx > 0 ? attrIdx : blockquoteIdx;
+      return {
+        mainHtml: trimmedHtml.slice(0, cutIdx).trim(),
+        quotedHtml: trimmedHtml.slice(cutIdx).trim(),
+      };
+    }
+  }
+
+  // 2. Plain-text fallback or plain-text-wrapped-in-div splitting
+  const sourceText = (rawText || '').trim();
+  if (sourceText) {
+    const quoteMatch = sourceText.match(
+      /(?:^|\r?\n\r?\n)(On\s+.+?\s+wrote:\r?\n[\s\S]*|-----Original Message-----[\s\S]*|---------- Forwarded message ---------[\s\S]*)$/i
+    );
+    if (quoteMatch && typeof quoteMatch.index === 'number' && quoteMatch.index > 0) {
+      const mainPart = sourceText.slice(0, quoteMatch.index).trimEnd();
+      const quotedPart = (quoteMatch[1] || quoteMatch[0]).trim();
+      if (mainPart) {
+        return {
+          mainHtml: `<div style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(mainPart)}</div>`,
+          quotedHtml: `<blockquote style="margin: 0; padding-left: 12px; border-left: 2px solid #cbd5e1; color: #475569; white-space: pre-wrap;">${escapeHtml(quotedPart)}</blockquote>`,
+        };
+      }
+    }
+  }
+
+  if (!trimmedHtml && sourceText) {
+    return {
+      mainHtml: `<div style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(sourceText)}</div>`,
+      quotedHtml: '',
+    };
+  }
+
+  return { mainHtml: trimmedHtml, quotedHtml: '' };
+}
+
+export function SandboxedEmailBody({ html, text, compact = false }: SandboxedEmailBodyProps) {
   const [allowRemoteImages, setAllowRemoteImages] = useState(false);
+  const [showTrimmedContent, setShowTrimmedContent] = useState(false);
+  const [iframeHeight, setIframeHeight] = useState<number>(compact ? 120 : 200);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const { mainHtml, quotedHtml } = useMemo(
+    () => splitQuotedContent(html, text),
+    [html, text]
+  );
+
+  const combinedSourceHtml = useMemo(() => {
+    if (!quotedHtml) return mainHtml;
+    if (!showTrimmedContent) return mainHtml;
+    return `${mainHtml}<div style="margin-top: 14px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">${quotedHtml}</div>`;
+  }, [mainHtml, quotedHtml, showTrimmedContent]);
 
   const { hasRemoteImages, blockedHtml } = useMemo(() => {
-    return inspectRemoteImages(html);
-  }, [html]);
+    return inspectRemoteImages(combinedSourceHtml);
+  }, [combinedSourceHtml]);
 
   const activeHtml = useMemo(() => {
-    if (!html && text) {
-      const escaped = text
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-      return `<pre style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #0f172a; margin: 0;">${escaped}</pre>`;
+    if (!combinedSourceHtml && text) {
+      return `<pre style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #0f172a; margin: 0;">${escapeHtml(text)}</pre>`;
     }
-    return allowRemoteImages || !hasRemoteImages ? html : blockedHtml;
-  }, [html, text, allowRemoteImages, hasRemoteImages, blockedHtml]);
+    return allowRemoteImages || !hasRemoteImages ? combinedSourceHtml : blockedHtml;
+  }, [combinedSourceHtml, text, allowRemoteImages, hasRemoteImages, blockedHtml]);
 
-  // Construct complete sandboxed document for srcDoc attribute
   const srcDocContent = useMemo(() => {
     return `<!DOCTYPE html>
 <html>
@@ -37,14 +112,18 @@ export function SandboxedEmailBody({ html, text }: SandboxedEmailBodyProps) {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>
       *, *:before, *:after { box-sizing: border-box; }
-      body {
+      html, body {
         margin: 0;
-        padding: 12px 16px;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        padding: 0;
+        background: #ffffff;
+        overflow-x: hidden;
+      }
+      body {
+        padding: 4px 2px 8px 2px;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
         line-height: 1.6;
         color: #0f172a;
-        background: #ffffff;
         word-break: break-word;
         overflow-wrap: break-word;
       }
@@ -56,8 +135,15 @@ export function SandboxedEmailBody({ html, text }: SandboxedEmailBodyProps) {
         max-width: 100%;
         height: auto;
       }
+      blockquote {
+        margin: 8px 0 0 0;
+        padding-left: 12px;
+        border-left: 2px solid #cbd5e1;
+        color: #475569;
+      }
       pre, code {
         white-space: pre-wrap;
+        font-family: inherit;
       }
       table {
         max-width: 100% !important;
@@ -65,17 +151,40 @@ export function SandboxedEmailBody({ html, text }: SandboxedEmailBodyProps) {
     </style>
   </head>
   <body>
-    ${activeHtml}
+    ${activeHtml || '<span style="color:#94a3b8;font-style:italic;">(No message body)</span>'}
   </body>
 </html>`;
   }, [activeHtml]);
 
+  const syncHeight = useCallback(() => {
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    try {
+      const doc = iframe.contentDocument;
+      if (doc && doc.body) {
+        const nextHeight = Math.max(
+          doc.documentElement?.scrollHeight || 0,
+          doc.body.scrollHeight || 0,
+          64
+        );
+        setIframeHeight(Math.min(nextHeight + 8, 2400));
+      }
+    } catch {
+      // Fallback if cross-origin
+    }
+  }, []);
+
+  useEffect(() => {
+    const t = setTimeout(syncHeight, 60);
+    return () => clearTimeout(t);
+  }, [srcDocContent, syncHeight]);
+
   return (
-    <div className="w-full flex flex-col space-y-3">
+    <div className="w-full flex flex-col space-y-2.5">
       {hasRemoteImages && !allowRemoteImages && (
-        <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+        <div className="flex items-center justify-between px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 text-xs">
           <div className="flex items-center space-x-2">
-            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-blue-600 shrink-0" />
             <span>
               Remote images are blocked to protect your privacy and prevent tracking pixels.
             </span>
@@ -84,20 +193,38 @@ export function SandboxedEmailBody({ html, text }: SandboxedEmailBodyProps) {
             size="sm"
             variant="outline"
             onClick={() => setAllowRemoteImages(true)}
-            className="h-7 text-xs bg-white hover:bg-amber-100 border-amber-300 text-amber-900 ml-3 shrink-0"
+            className="h-7 text-xs bg-white hover:bg-slate-100 border-slate-300 text-slate-900 ml-3 shrink-0"
           >
-            <ImageIcon className="w-3.5 h-3.5 mr-1 text-amber-600" />
+            <ImageIcon className="w-3.5 h-3.5 mr-1 text-blue-600" />
             Load images
           </Button>
         </div>
       )}
 
       <iframe
+        ref={iframeRef}
+        onLoad={syncHeight}
         srcDoc={srcDocContent}
         title="Email content preview"
-        sandbox="allow-popups allow-popups-to-escape-sandbox"
-        className="w-full min-h-[380px] h-[55vh] border-0 rounded-lg overflow-y-auto bg-white transition-all duration-150"
+        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        style={{ height: `${iframeHeight}px` }}
+        className="w-full border-0 rounded-md bg-white transition-[height] duration-150"
       />
+
+      {quotedHtml && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={() => setShowTrimmedContent((prev) => !prev)}
+            title={showTrimmedContent ? 'Hide trimmed content' : 'Show trimmed content'}
+            aria-label={showTrimmedContent ? 'Hide trimmed content' : 'Show trimmed content'}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-800 text-[11px] font-medium transition-colors"
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+            <span>{showTrimmedContent ? 'Hide trimmed content' : 'Show trimmed content'}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

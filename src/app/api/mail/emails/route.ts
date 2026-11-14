@@ -300,6 +300,8 @@ export async function GET(req: NextRequest) {
         securityDetails: parseSecurityDetails(e.headers || e['header:Authentication-Results:asRaw']),
         headers: {
           messageId: e.messageId?.[0] || '',
+          inReplyTo: Array.isArray(e.inReplyTo) ? e.inReplyTo : [],
+          references: Array.isArray(e.references) ? e.references : [],
           dkimResult: 'PASS',
           spfResult: 'PASS',
         },
@@ -695,6 +697,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const inReplyTo = Array.isArray(body.inReplyTo)
+      ? body.inReplyTo
+          .filter((v: unknown): v is string => typeof v === 'string' && Boolean(v.trim()))
+          .map((v: string) => v.trim().replace(/^<|>$/g, ''))
+      : [];
+    const references = Array.isArray(body.references)
+      ? body.references
+          .filter((v: unknown): v is string => typeof v === 'string' && Boolean(v.trim()))
+          .map((v: string) => v.trim().replace(/^<|>$/g, ''))
+      : [];
+
     // 3. Create the message in Sent Items and submit via JMAP EmailSubmission/set
     const submitResponses = await callStalwartJmap([
       [
@@ -709,6 +722,8 @@ export async function POST(req: NextRequest) {
               to: toObjs,
               ...(ccObjs ? { cc: ccObjs } : {}),
               ...(bccObjs ? { bcc: bccObjs } : {}),
+              ...(inReplyTo.length > 0 ? { inReplyTo } : {}),
+              ...(references.length > 0 ? { references } : {}),
               subject: finalSubject,
               bodyValues: {
                 text: { value: finalText },

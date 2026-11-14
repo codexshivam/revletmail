@@ -125,6 +125,7 @@ export function FloatingComposeModal() {
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isSavingDraftRef = useRef(false);
   const lastSavedSigRef = useRef<string>('');
+  const isSubmittingRef = useRef(false);
 
   const extractEmailList = (input: string): string[] => {
     return input
@@ -179,6 +180,9 @@ export function FloatingComposeModal() {
   useEffect(() => {
     if (!composeState.isOpen) {
       lastSavedSigRef.current = '';
+      isSubmittingRef.current = false;
+    } else {
+      isSubmittingRef.current = false;
     }
   }, [composeState.isOpen]);
 
@@ -530,7 +534,7 @@ export function FloatingComposeModal() {
   };
 
   const handleSend = async () => {
-    if (isSending) return;
+    if (isSending || isSubmittingRef.current) return;
 
     const extraTo = extractEmailList(recipientInput);
     const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
@@ -544,6 +548,12 @@ export function FloatingComposeModal() {
       return;
     }
 
+    isSubmittingRef.current = true;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
     const extraCc = extractEmailList(ccInput);
     const finalCc = Array.from(new Set([...composeState.cc, ...extraCc]));
 
@@ -553,10 +563,11 @@ export function FloatingComposeModal() {
     const stashedIdentity = selectedIdentity;
     const stashedSubject = composeState.subject || '(No Subject)';
     const stashedBody = composeState.bodyText;
+    const stashedQuotedText = quotedText.trim();
     const stashedDraftId = composeState.draftId || latestDraftRef.current.draftId;
-    const finalBody = quotedText.trim()
-      ? (stashedBody.trim() ? `${stashedBody.trim()}\n\n${quotedText.trim()}` : quotedText.trim())
-      : stashedBody;
+    const stashedInReplyTo = composeState.replyInReplyTo || [];
+    const stashedReferences = composeState.replyReferences || [];
+    const stashedThreadId = composeState.replyThreadId || null;
     const stashedAttachments = [...attachments];
 
     // Close compose immediately to provide seamless instant UX
@@ -579,7 +590,11 @@ export function FloatingComposeModal() {
           cc: finalCc,
           bcc: finalBcc,
           subject: stashedSubject,
-          bodyText: finalBody,
+          bodyText: stashedBody,
+          quotedText: stashedQuotedText,
+          inReplyTo: stashedInReplyTo,
+          references: stashedReferences,
+          threadId: stashedThreadId,
           attachments: stashedAttachments,
           draftId: stashedDraftId || undefined,
         });

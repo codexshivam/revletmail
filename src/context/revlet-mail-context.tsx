@@ -53,6 +53,9 @@ interface ComposePrefill {
   bodyText: string;
   quotedText?: string;
   replyToMessageId?: string;
+  replyThreadId?: string | null;
+  replyInReplyTo?: string[];
+  replyReferences?: string[];
   autoMatchedAlias?: string | null;
 }
 
@@ -172,6 +175,10 @@ interface RevletMailContextValue {
     bcc?: string[];
     subject: string;
     bodyText: string;
+    quotedText?: string;
+    inReplyTo?: string[];
+    references?: string[];
+    threadId?: string | null;
     attachments?: JmapAttachment[];
     draftId?: string | null;
   }) => Promise<{ ok: boolean; smtpMessage: string }>;
@@ -186,7 +193,7 @@ interface RevletMailContextValue {
   // Compose Modal State (including Smart Reply-From Matching & Drafts)
   composeState: ComposePrefill;
   openComposeNew: (defaultFromIdentityId?: string, prefillTo?: string) => void;
-  openSmartReply: (email: JmapEmail) => void;
+  openSmartReply: (email: JmapEmail, mode?: 'reply' | 'reply_all') => void;
   openComposeDraft: (draftEmail: JmapEmail) => void;
   saveDraft: (draft: {
     draftId?: string | null;
@@ -1662,6 +1669,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       bcc?: string[];
       subject: string;
       bodyText: string;
+      quotedText?: string;
+      inReplyTo?: string[];
+      references?: string[];
+      threadId?: string | null;
       attachments?: JmapAttachment[];
       draftId?: string | null;
     }): Promise<{ ok: boolean; smtpMessage: string }> => {
@@ -1696,17 +1707,33 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         };
       }
 
+      const escapeHtmlLocal = (str: string) =>
+        str
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#039;');
+
+      const cleanBodyText = input.bodyText.trimEnd();
+      const cleanQuotedText = (input.quotedText || '').trim();
+      const fullPlainText = cleanQuotedText
+        ? (cleanBodyText ? `${cleanBodyText}\n\n${cleanQuotedText}` : cleanQuotedText)
+        : cleanBodyText;
+
       const hasSig = Boolean(
         selectedIdentity.htmlSignature && selectedIdentity.htmlSignature.trim()
       );
-      const composedBodyHtml = `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0F172A; white-space: pre-wrap;">${input.bodyText}</div>${
-        hasSig
-          ? `<hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 16px 0;"/>${selectedIdentity.htmlSignature}`
-          : ''
-      }`;
+      const sigHtml = hasSig
+        ? `<hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 16px 0;"/>${selectedIdentity.htmlSignature}`
+        : '';
+      const quoteHtml = cleanQuotedText
+        ? `<div class="gmail_extra" style="margin-top: 16px;"><blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 2px solid #cbd5e1; padding-left: 1ex; color: #475569; white-space: pre-wrap;">${escapeHtmlLocal(cleanQuotedText)}</blockquote></div>`
+        : '';
+      const composedBodyHtml = `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0F172A; white-space: pre-wrap;">${escapeHtmlLocal(cleanBodyText)}</div>${sigHtml}${quoteHtml}`;
 
       let serverEmailId = `msg-sent-${Date.now()}`;
-      let serverThreadId = `thr-sent-${Date.now()}`;
+      let serverThreadId = input.threadId || `thr-sent-${Date.now()}`;
       let serverSmtpMessage = relayResult.smtpMessage;
 
       const targetDraftId = input.draftId || composeState.draftId;
@@ -1727,8 +1754,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               cc: input.cc || [],
               bcc: input.bcc || [],
               subject: input.subject || '(No Subject)',
-              bodyText: input.bodyText,
+              bodyText: fullPlainText,
               bodyHtml: composedBodyHtml,
+              inReplyTo: input.inReplyTo || [],
+              references: input.references || [],
               draftId: targetDraftId || undefined,
             }),
           });
@@ -2123,7 +2152,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   );
 
   const openSmartReply = useCallback(
-    (email: JmapEmail) => {
+    (email: JmapEmail, mode?: 'reply' | 'reply_all') => {
       // PRD 5.2.3: Smart Reply-From Matching!
       // When replying to an email sent to an alias (e.g. admissions@apex.edu.np),
       // automatically pre-select that alias's JMAP Identity as "From" instead of primary_email.
@@ -2137,11 +2166,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         ? email.subject
         : `Re: ${email.subject}`;
 
-      // Respect Default reply behavior (Reply vs Reply all) from user preferences
+      // Respect explicit mode or Default reply behavior (Reply vs Reply all) from user preferences
       const defaultReplyPref = typeof window !== 'undefined'
         ? localStorage.getItem('revlet_setting_default_reply')
         : 'reply';
-      const isReplyAll = defaultReplyPref === 'reply_all';
+      const isReplyAll = mode ? mode === 'reply_all' : defaultReplyPref === 'reply_all';
 
       const replyCc: string[] = [];
       if (isReplyAll) {
@@ -2159,6 +2188,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         });
       }
 
+      const cleanOriginalText = (email.bodyText || email.snippet || '').trimEnd();
+      const quotedLines = cleanOriginalText
+        ? cleanOriginalText.split('\n').map((line) => `> ${line}`).join('\n')
+        : '>';
+
+      const parentMsgId = email.headers?.messageId?.trim();
+      const prevRefs = Array.isArray(email.headers?.references) ? email.headers!.references : [];
+      const nextRefs = parentMsgId
+        ? Array.from(new Set([...prevRefs, parentMsgId]))
+        : prevRefs;
+
       setComposeState({
         isOpen: true,
         fromIdentityId: matchedIdentity.id,
@@ -2167,8 +2207,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         bcc: [],
         subject: reSubject,
         bodyText: '',
-        quotedText: `On ${new Date(email.receivedAt).toLocaleString()}, ${email.from.name || email.from.email} <${email.from.email}> wrote:\n> ${email.bodyText.split('\n').join('\n> ')}`,
+        quotedText: `On ${new Date(email.receivedAt).toLocaleString()}, ${email.from.name || email.from.email} <${email.from.email}> wrote:\n${quotedLines}`,
         replyToMessageId: email.id,
+        replyThreadId: email.threadId || null,
+        replyInReplyTo: parentMsgId ? [parentMsgId] : [],
+        replyReferences: nextRefs,
         autoMatchedAlias: !matchedIdentity.isPrimary ? matchedIdentity.email : null,
       });
     },

@@ -230,6 +230,8 @@ export interface JmapEmail {
   securityDetails?: EmailSecurityDetails;
   headers?: {
     messageId: string;
+    inReplyTo?: string[];
+    references?: string[];
     sesConfigurationSet?: string;
     dkimResult?: 'PASS' | 'NONE';
     spfResult?: 'PASS' | 'SOFTFAIL';
