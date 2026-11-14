@@ -66,7 +66,9 @@ import {
   Layers,
   Calendar,
   Smartphone,
+  Menu,
 } from 'lucide-react';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { FloatingComposeModal } from './floating-compose-modal';
 import { GmailSettingsModal } from './gmail-settings-modal';
@@ -118,6 +120,7 @@ export function JmapWebmailClient({
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Power feature modals state
@@ -991,22 +994,34 @@ export function JmapWebmailClient({
   const userPrimaryEmail =
     currentUser?.email || activeMailbox?.primary_email || 'hello@shivamyadav.com.np';
 
-  return (
-    <div className="h-screen w-full flex bg-white overflow-hidden text-zinc-900 antialiased">
-      {/* 1. LEFT NAVIGATION RAIL (Styled like app.revlet.me) */}
-      <aside className="w-60 bg-slate-50 border-r border-slate-200 flex flex-col shrink-0 h-screen select-none">
+  const renderSidebarNav = (isMobileDrawer: boolean = false) => {
+    return (
+      <div className="flex flex-col h-full bg-slate-50 select-none">
         {/* Brand Lockup */}
         <div className="px-5 pt-5 pb-4 shrink-0 flex items-center justify-between">
           <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
             Revlet<span className="font-semibold text-slate-600">Mail</span>
           </span>
+          {isMobileDrawer && (
+            <button
+              type="button"
+              onClick={() => setIsMobileDrawerOpen(false)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors"
+              title="Close drawer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
-        {/* Improved Compose Action */}
+        {/* Compose Action */}
         <div className="px-3 pb-3.5 shrink-0">
           <button
             type="button"
-            onClick={() => openComposeNew()}
+            onClick={() => {
+              openComposeNew();
+              if (isMobileDrawer) setIsMobileDrawerOpen(false);
+            }}
             className="w-full flex items-center justify-start gap-2.5 px-3 h-9 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-xs shadow-xs hover:shadow transition-all tracking-tight group"
           >
             <Plus className="w-4 h-4 stroke-[2.25] text-white/90 group-hover:text-white transition-colors" />
@@ -1038,6 +1053,8 @@ export function JmapWebmailClient({
                 onClick={() => {
                   setActiveFolder(folder.id);
                   setSelectedAliasFilter(null);
+                  setSelectedEmailId(null);
+                  if (isMobileDrawer) setIsMobileDrawerOpen(false);
                 }}
                 className={cn(
                   "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
@@ -1120,6 +1137,8 @@ export function JmapWebmailClient({
                       onClick={() => {
                         setActiveFolder('inbox');
                         setSelectedAliasFilter(isSelected ? null : cleanAliasEmail);
+                        setSelectedEmailId(null);
+                        if (isMobileDrawer) setIsMobileDrawerOpen(false);
                       }}
                       className={cn(
                         "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
@@ -1189,6 +1208,8 @@ export function JmapWebmailClient({
                       onClick={() => {
                         setActiveFolder('inbox');
                         setSelectedAliasFilter(isSelected ? null : grp.group_email);
+                        setSelectedEmailId(null);
+                        if (isMobileDrawer) setIsMobileDrawerOpen(false);
                       }}
                       className={cn(
                         "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
@@ -1222,19 +1243,24 @@ export function JmapWebmailClient({
 
         {/* Bottom Pinned Items */}
         <div className="p-3 border-t border-slate-200 space-y-1 bg-slate-50 shrink-0 mt-auto">
+          {!isMobileDrawer && (
+            <button
+              type="button"
+              onClick={() => setIsShortcutsHelpOpen(true)}
+              className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
+              title="Keyboard shortcuts cheat sheet"
+            >
+              <Keyboard className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-slate-950 transition-all stroke-[2]" />
+              <span>Shortcuts</span>
+              <kbd className="ml-auto text-[10px] font-mono text-slate-500 bg-slate-200/80 px-1 rounded">?</kbd>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setIsShortcutsHelpOpen(true)}
-            className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
-            title="Keyboard shortcuts cheat sheet"
-          >
-            <Keyboard className="w-4 h-4 shrink-0 text-slate-600 group-hover:text-slate-950 transition-all stroke-[2]" />
-            <span>Shortcuts</span>
-            <kbd className="ml-auto text-[10px] font-mono text-slate-500 bg-slate-200/80 px-1 rounded">?</kbd>
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsSettingsModalOpen(true)}
+            onClick={() => {
+              setIsSettingsModalOpen(true);
+              if (isMobileDrawer) setIsMobileDrawerOpen(false);
+            }}
             className="w-full flex items-center gap-2.5 px-3 h-8 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-200/70 border border-transparent hover:border-slate-300/80 transition-all group"
             title="RevletMail Settings"
           >
@@ -1242,16 +1268,50 @@ export function JmapWebmailClient({
             <span>Settings</span>
           </button>
         </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="h-screen w-full flex bg-white overflow-hidden text-zinc-900 antialiased">
+      {/* 1. LEFT NAVIGATION RAIL (Desktop: permanent; untouched layout) */}
+      <aside className="hidden lg:flex w-60 bg-slate-50 border-r border-slate-200 flex-col shrink-0 h-screen select-none">
+        {renderSidebarNav(false)}
       </aside>
+
+      {/* Mobile & Tablet Navigation Drawer */}
+      <Sheet open={isMobileDrawerOpen} onOpenChange={setIsMobileDrawerOpen}>
+        <SheetContent side="left" className="w-[280px] sm:w-[320px] p-0 bg-slate-50 border-r border-slate-200 flex flex-col h-full [&>button]:hidden">
+          <SheetHeader className="sr-only">
+            <SheetTitle>Navigation Menu</SheetTitle>
+          </SheetHeader>
+          {renderSidebarNav(true)}
+        </SheetContent>
+      </Sheet>
 
       {/* 2. MAIN WORKSPACE: HEADER + SPLIT THREAD LIST & READING PANE */}
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-white">
-        {/* Top Header Bar: Increased height (h-16 / 64px) */}
-        <header className="h-16 border-b border-zinc-200/80 px-5 flex items-center justify-between gap-4 shrink-0">
-          {/* Search Bar: Taller widget (h-10) with Trailing Filter Button & Gmail-Style Filter Popover */}
-          <div className="relative flex-1 max-w-2xl">
+        {/* Top Header Bar: Responsive height (h-14 sm:h-16) */}
+        <header className="h-14 sm:h-16 border-b border-zinc-200/80 px-3 sm:px-5 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 bg-white">
+          {/* Mobile & Tablet Drawer Trigger + Brand Logo */}
+          <div className="lg:hidden flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileDrawerOpen(true)}
+              className="p-1.5 -ml-1 text-slate-700 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors"
+              title="Open Navigation"
+            >
+              <Menu className="w-5 h-5 stroke-[2.25]" />
+            </button>
+            <span className="font-bold text-[16px] tracking-tight text-slate-950 font-headline hidden xs:inline-block">
+              Revlet<span className="font-semibold text-slate-600">Mail</span>
+            </span>
+          </div>
+
+          {/* Search Bar */}
+          <div className="relative flex-1 min-w-0 max-w-2xl">
             <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="webmail-search-input"
                 type="text"
@@ -1262,10 +1322,10 @@ export function JmapWebmailClient({
                     setIsSearchFilterOpen(false);
                   }
                 }}
-                placeholder="Search mail... (/ to focus, ⌘K for palette)"
-                className="w-full h-10 pl-10 pr-24 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
+                placeholder="Search mail..."
+                className="w-full h-9 sm:h-10 pl-9 sm:pl-10 pr-20 sm:pr-24 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
               />
-              <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
                 {searchQuery && (
                   <button
                     type="button"
@@ -1498,12 +1558,12 @@ export function JmapWebmailClient({
           </div>
 
           {/* Right Header Controls */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Sync Refresh Button */}
             <button
               type="button"
               onClick={handleManualRefresh}
-              className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50 transition-colors"
+              className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50 transition-colors"
               title="Synchronize mail"
             >
               <RefreshCw className={cn('w-4 h-4', isRefreshing && 'animate-spin text-slate-950')} />
@@ -1513,13 +1573,13 @@ export function JmapWebmailClient({
             <button
               type="button"
               onClick={() => setIsProfileModalOpen(true)}
-              className="h-9 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 flex items-center gap-2 text-xs text-left transition-colors shadow-2xs shrink-0"
+              className="h-8 sm:h-9 px-2 sm:px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 flex items-center gap-2 text-xs text-left transition-colors shadow-2xs shrink-0"
               title="Account profile"
             >
               <div className="w-5 h-5 rounded-full bg-slate-950 text-white flex items-center justify-center text-[10px] font-bold uppercase shrink-0">
                 <User className="w-3 h-3 text-white" />
               </div>
-              <div className="flex items-center gap-1.5 whitespace-nowrap min-w-0">
+              <div className="hidden sm:flex items-center gap-1.5 whitespace-nowrap min-w-0">
                 <span className="font-semibold text-slate-950">
                   {userDisplayName}
                 </span>
@@ -1942,17 +2002,80 @@ export function JmapWebmailClient({
                 <p className="text-xs">Select an email from the list to view its contents.</p>
               </div>
             ) : (
-              <div className="flex-1 flex flex-col p-6 max-w-4xl space-y-6">
-                {/* Mobile Back Button */}
-                <div className="md:hidden pb-2 border-b border-zinc-200">
+              <div className="flex-1 flex flex-col p-4 sm:p-6 max-w-4xl space-y-4 sm:space-y-6">
+                {/* Mobile Reading Pane App Bar */}
+                <div className="md:hidden sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-zinc-200/90 -mx-4 -mt-4 px-3 py-2 flex items-center justify-between gap-1 shrink-0 mb-2 shadow-2xs">
                   <button
                     type="button"
                     onClick={() => setSelectedEmailId(null)}
-                    className="inline-flex items-center gap-1 text-xs text-zinc-600 hover:text-zinc-900"
+                    className="inline-flex items-center gap-1 py-1.5 px-2 -ml-1 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-100 transition-colors"
                   >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                    <span>Back to inbox</span>
+                    <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                    <span className="capitalize">{activeFolder}</span>
                   </button>
+
+                  <div className="flex items-center gap-0.5">
+                    {/* Archive */}
+                    {selectedEmail.folder !== 'archive' && selectedEmail.folder !== 'trash' && selectedEmail.folder !== 'drafts' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          moveEmailToFolder(selectedEmail.id, 'archive');
+                          setSelectedEmailId(null);
+                          toast({ title: 'Archived' });
+                        }}
+                        className="p-1.5 rounded-lg text-slate-600 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                        title="Archive"
+                      >
+                        <Archive className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {/* Delete / Trash */}
+                    {selectedEmail.folder !== 'trash' && selectedEmail.folder !== 'drafts' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          moveEmailToFolder(selectedEmail.id, 'trash');
+                          setSelectedEmailId(null);
+                          toast({ title: 'Moved to trash' });
+                        }}
+                        className="p-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-red-50 transition-colors"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {/* Star / Unstar */}
+                    <button
+                      type="button"
+                      onClick={() => toggleEmailStar(selectedEmail.id)}
+                      className="p-1.5 rounded-lg text-slate-600 hover:text-amber-500 hover:bg-slate-100 transition-colors"
+                      title={selectedEmail.isFlagged ? 'Starred' : 'Not starred'}
+                    >
+                      <Star
+                        className={cn(
+                          'w-4 h-4',
+                          selectedEmail.isFlagged ? 'text-amber-500 fill-amber-500' : 'text-slate-500'
+                        )}
+                      />
+                    </button>
+
+                    {/* Mark Unread */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleEmailRead(selectedEmail.id, false);
+                        setSelectedEmailId(null);
+                        toast({ title: 'Marked as unread' });
+                      }}
+                      className="p-1.5 rounded-lg text-slate-600 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                      title="Mark as unread"
+                    >
+                      <Mail className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Conversation Header & Action Row */}
@@ -2771,11 +2894,50 @@ export function JmapWebmailClient({
                     </div>
                   </div>
                 )}
+
+                {/* Bottom Docked Quick Action Bar for Mobile View */}
+                <div className="md:hidden sticky bottom-0 z-20 bg-white/95 backdrop-blur-xs border-t border-zinc-200/90 -mx-4 -mb-4 px-3 py-2.5 flex items-center justify-around gap-2 bg-slate-50/90">
+                  <button
+                    type="button"
+                    onClick={() => openSmartReply(selectedEmail)}
+                    className="flex-1 flex items-center justify-center gap-1.5 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 shadow-2xs transition-colors"
+                  >
+                    <Reply className="w-3.5 h-3.5" />
+                    <span>Reply</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openComposeNew(undefined, '');
+                      updateComposeState({
+                        subject: `Fwd: ${selectedEmail.subject}`,
+                        bodyText: `\n\n---------- Forwarded message ---------\nFrom: ${selectedEmail.from.name || selectedEmail.from.email} <${selectedEmail.from.email}>\nDate: ${new Date(selectedEmail.receivedAt).toLocaleString()}\nSubject: ${selectedEmail.subject}\nTo: ${selectedEmail.deliveredTo}\n\n${selectedEmail.snippet}`,
+                      });
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 shadow-2xs transition-colors"
+                  >
+                    <Forward className="w-3.5 h-3.5" />
+                    <span>Forward</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {/* Floating Compose Action Button (Mobile Only: visible when list is active) */}
+      {!selectedEmailId && (
+        <button
+          type="button"
+          onClick={() => openComposeNew()}
+          className="md:hidden fixed bottom-6 right-5 z-30 h-13 w-13 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-xl flex items-center justify-center transition-all active:scale-95"
+          title="Compose new message"
+          aria-label="Compose new message"
+        >
+          <Plus className="w-6 h-6 stroke-[2.5]" />
+        </button>
+      )}
 
       {/* Floating Compose Modal */}
       <FloatingComposeModal />
@@ -2789,7 +2951,7 @@ export function JmapWebmailClient({
 
       {/* User Database Details Modal */}
       <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
-        <DialogContent className="w-[92vw] max-w-2xl h-[75vh] max-h-[75vh] flex flex-col p-0 overflow-hidden bg-white text-zinc-900 border border-slate-200 shadow-2xl rounded-2xl [&>button]:hidden">
+        <DialogContent className="w-[94vw] sm:w-[92vw] max-w-lg h-auto max-h-[85vh] flex flex-col p-0 overflow-hidden bg-white text-zinc-900 border border-slate-200 shadow-2xl rounded-2xl [&>button]:hidden">
           <DialogHeader className="px-6 py-5 border-b border-slate-200 bg-slate-50/80 shrink-0 flex flex-row items-center justify-between">
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-11 h-11 rounded-full bg-slate-950 text-white flex items-center justify-center text-base font-bold uppercase shrink-0 shadow-xs">

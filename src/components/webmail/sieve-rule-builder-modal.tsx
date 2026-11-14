@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { VisualSieveRule, JmapFolderRole } from '@/types/schema';
-import { Sliders, Plus, Trash2, ArrowRight, X, Filter } from 'lucide-react';
+import { Sliders, Plus, Trash2, ArrowRight, X, Filter, ChevronLeft } from 'lucide-react';
 
 interface SieveRuleBuilderModalProps {
   isOpen: boolean;
@@ -129,18 +129,26 @@ export function SieveRuleBuilderModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[92vw] max-w-3xl h-[75vh] max-h-[75vh] flex flex-col p-0 overflow-hidden bg-white text-zinc-900 border border-slate-200 shadow-2xl rounded-2xl [&>button]:hidden">
-        {/* Header with Title and Prominent X Close Button */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100">
+      <DialogContent className="w-full h-[100dvh] max-w-none max-h-none sm:w-[92vw] sm:max-w-3xl sm:h-[80vh] sm:max-h-[80vh] fixed inset-0 sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] rounded-none sm:rounded-2xl border-0 sm:border border-slate-200 shadow-none sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white text-zinc-900 [&>button]:hidden">
+        {/* Header with Title and Prominent X / Back Button */}
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
+          <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors"
+              title="Back"
+            >
+              <ChevronLeft className="w-5 h-5 stroke-[2.25]" />
+            </button>
+            <div className="hidden sm:flex p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100 shrink-0">
               <Sliders className="w-5 h-5 stroke-[2.25]" />
             </div>
-            <div>
-              <DialogTitle className="text-base font-bold text-slate-900 font-headline">
+            <div className="min-w-0">
+              <DialogTitle className="text-base font-bold text-slate-900 font-headline truncate">
                 Email Filter Rules
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500 font-normal">
+              <DialogDescription className="text-xs text-slate-500 font-normal hidden sm:block">
                 Automatically star, archive, or organize incoming emails matching specific criteria.
               </DialogDescription>
             </div>
@@ -157,7 +165,7 @@ export function SieveRuleBuilderModal({
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {/* Rules List Header */}
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
@@ -354,7 +362,7 @@ export function SieveRuleBuilderModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-slate-100 bg-slate-50 flex items-center justify-end text-xs shrink-0">
+        <div className="px-4 sm:px-6 py-3 border-t border-slate-100 bg-slate-50 flex items-center justify-end text-xs shrink-0">
           <Button
             type="button"
             variant="outline"

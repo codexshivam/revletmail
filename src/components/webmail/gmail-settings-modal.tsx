@@ -27,6 +27,7 @@ import {
   Check,
   Loader2,
   ChevronDown,
+  ChevronLeft,
   FileText,
   Sparkles,
   Edit3,
@@ -401,18 +402,26 @@ export function GmailSettingsModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-[92vw] max-w-4xl h-[75vh] max-h-[75vh] flex flex-col p-0 overflow-hidden bg-white text-zinc-900 border border-slate-200 shadow-2xl rounded-2xl [&>button]:hidden">
-        {/* Header with Title and Prominent X Close Button */}
-        <div className="px-6 py-4 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100">
+      <DialogContent className="w-full h-[100dvh] max-w-none max-h-none sm:w-[92vw] sm:max-w-4xl sm:h-[80vh] sm:max-h-[80vh] fixed inset-0 sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] rounded-none sm:rounded-2xl border-0 sm:border border-slate-200 shadow-none sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white text-zinc-900 [&>button]:hidden">
+        {/* Header with Title and Prominent X / Back Button */}
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
+          <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors"
+              title="Back"
+            >
+              <ChevronLeft className="w-5 h-5 stroke-[2.25]" />
+            </button>
+            <div className="hidden sm:flex p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100 shrink-0">
               <Settings className="w-5 h-5 stroke-[2.25]" />
             </div>
-            <div>
-              <DialogTitle className="text-base font-bold text-slate-900 font-headline">
+            <div className="min-w-0">
+              <DialogTitle className="text-base font-bold text-slate-900 font-headline truncate">
                 Settings
               </DialogTitle>
-              <p className="text-xs text-slate-500 font-normal">
+              <p className="text-xs text-slate-500 font-normal hidden sm:block">
                 Manage your mail preferences, signatures, password, and filters.
               </p>
             </div>
@@ -429,7 +438,7 @@ export function GmailSettingsModal({
         </div>
 
         {/* Tab Strip */}
-        <div className="px-6 border-b border-slate-200 bg-slate-50/80 shrink-0 flex items-center space-x-1 text-xs font-semibold overflow-x-auto">
+        <div className="px-3 sm:px-6 border-b border-slate-200 bg-slate-50/80 shrink-0 flex items-center space-x-1 text-xs font-semibold overflow-x-auto no-scrollbar scroll-smooth">
           {[
             { id: 'general', label: 'General', icon: Sliders },
             { id: 'accounts', label: 'Signatures & Accounts', icon: User },
@@ -444,7 +453,7 @@ export function GmailSettingsModal({
                 type="button"
                 onClick={() => setActiveTab(tab.id as SettingsTab)}
                 className={cn(
-                  'px-4 py-3 border-b-2 transition-all flex items-center gap-2 whitespace-nowrap',
+                  'px-3.5 sm:px-4 py-2.5 sm:py-3 border-b-2 transition-all flex items-center gap-1.5 sm:gap-2 whitespace-nowrap',
                   isActive
                     ? 'border-blue-600 text-blue-700 bg-white font-bold shadow-2xs'
                     : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-white/50'
@@ -458,7 +467,7 @@ export function GmailSettingsModal({
         </div>
 
         {/* Main Tab Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-6 text-xs text-slate-800 space-y-6">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6 text-xs text-slate-800 space-y-6">
           {/* 1. GENERAL TAB */}
           {activeTab === 'general' && (
             <div className="space-y-6 divide-y divide-slate-100 max-w-2xl">
@@ -954,7 +963,7 @@ export function GmailSettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+        <div className="px-4 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
           <Button
             type="button"
             variant="ghost"

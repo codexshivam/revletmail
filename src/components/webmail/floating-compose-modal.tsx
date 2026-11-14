@@ -40,6 +40,7 @@ import {
   ChevronDown,
   UploadCloud,
   Settings,
+  Loader2,
 } from 'lucide-react';
 import { JmapAttachment } from '@/types/schema';
 import { cn } from '@/lib/utils';
@@ -647,37 +648,71 @@ export function FloatingComposeModal() {
     <div
       onKeyDown={handleKeyDown}
       className={cn(
-        'fixed bottom-0 right-4 sm:right-6 z-50 bg-white border border-zinc-200 rounded-t-xl shadow-2xl transition-all duration-200 flex flex-col overflow-hidden',
+        'fixed z-50 bg-white transition-all duration-200 flex flex-col overflow-hidden',
+        // Mobile screen: full screen
+        'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none',
+        // Desktop / tablet: bottom-right floating
+        'sm:inset-auto sm:bottom-0 sm:right-6 sm:border sm:border-zinc-200 sm:rounded-t-xl sm:shadow-2xl',
         isMinimized
-          ? 'w-80 h-12'
+          ? 'sm:w-80 sm:h-12'
           : isExpanded
-          ? 'w-[94vw] max-w-4xl h-[82vh]'
-          : 'w-[94vw] sm:w-[560px] h-[520px]'
+          ? 'sm:w-[94vw] sm:max-w-4xl sm:h-[82vh]'
+          : 'sm:w-[560px] sm:h-[520px]'
       )}
     >
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="h-11 bg-zinc-900 text-white px-4 flex items-center justify-between shrink-0 cursor-pointer select-none"
+        className="h-11 sm:h-11 bg-zinc-900 text-white px-3 sm:px-4 flex items-center justify-between shrink-0 cursor-pointer select-none"
       >
         <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleCloseModal();
+            }}
+            className="sm:hidden p-1 text-zinc-400 hover:text-white rounded"
+            title="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
           <span className="font-medium text-xs tracking-tight truncate">
             {composeState.subject ? composeState.subject : 'New message'}
           </span>
           {!selectedIdentity.isPrimary && (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 hidden sm:inline">
               Alias
             </span>
           )}
         </div>
         <div className="flex items-center gap-1">
+          {/* Mobile Quick Send Button */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSend();
+            }}
+            disabled={isSending}
+            className="sm:hidden px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold flex items-center gap-1 transition-colors"
+          >
+            {isSending ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <>
+                <Send className="w-3 h-3" />
+                <span>Send</span>
+              </>
+            )}
+          </button>
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               setIsMinimized(!isMinimized);
             }}
-            className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors"
+            className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors hidden sm:block"
             title={isMinimized ? 'Expand' : 'Minimize'}
           >
             <Minimize2 className="w-3.5 h-3.5" />
@@ -700,7 +735,7 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               handleCloseModal();
             }}
-            className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors"
+            className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors hidden sm:block"
             title="Close"
           >
             <X className="w-3.5 h-3.5" />
