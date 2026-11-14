@@ -3954,63 +3954,67 @@ export function JmapWebmailClient({
                               <span className="font-mono text-slate-500 text-[11px] mr-1">
                                 {formatFullDate(threadMsg.receivedAt)}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  toggleEmailStar(threadMsg.id);
-                                  toast({
-                                    title: threadMsg.isFlagged
-                                      ? "Removed star from message"
-                                      : "Starred message",
-                                  });
-                                }}
-                                title={threadMsg.isFlagged ? "Unstar message" : "Star message"}
-                                className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-amber-500 flex items-center justify-center transition-colors"
-                              >
-                                <Star
-                                  className={cn(
-                                    "w-3.5 h-3.5",
-                                    threadMsg.isFlagged && "fill-amber-400 text-amber-500"
-                                  )}
-                                />
-                              </button>
-                              {threadMsg.folder === "drafts" ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openComposeDraft(threadMsg)}
-                                  title="Resume draft"
-                                  className="h-7 px-2.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center gap-1 text-[11px] font-semibold transition-colors"
-                                >
-                                  <FileEdit className="w-3 h-3" />
-                                  <span>Resume Draft</span>
-                                </button>
-                              ) : (
+                              {arr.length > 1 && (
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => openSmartReply(threadMsg, "reply")}
-                                    title="Reply"
-                                    className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                                    onClick={() => {
+                                      toggleEmailStar(threadMsg.id);
+                                      toast({
+                                        title: threadMsg.isFlagged
+                                          ? "Removed star from message"
+                                          : "Starred message",
+                                      });
+                                    }}
+                                    title={threadMsg.isFlagged ? "Unstar message" : "Star message"}
+                                    className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 hover:text-amber-500 flex items-center justify-center transition-colors"
                                   >
-                                    <Reply className="w-3 h-3" />
-                                    <span className="hidden sm:inline">Reply</span>
+                                    <Star
+                                      className={cn(
+                                        "w-3.5 h-3.5",
+                                        threadMsg.isFlagged && "fill-amber-400 text-amber-500"
+                                      )}
+                                    />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openSmartReply(threadMsg, "reply_all")}
-                                    title="Reply all"
-                                    className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
-                                  >
-                                    <ReplyAll className="w-3 h-3" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openSmartForward(threadMsg)}
-                                    title="Forward"
-                                    className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
-                                  >
-                                    <Forward className="w-3 h-3" />
-                                  </button>
+                                  {threadMsg.folder === "drafts" ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openComposeDraft(threadMsg)}
+                                      title="Resume draft"
+                                      className="h-7 px-2.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center gap-1 text-[11px] font-semibold transition-colors"
+                                    >
+                                      <FileEdit className="w-3 h-3" />
+                                      <span>Resume Draft</span>
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => openSmartReply(threadMsg, "reply")}
+                                        title="Reply"
+                                        className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                                      >
+                                        <Reply className="w-3 h-3" />
+                                        <span className="hidden sm:inline">Reply</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openSmartReply(threadMsg, "reply_all")}
+                                        title="Reply all"
+                                        className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                                      >
+                                        <ReplyAll className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openSmartForward(threadMsg)}
+                                        title="Forward"
+                                        className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                                      >
+                                        <Forward className="w-3 h-3" />
+                                      </button>
+                                    </>
+                                  )}
                                 </>
                               )}
                               {arr.length > 1 && (
