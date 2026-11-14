@@ -67,7 +67,7 @@ export function FloatingComposeModal() {
   const [ccInput, setCcInput] = useState('');
   const [bccInput, setBccInput] = useState('');
   const [attachments, setAttachments] = useState<JmapAttachment[]>([]);
-  const [showDirectorySuggestions, setShowDirectorySuggestions] = useState(false);
+  const [showDirectorySuggestions, setShowDirectorySuggestions] = useState<'to' | 'cc' | 'bcc' | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDragging, setIsDragging] = useState(false);
@@ -182,10 +182,40 @@ export function FloatingComposeModal() {
     if (!composeState.isOpen) {
       lastSavedSigRef.current = '';
       isSubmittingRef.current = false;
+      setRecipientInput('');
+      setCcInput('');
+      setBccInput('');
+      setShowDirectorySuggestions(null);
+      setDraftStatus('idle');
     } else {
       isSubmittingRef.current = false;
+      setRecipientInput('');
+      setCcInput('');
+      setBccInput('');
+      setShowDirectorySuggestions(null);
+      setIsMinimized(false);
+      setShowCcBcc(composeState.cc.length > 0 || composeState.bcc.length > 0);
+      if (composeState.draftId) {
+        const fullBody = composeState.quotedText?.trim()
+          ? (composeState.bodyText.trim()
+              ? `${composeState.bodyText.trim()}\n\n${composeState.quotedText.trim()}`
+              : composeState.quotedText.trim())
+          : composeState.bodyText;
+        lastSavedSigRef.current = JSON.stringify({
+          to: composeState.to,
+          cc: composeState.cc,
+          bcc: composeState.bcc,
+          subject: (composeState.subject || '').trim(),
+          body: (fullBody || '').trim(),
+        });
+        setDraftStatus('saved');
+      } else {
+        lastSavedSigRef.current = '';
+        setDraftStatus('idle');
+      }
     }
-  }, [composeState.isOpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [composeState.isOpen, composeState.draftId, composeState.replyToMessageId]);
 
   const selectedIdentity = useMemo(() => {
     return (
@@ -307,9 +337,8 @@ export function FloatingComposeModal() {
     triggerSaveDraft,
   ]);
 
-  const directorySuggestions = useMemo(() => {
-    const q = recipientInput.trim().toLowerCase();
-    const items: { label: string; email: string; kind: 'MAILBOX' | 'ALIAS' | 'GROUP' }[] = [
+  const directoryItems = useMemo(() => {
+    return [
       ...orgMailboxes.map((m) => ({
         label: `${m.display_name} (${m.department_group})`,
         email: m.primary_email,
@@ -326,16 +355,29 @@ export function FloatingComposeModal() {
         kind: 'GROUP' as const,
       })),
     ];
+  }, [orgMailboxes, orgEmailAliases, orgGroupAliases]);
 
-    if (!q) return [];
-    return items
-      .filter(
-        (item) =>
-          item.email.toLowerCase().includes(q) ||
-          item.label.toLowerCase().includes(q)
-      )
-      .slice(0, 8);
-  }, [recipientInput, orgMailboxes, orgEmailAliases, orgGroupAliases]);
+  const getDirectorySuggestions = useCallback(
+    (query: string) => {
+      const q = query.trim().toLowerCase();
+      if (!q) return [];
+      return directoryItems
+        .filter(
+          (item) =>
+            item.email.toLowerCase().includes(q) ||
+            item.label.toLowerCase().includes(q)
+        )
+        .slice(0, 8);
+    },
+    [directoryItems]
+  );
+
+  const directorySuggestions = useMemo(() => {
+    if (showDirectorySuggestions === 'to') return getDirectorySuggestions(recipientInput);
+    if (showDirectorySuggestions === 'cc') return getDirectorySuggestions(ccInput);
+    if (showDirectorySuggestions === 'bcc') return getDirectorySuggestions(bccInput);
+    return [];
+  }, [showDirectorySuggestions, recipientInput, ccInput, bccInput, getDirectorySuggestions]);
 
   if (!composeState.isOpen || !selectedIdentity) return null;
 
@@ -348,7 +390,7 @@ export function FloatingComposeModal() {
       updateComposeState({ to: [...composeState.to, ...toAdd] });
     }
     setRecipientInput('');
-    setShowDirectorySuggestions(false);
+    setShowDirectorySuggestions(null);
   };
 
   const removeRecipientChip = (email: string) => {
@@ -398,13 +440,23 @@ export function FloatingComposeModal() {
     const cur = latestDraftRef.current;
     const hasContent =
       cur.to.length > 0 ||
+      cur.cc.length > 0 ||
+      cur.bcc.length > 0 ||
       recipientInput.trim().length > 0 ||
+      ccInput.trim().length > 0 ||
+      bccInput.trim().length > 0 ||
       cur.subject.trim().length > 0 ||
-      cur.bodyText.trim().length > 0;
+      cur.bodyText.trim().length > 0 ||
+      quotedText.trim().length > 0 ||
+      attachments.length > 0;
 
     if (hasContent) {
       await triggerSaveDraft(false);
     }
+    setRecipientInput('');
+    setCcInput('');
+    setBccInput('');
+    setShowDirectorySuggestions(null);
     closeCompose();
   };
 
@@ -562,6 +614,7 @@ export function FloatingComposeModal() {
     const finalBcc = Array.from(new Set([...composeState.bcc, ...extraBcc]));
 
     const stashedIdentity = selectedIdentity;
+    const stashedRawSubject = composeState.subject;
     const stashedSubject = composeState.subject || '(No Subject)';
     const stashedBody = composeState.bodyText;
     const stashedQuotedText = quotedText.trim();
@@ -570,6 +623,27 @@ export function FloatingComposeModal() {
     const stashedReferences = composeState.replyReferences || [];
     const stashedThreadId = composeState.replyThreadId || null;
     const stashedAttachments = [...attachments];
+    const stashedAutoMatchedAlias = composeState.autoMatchedAlias || null;
+
+    const restoreStashedCompose = () => {
+      updateComposeState({
+        isOpen: true,
+        draftId: stashedDraftId,
+        fromIdentityId: stashedIdentity.id,
+        to: finalTo,
+        cc: finalCc,
+        bcc: finalBcc,
+        subject: stashedRawSubject,
+        bodyText: stashedBody,
+        quotedText: stashedQuotedText,
+        replyInReplyTo: stashedInReplyTo,
+        replyReferences: stashedReferences,
+        replyThreadId: stashedThreadId,
+        attachments: stashedAttachments,
+        autoMatchedAlias: stashedAutoMatchedAlias,
+      });
+      setAttachments(stashedAttachments);
+    };
 
     // Close compose immediately to provide seamless instant UX
     closeCompose();
@@ -601,6 +675,7 @@ export function FloatingComposeModal() {
         });
 
         if (!result.ok) {
+          restoreStashedCompose();
           toast({
             title: 'Message could not be sent',
             description: result.smtpMessage,
@@ -626,16 +701,7 @@ export function FloatingComposeModal() {
           onClick={() => {
             isCancelled = true;
             clearTimeout(timer);
-            updateComposeState({
-              isOpen: true,
-              draftId: stashedDraftId,
-              to: finalTo,
-              cc: finalCc,
-              bcc: finalBcc,
-              subject: stashedSubject,
-              bodyText: stashedBody,
-            });
-            setAttachments(stashedAttachments);
+            restoreStashedCompose();
             toast({
               title: 'Sending cancelled',
               description: 'Message draft restored to compose editor.',
@@ -850,16 +916,23 @@ export function FloatingComposeModal() {
                 <input
                   type="text"
                   value={recipientInput}
-                  onFocus={() => setShowDirectorySuggestions(true)}
-                  onBlur={() => setTimeout(() => setShowDirectorySuggestions(false), 180)}
+                  onFocus={() => setShowDirectorySuggestions('to')}
+                  onBlur={() => {
+                    if (recipientInput.trim()) {
+                      addRecipientChip(recipientInput);
+                    }
+                    setTimeout(() => setShowDirectorySuggestions((cur) => (cur === 'to' ? null : cur)), 180);
+                  }}
                   onChange={(e) => {
                     setRecipientInput(e.target.value);
-                    setShowDirectorySuggestions(true);
+                    setShowDirectorySuggestions('to');
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',') {
+                    if (e.key === 'Enter' || e.key === ',' || (e.key === 'Tab' && recipientInput.trim())) {
                       e.preventDefault();
                       addRecipientChip(recipientInput);
+                    } else if (e.key === 'Backspace' && !recipientInput && composeState.to.length > 0) {
+                      removeRecipientChip(composeState.to[composeState.to.length - 1]);
                     }
                   }}
                   onPaste={(e) => {
@@ -903,7 +976,14 @@ export function FloatingComposeModal() {
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      addRecipientChip(item.email);
+                      if (showDirectorySuggestions === 'cc') {
+                        addCcChip(item.email);
+                      } else if (showDirectorySuggestions === 'bcc') {
+                        addBccChip(item.email);
+                      } else {
+                        addRecipientChip(item.email);
+                      }
+                      setShowDirectorySuggestions(null);
                     }}
                     className="w-full px-3 py-1.5 text-left hover:bg-blue-600 hover:text-white flex items-center justify-between gap-2 text-xs group transition-colors cursor-pointer"
                   >
@@ -963,15 +1043,23 @@ export function FloatingComposeModal() {
                   <input
                     type="text"
                     value={ccInput}
-                    onChange={(e) => setCcInput(e.target.value)}
+                    onFocus={() => setShowDirectorySuggestions('cc')}
+                    onChange={(e) => {
+                      setCcInput(e.target.value);
+                      setShowDirectorySuggestions('cc');
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ',') {
+                      if (e.key === 'Enter' || e.key === ',' || (e.key === 'Tab' && ccInput.trim())) {
                         e.preventDefault();
                         addCcChip(ccInput);
+                        setShowDirectorySuggestions(null);
+                      } else if (e.key === 'Backspace' && !ccInput && composeState.cc.length > 0) {
+                        removeCcChip(composeState.cc[composeState.cc.length - 1]);
                       }
                     }}
                     onBlur={() => {
                       if (ccInput.trim()) addCcChip(ccInput);
+                      setTimeout(() => setShowDirectorySuggestions((cur) => (cur === 'cc' ? null : cur)), 180);
                     }}
                     onPaste={(e) => {
                       const pasteData = e.clipboardData.getData('text');
@@ -1023,15 +1111,23 @@ export function FloatingComposeModal() {
                   <input
                     type="text"
                     value={bccInput}
-                    onChange={(e) => setBccInput(e.target.value)}
+                    onFocus={() => setShowDirectorySuggestions('bcc')}
+                    onChange={(e) => {
+                      setBccInput(e.target.value);
+                      setShowDirectorySuggestions('bcc');
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ',') {
+                      if (e.key === 'Enter' || e.key === ',' || (e.key === 'Tab' && bccInput.trim())) {
                         e.preventDefault();
                         addBccChip(bccInput);
+                        setShowDirectorySuggestions(null);
+                      } else if (e.key === 'Backspace' && !bccInput && composeState.bcc.length > 0) {
+                        removeBccChip(composeState.bcc[composeState.bcc.length - 1]);
                       }
                     }}
                     onBlur={() => {
                       if (bccInput.trim()) addBccChip(bccInput);
+                      setTimeout(() => setShowDirectorySuggestions((cur) => (cur === 'bcc' ? null : cur)), 180);
                     }}
                     onPaste={(e) => {
                       const pasteData = e.clipboardData.getData('text');

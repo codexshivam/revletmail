@@ -1739,9 +1739,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       let serverSmtpMessage = relayResult.smtpMessage;
 
       const targetDraftId = input.draftId || composeState.draftId;
-      if (targetDraftId) {
-        setEmails((prev) => prev.filter((e) => e.id !== targetDraftId));
-      }
 
       // Transmit message through Stalwart JMAP Submission when authenticated
       if (currentUser) {
@@ -1775,7 +1772,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           if (data.threadId) serverThreadId = data.threadId;
           if (data.smtpMessage) serverSmtpMessage = data.smtpMessage;
 
-          // Clear draftId now that message was submitted
+          // Clear draftId & remove draft from local list now that message was submitted
+          if (targetDraftId) {
+            setEmails((prev) => prev.filter((e) => e.id !== targetDraftId));
+          }
           if (composeState.draftId || targetDraftId) {
             setComposeState((prev) => ({ ...prev, draftId: null }));
           }
@@ -1786,6 +1786,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               err?.message || 'Network error while connecting to mail server.',
           };
         }
+      } else if (targetDraftId) {
+        setEmails((prev) => prev.filter((e) => e.id !== targetDraftId));
       }
 
       // Update Redis-mirrored daily & monthly outbound quota counters on the org
@@ -2141,12 +2143,19 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
       setComposeState({
         isOpen: true,
+        draftId: null,
         fromIdentityId: chosenIdentity?.id,
         to: prefillTo ? [prefillTo] : [],
         cc: [],
         bcc: [],
         subject: '',
         bodyText: initialBody,
+        quotedText: '',
+        replyToMessageId: undefined,
+        replyThreadId: null,
+        replyInReplyTo: [],
+        replyReferences: [],
+        attachments: [],
         autoMatchedAlias: null,
       });
     },
@@ -2203,6 +2212,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
       setComposeState({
         isOpen: true,
+        draftId: null,
         fromIdentityId: matchedIdentity.id,
         to: [email.from.email],
         cc: replyCc,
@@ -2331,7 +2341,24 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
           (i) => i.email.toLowerCase() === draftEmail.from.email.toLowerCase()
         ) || sortedJmapIdentities[0];
 
-      const { bodyText, quotedText } = splitBodyAndQuotedText(draftEmail.bodyText || '');
+      const rawDraftText =
+        (draftEmail.bodyText || '').trim() ||
+        (draftEmail.bodyHtml
+          ? draftEmail.bodyHtml
+              .replace(/<br\s*\/?>/gi, '\n')
+              .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+              .replace(/<[^>]+>/g, '')
+              .replace(/&nbsp;/gi, ' ')
+              .trim()
+          : '');
+
+      const { bodyText, quotedText } = splitBodyAndQuotedText(rawDraftText);
+      const inReplyTo = Array.isArray(draftEmail.headers?.inReplyTo)
+        ? draftEmail.headers!.inReplyTo
+        : [];
+      const references = Array.isArray(draftEmail.headers?.references)
+        ? draftEmail.headers!.references
+        : [];
 
       setComposeState({
         isOpen: true,
@@ -2343,7 +2370,14 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
         subject: draftEmail.subject === '(No Subject)' ? '' : draftEmail.subject,
         bodyText,
         quotedText,
-        replyToMessageId: (draftEmail.headers as any)?.['in-reply-to'] || draftEmail.id,
+        replyToMessageId: inReplyTo[0] || draftEmail.id,
+        replyThreadId:
+          draftEmail.threadId && !draftEmail.threadId.startsWith('thr-draft-')
+            ? draftEmail.threadId
+            : null,
+        replyInReplyTo: inReplyTo,
+        replyReferences: references,
+        attachments: draftEmail.attachments ? [...draftEmail.attachments] : [],
         autoMatchedAlias: null,
       });
     },
@@ -2402,7 +2436,12 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             subject: draft.subject || '(No Subject)',
             snippet: draft.bodyText.slice(0, 140),
             bodyText: draft.bodyText,
-            bodyHtml: `<div style="font-family: Inter, sans-serif; white-space: pre-wrap;">${draft.bodyText}</div>`,
+            bodyHtml: `<div style="font-family: Inter, sans-serif; white-space: pre-wrap;">${draft.bodyText
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&#039;')}</div>`,
             receivedAt: new Date().toISOString(),
             isUnread: false,
             isFlagged: false,

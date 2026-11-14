@@ -2491,7 +2491,21 @@ export function JmapWebmailClient({
                               email.isUnread ? 'font-bold text-slate-950 text-[13px]' : 'font-semibold text-slate-800 text-[13px]'
                             )}
                           >
-                            {activeFolder === 'sent' || email.folder === 'sent' ? (() => {
+                            {email.folder === 'drafts' || activeFolder === 'drafts' ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="text-red-600 font-semibold">Draft</span>
+                                {email.to?.[0] ? (
+                                  <span className="text-slate-600 font-normal">
+                                    to: {email.to[0].name && email.to[0].name !== email.to[0].email
+                                      ? email.to[0].name
+                                      : email.to[0].email.split('@')[0] || email.to[0].email}
+                                    {(email.to?.length || 0) > 1 ? `, +${(email.to?.length || 0) - 1}` : ''}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400 font-normal">(no recipient)</span>
+                                )}
+                              </span>
+                            ) : activeFolder === 'sent' || email.folder === 'sent' ? (() => {
                               const firstTo = email.to?.[0];
                               if (!firstTo) return 'to: (No recipient)';
                               const targetName = firstTo.name && firstTo.name !== firstTo.email
