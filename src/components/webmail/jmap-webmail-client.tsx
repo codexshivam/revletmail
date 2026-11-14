@@ -4391,15 +4391,29 @@ export function JmapWebmailClient({
                 </DialogDescription>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsProfileModalOpen(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-              title="Close (Esc)"
-            >
-              <X className="w-5 h-5" />
-              <span className="sr-only">Close</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsProfileModalOpen(false);
+                  logout();
+                }}
+                className="h-8 px-3 rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 hover:border-red-300 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-2xs"
+                title="Sign Out"
+              >
+                <LogOut className="w-3.5 h-3.5 stroke-[2]" />
+                <span>Sign Out</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsProfileModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                title="Close (Esc)"
+              >
+                <X className="w-5 h-5" />
+                <span className="sr-only">Close</span>
+              </button>
+            </div>
           </DialogHeader>
 
           <div className="p-6 space-y-4 text-xs flex-1 overflow-y-auto">
@@ -4578,33 +4592,6 @@ export function JmapWebmailClient({
                   </form>
                 )}
               </div>
-            </div>
-
-            {/* Quick Actions */}
-            <div className="pt-3 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsProfileModalOpen(false);
-                  setIsSettingsModalOpen(true);
-                }}
-                className="hidden md:flex w-full h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold items-center justify-center gap-2 shadow-xs transition-colors"
-              >
-                <Settings className="w-4 h-4 stroke-[2]" />
-                <span>Account Settings</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsProfileModalOpen(false);
-                  logout();
-                }}
-                className="w-full h-9 px-4 rounded-lg border border-slate-300 text-slate-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
-              >
-                <LogOut className="w-4 h-4 stroke-[2]" />
-                <span>Sign Out</span>
-              </button>
             </div>
           </div>
         </DialogContent>

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { AuthFrame } from '@/components/layout/auth-frame';
+import { sanitizeUserError } from '@/lib/sanitize-error';
 
 export default function MailLoginPage() {
   const router = useRouter();
@@ -55,22 +56,25 @@ export default function MailLoginPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Authentication failed. Please verify your credentials.');
+        throw new Error(
+          sanitizeUserError(data.error, 'Authentication failed. Please verify your credentials.')
+        );
       }
 
       toast({
-        title: 'Signed in successfully',
+        title: 'Signed In Successfully',
         description: `Welcome back, ${data.user?.displayName || trimmedEmail}.`,
       });
 
       // Force full page reload or router push to refresh context with authenticated session
       window.location.href = '/';
     } catch (err: any) {
-      setErrorMessage(err.message || 'Unable to sign in. Please try again.');
+      const safeMessage = sanitizeUserError(err, 'Unable to sign in. Please try again.');
+      setErrorMessage(safeMessage);
       toast({
         variant: 'destructive',
-        title: 'Sign in failed',
-        description: err.message || 'Invalid credentials or inactive mail account.',
+        title: 'Sign In Failed',
+        description: safeMessage,
       });
     } finally {
       setIsLoading(false);
@@ -84,7 +88,7 @@ export default function MailLoginPage() {
         <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-[0_2px_8px_rgba(0,0,0,0.04)] space-y-6">
           <div className="space-y-1.5 text-center sm:text-left">
             <h1 className="text-xl sm:text-2xl font-headline font-semibold text-slate-900 tracking-tight">
-              Sign in to Revlet Mail
+              Sign In to Revlet Mail
             </h1>
             <p className="text-xs text-slate-500 leading-relaxed">
               Enter your organization email address and password to access your webmail inbox.
@@ -101,7 +105,7 @@ export default function MailLoginPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="email" className="text-xs font-medium text-slate-700">
-                Organization email
+                Organization Email
               </Label>
               <Input
                 id="email"
@@ -155,16 +159,16 @@ export default function MailLoginPage() {
               {isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Signing in...
+                  Signing In...
                 </>
               ) : (
-                'Sign in'
+                'Sign In'
               )}
             </Button>
           </form>
 
-          {/* Institutional note */}
-          <div className="pt-2 border-t border-slate-100">
+          {/* Institutional note & Support link */}
+          <div className="pt-3 border-t border-slate-100 space-y-2">
             <p className="text-[11px] text-slate-500 leading-relaxed text-center sm:text-left">
               Mail accounts are provisioned and managed by organization administrators in the{' '}
               <a
@@ -176,6 +180,17 @@ export default function MailLoginPage() {
                 Revlet Admin Center
               </a>
               . Contact your workspace administrator if you need your password reset.
+            </p>
+            <p className="text-[11px] text-slate-500 text-center sm:text-left">
+              Need help?{' '}
+              <a
+                href="https://revlet.me/support"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-blue-600 hover:text-blue-700 underline underline-offset-2"
+              >
+                Visit Revlet Support
+              </a>
             </p>
           </div>
         </div>
