@@ -350,11 +350,17 @@ export function JmapWebmailClient({
     };
   }, []);
 
+  const quoteFilterValue = (val: string) => {
+    const trimmed = val.trim();
+    if (!trimmed) return '';
+    return /\s/.test(trimmed) ? `"${trimmed.replace(/"/g, '')}"` : trimmed;
+  };
+
   const handleApplyFilterSearch = () => {
     const parts: string[] = [];
-    if (filterFrom.trim()) parts.push(`from:${filterFrom.trim()}`);
-    if (filterTo.trim()) parts.push(`to:${filterTo.trim()}`);
-    if (filterSubject.trim()) parts.push(`subject:${filterSubject.trim()}`);
+    if (filterFrom.trim()) parts.push(`from:${quoteFilterValue(filterFrom)}`);
+    if (filterTo.trim()) parts.push(`to:${quoteFilterValue(filterTo)}`);
+    if (filterSubject.trim()) parts.push(`subject:${quoteFilterValue(filterSubject)}`);
     if (filterHasWords.trim()) parts.push(filterHasWords.trim());
     if (filterDoesntHave.trim()) {
       filterDoesntHave
@@ -387,7 +393,9 @@ export function JmapWebmailClient({
     }
     if (filterHasAttachment) parts.push('has:attachment');
 
-    if (filterFolder && filterFolder !== 'all') {
+    if (filterFolder === 'all') {
+      parts.push('in:all');
+    } else if (filterFolder) {
       setActiveFolder(filterFolder as JmapFolderRole);
       setSelectedAliasFilter(null);
     }
@@ -435,6 +443,55 @@ export function JmapWebmailClient({
     setIsRulesModalOpen(true);
   };
 
+  // Full-text search index & tokenizer helpers
+  const tokenizeSearchQuery = (query: string): string[] => {
+    const tokens: string[] = [];
+    const regex = /[^\s"]*"[^"]*"[^\s"]*|[^\s]+/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(query)) !== null) {
+      if (match[0]) tokens.push(match[0]);
+    }
+    return tokens;
+  };
+
+  const stripQuotes = (value: string): string => {
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+      return value.slice(1, -1);
+    }
+    return value.replace(/"/g, '');
+  };
+
+  const searchableTextById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const email of activeMailboxEmails) {
+      const strippedHtml = email.bodyHtml
+        ? email.bodyHtml
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/gi, ' ')
+        : '';
+      const fullText = [
+        email.subject || '',
+        email.from?.name || '',
+        email.from?.email || '',
+        email.deliveredTo || '',
+        ...(email.to || []).flatMap((t) => [t.name || '', t.email || '']),
+        ...(email.cc || []).flatMap((c) => [c.name || '', c.email || '']),
+        ...(email.bcc || []).flatMap((b) => [b.name || '', b.email || '']),
+        email.bodyText || '',
+        strippedHtml,
+        email.snippet || '',
+        ...(email.attachments || []).map((a) => `${a.name || ''} ${a.type || ''}`),
+      ]
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      map.set(email.id, fullText);
+    }
+    return map;
+  }, [activeMailboxEmails]);
+
   // Filtered emails based on active folder, alias selection, search query, active rules, and blocked senders
   const filteredEmails = useMemo(() => {
     // Read real user-defined rules and blocked senders from persistent storage
@@ -451,10 +508,15 @@ export function JmapWebmailClient({
       } catch {}
     }
 
+    const q = searchQuery.trim().toLowerCase();
+    const tokens = q ? tokenizeSearchQuery(q) : [];
+    const inToken = tokens.find((t) => t.startsWith('in:'));
+    const searchScope = inToken ? stripQuotes(inToken.slice(3)) : null;
+
     return activeMailboxEmails.filter((email) => {
       // 1. Blocked sender check
       if (Array.isArray(blockedSendersList) && blockedSendersList.includes(email.from.email.toLowerCase())) {
-        if (activeFolder === 'inbox') return false;
+        if (activeFolder === 'inbox' && !searchScope) return false;
       }
 
       // 2. Active filter rules check
@@ -462,21 +524,28 @@ export function JmapWebmailClient({
         for (const rule of userRules) {
           if (!rule.is_active) continue;
           let fieldVal = '';
-          if (rule.conditionField === 'from') fieldVal = email.from.email || email.from.name;
-          else if (rule.conditionField === 'subject') fieldVal = email.subject;
-          else if (rule.conditionField === 'to') fieldVal = email.deliveredTo || (email.to || []).map((t: any) => t.email).join(' ');
+          if (rule.conditionField === 'from') fieldVal = `${email.from.name || ''} ${email.from.email || ''}`;
+          else if (rule.conditionField === 'subject') fieldVal = email.subject || '';
+          else if (rule.conditionField === 'to') fieldVal = `${email.deliveredTo || ''} ${(email.to || []).map((t: any) => t.email).join(' ')}`;
+          else if (rule.conditionField === 'body') fieldVal = searchableTextById.get(email.id) || email.bodyText || email.snippet || '';
           const matchVal = (rule.conditionValue || '').toLowerCase();
           const fLower = fieldVal.toLowerCase();
           const isMatch = rule.conditionOperator === 'is' ? fLower === matchVal : rule.conditionOperator === 'starts_with' ? fLower.startsWith(matchVal) : fLower.includes(matchVal);
           if (isMatch && rule.action === 'apply_folder' && rule.actionTarget) {
-            if (activeFolder === 'inbox' && rule.actionTarget !== 'inbox') return false;
-            if (activeFolder === rule.actionTarget) return true;
+            if (activeFolder === 'inbox' && !searchScope && rule.actionTarget !== 'inbox') return false;
+            if (!searchScope && activeFolder === rule.actionTarget) return true;
           }
         }
       }
 
-      // Folder / Starred filter
-      if (activeFolder === 'starred') {
+      // Folder / Starred / Search Scope filter
+      if (searchScope === 'all') {
+        if (email.folder === 'trash' || email.folder === 'spam') return false;
+      } else if (searchScope === 'starred') {
+        if (!email.isFlagged || email.folder === 'trash') return false;
+      } else if (searchScope) {
+        if (email.folder !== searchScope) return false;
+      } else if (activeFolder === 'starred') {
         if (!email.isFlagged || email.folder === 'trash') return false;
       } else if (email.folder !== activeFolder) {
         return false;
@@ -493,48 +562,57 @@ export function JmapWebmailClient({
         if (!deliveredMatch && !toMatch && !fromMatch) return false;
       }
 
-      const q = searchQuery.trim().toLowerCase();
       if (!q) return true;
 
-      const tokens = q.split(/\s+/);
+      const fullText = searchableTextById.get(email.id) || '';
+
       for (const token of tokens) {
-        if (token.startsWith('from:')) {
-          const val = token.slice(5);
-          if (
+        if (token.startsWith('in:')) {
+          continue;
+        } else if (token.startsWith('from:')) {
+          const val = stripQuotes(token.slice(5));
+          if (val === 'me') {
+            const myEmail = (currentUser?.email || activeMailbox?.primary_email || '').toLowerCase();
+            if (!email.from.email.toLowerCase().includes(myEmail)) return false;
+          } else if (
+            val &&
             !email.from.email.toLowerCase().includes(val) &&
             !email.from.name.toLowerCase().includes(val)
           ) {
             return false;
           }
         } else if (token.startsWith('to:')) {
-          const val = token.slice(3);
-          const inTo = email.to.some((t) => t.email.toLowerCase().includes(val));
+          const val = stripQuotes(token.slice(3));
+          const inTo = (email.to || []).some(
+            (t) => t.email.toLowerCase().includes(val) || (t.name || '').toLowerCase().includes(val)
+          );
+          const inCc = (email.cc || []).some(
+            (c) => c.email.toLowerCase().includes(val) || (c.name || '').toLowerCase().includes(val)
+          );
           const inDeliv = email.deliveredTo.toLowerCase().includes(val);
-          if (!inTo && !inDeliv) return false;
+          if (val && !inTo && !inCc && !inDeliv) return false;
         } else if (token.startsWith('subject:')) {
-          const val = token.slice(8);
-          if (!email.subject.toLowerCase().includes(val)) return false;
+          const val = stripQuotes(token.slice(8));
+          if (val && !email.subject.toLowerCase().includes(val)) return false;
         } else if (token.startsWith('-')) {
-          const excludeVal = token.slice(1);
-          if (excludeVal) {
-            const hasExclude =
-              email.subject.toLowerCase().includes(excludeVal) ||
-              email.snippet.toLowerCase().includes(excludeVal) ||
-              email.from.name.toLowerCase().includes(excludeVal) ||
-              email.from.email.toLowerCase().includes(excludeVal);
-            if (hasExclude) return false;
+          const excludeVal = stripQuotes(token.slice(1));
+          if (excludeVal && fullText.includes(excludeVal)) {
+            return false;
           }
         } else if (token.startsWith('after:')) {
-          const val = token.slice(6);
+          const val = stripQuotes(token.slice(6));
           const afterDate = new Date(val);
           if (!isNaN(afterDate.getTime()) && new Date(email.receivedAt) < afterDate) {
             return false;
           }
         } else if (token.startsWith('before:')) {
-          const val = token.slice(7);
+          const val = stripQuotes(token.slice(7));
           const beforeDate = new Date(val);
-          if (!isNaN(beforeDate.getTime()) && new Date(email.receivedAt) > beforeDate) {
-            return false;
+          if (!isNaN(beforeDate.getTime())) {
+            beforeDate.setUTCHours(23, 59, 59, 999);
+            if (new Date(email.receivedAt) > beforeDate) {
+              return false;
+            }
           }
         } else if (token.startsWith('size:')) {
           const sizeExpr = token.slice(5);
@@ -542,37 +620,38 @@ export function JmapWebmailClient({
           const isLess = sizeExpr.startsWith('<');
           const cleanSize = sizeExpr.replace(/^[><]/, '');
           const num = parseFloat(cleanSize);
-          const mult = cleanSize.toLowerCase().endsWith('m') ? 1048576 : cleanSize.toLowerCase().endsWith('k') ? 1024 : 1;
+          const mult = cleanSize.toLowerCase().endsWith('m')
+            ? 1048576
+            : cleanSize.toLowerCase().endsWith('k')
+            ? 1024
+            : 1;
           const targetBytes = num * mult;
           const emailSize =
+            email.sizeBytes ||
             (email.bodyHtml?.length || 0) +
-            (email.bodyText?.length || 0) +
-            (email.attachments?.reduce((acc, a) => acc + (a.size || 0), 0) || 0);
-          if (isGreater && emailSize <= targetBytes) return false;
-          if (isLess && emailSize >= targetBytes) return false;
+              (email.bodyText?.length || 0) +
+              (email.attachments?.reduce((acc, a) => acc + (a.size || 0), 0) || 0);
+          if (!isNaN(targetBytes)) {
+            if (isGreater && emailSize <= targetBytes) return false;
+            if (isLess && emailSize >= targetBytes) return false;
+          }
         } else if (token === 'has:attachment') {
-          if (!email.hasAttachment) return false;
+          if (!email.hasAttachment && !(email.attachments && email.attachments.length > 0)) return false;
         } else if (token === 'is:unread') {
           if (!email.isUnread) return false;
+        } else if (token === 'is:read') {
+          if (email.isUnread) return false;
         } else if (token === 'is:starred') {
           if (!email.isFlagged) return false;
-        } else if (token === 'from:me') {
-          const myEmail = (currentUser?.email || activeMailbox?.primary_email || '').toLowerCase();
-          if (!email.from.email.toLowerCase().includes(myEmail)) return false;
         } else {
-          const matchesAny =
-            email.subject.toLowerCase().includes(token) ||
-            email.snippet.toLowerCase().includes(token) ||
-            email.from.name.toLowerCase().includes(token) ||
-            email.from.email.toLowerCase().includes(token) ||
-            email.deliveredTo.toLowerCase().includes(token);
-          if (!matchesAny) return false;
+          const cleanToken = stripQuotes(token);
+          if (cleanToken && !fullText.includes(cleanToken)) return false;
         }
       }
 
       return true;
     });
-  }, [activeMailboxEmails, activeFolder, selectedAliasFilter, searchQuery, settingsVersion]);
+  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, searchQuery, settingsVersion, currentUser?.email, activeMailbox?.primary_email]);
 
   // Keep selected email in sync
   const selectedEmail: JmapEmail | null = useMemo(() => {
@@ -1971,6 +2050,12 @@ export function JmapWebmailClient({
             {isSearchFilterOpen && (
               <div
                 ref={searchFilterRef}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'BUTTON') {
+                    e.preventDefault();
+                    handleApplyFilterSearch();
+                  }
+                }}
                 className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-[#dadce0] rounded-lg shadow-[0_4px_16px_rgba(0,0,0,0.18)] p-6 space-y-3.5 min-w-[320px] sm:min-w-[580px] select-none text-[#202124]"
               >
                 {/* From */}
@@ -2121,8 +2206,10 @@ export function JmapWebmailClient({
                       <option value="all">All Mail</option>
                       <option value="inbox">Inbox</option>
                       <option value="starred">Starred</option>
+                      <option value="snoozed">Snoozed</option>
                       <option value="sent">Sent Mail</option>
                       <option value="drafts">Drafts</option>
+                      <option value="archive">Archive</option>
                       <option value="spam">Spam</option>
                       <option value="trash">Trash</option>
                     </select>
@@ -2143,22 +2230,31 @@ export function JmapWebmailClient({
                   </label>
                 </div>
 
-                {/* Bottom Action Row (Create filter & Search pill) */}
-                <div className="pt-4 flex items-center justify-end gap-3">
+                {/* Bottom Action Row (Reset, Create filter & Search pill) */}
+                <div className="pt-4 flex items-center justify-between gap-3">
                   <button
                     type="button"
-                    onClick={handleCreateFilterRule}
-                    className="text-[14px] text-[#5f6368] hover:text-[#202124] font-normal px-4 py-2 rounded hover:bg-zinc-100 transition-colors"
+                    onClick={handleResetFilter}
+                    className="text-[14px] text-[#5f6368] hover:text-[#202124] font-normal px-3 py-2 rounded hover:bg-zinc-100 transition-colors"
                   >
-                    Create filter
+                    Clear
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleApplyFilterSearch}
-                    className="h-9 px-7 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-[14px] font-medium transition-colors shadow-none hover:shadow-xs cursor-pointer"
-                  >
-                    Search
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleCreateFilterRule}
+                      className="text-[14px] text-[#5f6368] hover:text-[#202124] font-normal px-4 py-2 rounded hover:bg-zinc-100 transition-colors"
+                    >
+                      Create filter
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleApplyFilterSearch}
+                      className="h-9 px-7 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-[14px] font-medium transition-colors shadow-none hover:shadow-xs cursor-pointer"
+                    >
+                      Search
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
