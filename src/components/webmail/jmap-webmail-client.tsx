@@ -1121,17 +1121,116 @@ export function JmapWebmailClient({
       .join(', ');
   };
 
+  const prepareEmailHtmlForExport = (
+    rawHtml: string,
+    scopeId: string
+  ): { styles: string; bodyHtml: string } => {
+    if (typeof DOMParser === 'undefined') {
+      return { styles: '', bodyHtml: rawHtml };
+    }
+
+    try {
+      const parser = new DOMParser();
+      const parsed = parser.parseFromString(rawHtml, 'text/html');
+
+      // Remove unsafe or non-printable elements
+      parsed
+        .querySelectorAll('script, iframe, object, embed')
+        .forEach((el) => el.remove());
+
+      // Strip inline event handlers and javascript: URLs
+      parsed.querySelectorAll('*').forEach((el) => {
+        Array.from(el.attributes).forEach((attr) => {
+          const name = attr.name.toLowerCase();
+          const value = attr.value.trim();
+          if (name.startsWith('on')) {
+            el.removeAttribute(attr.name);
+          } else if (
+            (name === 'href' || name === 'src' || name === 'xlink:href') &&
+            /^javascript:/i.test(value)
+          ) {
+            el.removeAttribute(attr.name);
+          }
+        });
+      });
+
+      // Ensure all rich images load eagerly and have valid absolute URLs
+      parsed.querySelectorAll('img').forEach((img) => {
+        const blockedSrc = img.getAttribute('data-blocked-src');
+        const currentSrc = img.getAttribute('src') || '';
+        if (blockedSrc && (!currentSrc || currentSrc.startsWith('data:image/svg+xml'))) {
+          img.setAttribute('src', blockedSrc);
+          img.removeAttribute('data-blocked-src');
+        }
+        const src = img.getAttribute('src');
+        if (src && src.startsWith('//')) {
+          img.setAttribute('src', `https:${src}`);
+        }
+        if (img.getAttribute('loading') === 'lazy') {
+          img.setAttribute('loading', 'eager');
+        }
+      });
+
+      // Extract <style> blocks and rewrite html/body selectors so they stay scoped to this message
+      const styleChunks: string[] = [];
+      parsed.querySelectorAll('style').forEach((styleEl) => {
+        const cssText = styleEl.textContent || '';
+        if (cssText.trim()) {
+          const scopedCss = cssText.replace(
+            /(^|[,}\s])(html|body)(?=[\s{,:>+~.#\[])/gi,
+            `$1#${scopeId} .email-root`
+          );
+          styleChunks.push(scopedCss);
+        }
+        styleEl.remove();
+      });
+
+      const bodyInlineStyle = parsed.body?.getAttribute('style') || '';
+      const bodyBgColor = parsed.body?.getAttribute('bgcolor') || '';
+      const rootStyleParts: string[] = [];
+      if (bodyBgColor && !/background(-color)?\s*:/i.test(bodyInlineStyle)) {
+        rootStyleParts.push(`background-color: ${bodyBgColor}`);
+      }
+      if (bodyInlineStyle) {
+        rootStyleParts.push(bodyInlineStyle);
+      }
+
+      const rootStyleAttr = rootStyleParts.length
+        ? ` style="${escapeHtml(rootStyleParts.join('; '))}"`
+        : '';
+
+      return {
+        styles: styleChunks.join('\n'),
+        bodyHtml: `<div id="${scopeId}"><div class="email-root"${rootStyleAttr}>${
+          parsed.body?.innerHTML || rawHtml
+        }</div></div>`,
+      };
+    } catch {
+      return { styles: '', bodyHtml: rawHtml };
+    }
+  };
+
   const buildExportHtmlDocument = (messages: JmapEmail[], title: string) => {
+    const collectedStyles: string[] = [];
     const blocks = messages
       .map((msg, idx) => {
         const toText = formatRecipientList(msg.to, msg.deliveredTo);
         const ccText = formatRecipientList(msg.cc);
-        const bodyMarkup =
-          msg.bodyHtml && msg.bodyHtml.trim()
-            ? msg.bodyHtml
-            : `<pre style="white-space: pre-wrap; font-family: inherit; margin: 0;">${escapeHtml(
-                msg.bodyText || msg.snippet || ''
-              )}</pre>`;
+        let bodyMarkup: string;
+        if (msg.bodyHtml && msg.bodyHtml.trim()) {
+          const prepared = prepareEmailHtmlForExport(
+            msg.bodyHtml,
+            `revlet-export-msg-${idx}`
+          );
+          if (prepared.styles) {
+            collectedStyles.push(prepared.styles);
+          }
+          bodyMarkup = prepared.bodyHtml;
+        } else {
+          bodyMarkup = `<pre style="white-space: pre-wrap; font-family: inherit; margin: 0;">${escapeHtml(
+            msg.bodyText || msg.snippet || ''
+          )}</pre>`;
+        }
         const attMarkup =
           msg.attachments && msg.attachments.length > 0
             ? `<div class="attachments"><strong>Attachments (${msg.attachments.length}):</strong> ${msg.attachments
@@ -1168,11 +1267,15 @@ export function JmapWebmailClient({
   <title>${escapeHtml(title)}</title>
   <style>
     @media print {
-      body { margin: 0; padding: 12mm; font-size: 11pt; }
+      body { margin: 0; padding: 10mm; font-size: 11pt; }
       @page { margin: 12mm; }
-      .message { break-inside: avoid-page; }
+      .meta, .attachments { break-inside: avoid; }
     }
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
     body {
       font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
       max-width: 820px;
@@ -1228,6 +1331,28 @@ export function JmapWebmailClient({
       font-size: 14px;
       color: #0f172a;
       word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .body-content .email-root {
+      overflow-x: hidden;
+    }
+    .body-content img {
+      max-width: 100% !important;
+      height: auto !important;
+    }
+    .body-content table {
+      max-width: 100% !important;
+    }
+    .body-content a {
+      color: #2563eb;
+      text-decoration: underline;
+    }
+    .body-content ul, .body-content ol {
+      padding-left: 24px;
+    }
+    .body-content pre, .body-content code {
+      white-space: pre-wrap;
+      word-break: break-word;
     }
     .body-content blockquote {
       margin: 8px 0 0 0;
@@ -1245,6 +1370,7 @@ export function JmapWebmailClient({
       color: #334155;
     }
   </style>
+  ${collectedStyles.length ? `<style>${collectedStyles.join('\n')}</style>` : ''}
 </head>
 <body>
   <div class="doc-header">
@@ -1368,10 +1494,10 @@ export function JmapWebmailClient({
     iframe.id = 'revlet-print-frame';
     iframe.setAttribute('aria-hidden', 'true');
     iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
+    iframe.style.left = '-10000px';
+    iframe.style.top = '0';
+    iframe.style.width = '820px';
+    iframe.style.height = '1000px';
     iframe.style.border = '0';
     iframe.style.opacity = '0';
     iframe.style.pointerEvents = 'none';
@@ -1400,14 +1526,62 @@ export function JmapWebmailClient({
 
     const win = iframe.contentWindow;
     win.addEventListener('afterprint', cleanup, { once: true });
-    setTimeout(() => {
+
+    let printed = false;
+    const waitForAssetsAndPrint = async () => {
+      if (printed) return;
       try {
+        const images = Array.from(doc.images || []);
+        const imagePromises = images.map((img) => {
+          if (img.complete) {
+            return typeof img.decode === 'function'
+              ? img.decode().catch(() => undefined)
+              : Promise.resolve();
+          }
+          return new Promise<void>((resolve) => {
+            const done = () => {
+              img.removeEventListener('load', done);
+              img.removeEventListener('error', done);
+              if (typeof img.decode === 'function') {
+                img.decode().catch(() => undefined).finally(resolve);
+              } else {
+                resolve();
+              }
+            };
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
+          });
+        });
+
+        const fontsReady =
+          doc.fonts && typeof doc.fonts.ready?.then === 'function'
+            ? doc.fonts.ready.catch(() => undefined)
+            : Promise.resolve();
+
+        await Promise.race([
+          Promise.all([...imagePromises, fontsReady]),
+          new Promise<void>((resolve) => setTimeout(resolve, 4500)),
+        ]);
+
+        await new Promise<void>((resolve) => {
+          win.requestAnimationFrame(() => setTimeout(resolve, 50));
+        });
+
+        if (printed) return;
+        printed = true;
         win.focus();
         win.print();
       } catch {
         cleanup();
       }
-    }, 150);
+    };
+
+    if (doc.readyState === 'complete') {
+      void waitForAssetsAndPrint();
+    } else {
+      win.addEventListener('load', () => void waitForAssetsAndPrint(), { once: true });
+      setTimeout(() => void waitForAssetsAndPrint(), 300);
+    }
   };
 
   // User display name & org display name from database
