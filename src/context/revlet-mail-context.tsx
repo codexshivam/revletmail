@@ -295,6 +295,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         isFlagged?: boolean;
         isUnread?: boolean;
         folder?: JmapFolderRole;
+        destroyed?: boolean;
         timestamp: number;
       }
     >
@@ -308,7 +309,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       if (data.ok && Array.isArray(data.emails)) {
         const now = Date.now();
         // Merge server response with any recent local pending user mutations
-        const mergedLive: JmapEmail[] = data.emails.map((e: JmapEmail) => {
+        const mergedLive: JmapEmail[] = data.emails
+          .filter((e: JmapEmail) => {
+            const pending = pendingMutationsRef.current.get(e.id);
+            if (pending?.destroyed) {
+              if (now - pending.timestamp <= 15000) return false;
+              pendingMutationsRef.current.delete(e.id);
+            }
+            return true;
+          })
+          .map((e: JmapEmail) => {
           const pending = pendingMutationsRef.current.get(e.id);
           if (!pending) return e;
 
@@ -1338,8 +1348,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       if (!emailIds.length) return;
       const idSet = new Set(emailIds);
       setEmails((prev) => prev.filter((e) => !idSet.has(e.id)));
+      const now = Date.now();
       for (const id of emailIds) {
-        pendingMutationsRef.current.delete(id);
+        pendingMutationsRef.current.set(id, {
+          destroyed: true,
+          timestamp: now,
+        });
       }
 
       try {

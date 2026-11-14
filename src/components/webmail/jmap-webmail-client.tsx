@@ -796,19 +796,20 @@ export function JmapWebmailClient({
         return;
       }
 
-      // '#' -> Delete / Trash active thread
+      // '#' -> Delete / Trash active conversation (or permanently delete in Trash / discard Draft)
       if (e.key === '#') {
         e.preventDefault();
         if (checkedIds.size > 0) {
-          handleBatch('delete');
+          handleBatch(activeFolder === 'trash' ? 'destroy' : 'delete');
         } else if (selectedEmail) {
           if (selectedEmail.folder === 'drafts') {
             permanentlyDeleteEmails([selectedEmail.id]);
             setSelectedEmailId(null);
             toast({ title: 'Draft discarded' });
+          } else if (selectedEmail.folder === 'trash') {
+            handleThreadDestroy();
           } else {
-            moveEmailToFolder(selectedEmail.id, 'trash');
-            toast({ title: 'Moved to trash' });
+            handleThreadMove('trash', 'Moved conversation to trash');
           }
         }
         return;
@@ -1064,17 +1065,49 @@ export function JmapWebmailClient({
 
   const handleThreadMove = async (targetFolder: JmapFolderRole, successTitle: string) => {
     if (activeThreadIds.length === 0) return;
+    const movedIds = [...activeThreadIds];
+    const previousFolder = selectedEmail?.folder || activeFolder;
     if (targetFolder === 'archive') {
-      await batchActionEmails(activeThreadIds, 'archive');
+      await batchActionEmails(movedIds, 'archive');
     } else if (targetFolder === 'trash') {
-      await batchActionEmails(activeThreadIds, 'delete');
+      await batchActionEmails(movedIds, 'delete');
+    } else if (targetFolder === 'inbox') {
+      await batchActionEmails(movedIds, 'inbox');
+    } else if (targetFolder === 'spam') {
+      await batchActionEmails(movedIds, 'spam');
     } else {
-      await Promise.all(activeThreadIds.map((id) => moveEmailToFolder(id, targetFolder)));
+      await Promise.all(movedIds.map((id) => moveEmailToFolder(id, targetFolder)));
     }
     if (activeFolder !== targetFolder) {
       setSelectedEmailId(null);
     }
-    toast({ title: successTitle });
+    if (targetFolder === 'trash' && previousFolder !== 'drafts' && previousFolder !== 'trash') {
+      toast({
+        title: successTitle,
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              const restoreFolder: JmapFolderRole =
+                previousFolder === 'starred' || previousFolder === 'snoozed'
+                  ? 'inbox'
+                  : (previousFolder as JmapFolderRole);
+              if (restoreFolder === 'inbox') {
+                batchActionEmails(movedIds, 'inbox');
+              } else {
+                movedIds.forEach((id) => moveEmailToFolder(id, restoreFolder));
+              }
+              toast({ title: 'Action undone' });
+            }}
+            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          >
+            Undo
+          </button>
+        ),
+      });
+    } else {
+      toast({ title: successTitle });
+    }
   };
 
   const handleThreadSnooze = (
@@ -1210,7 +1243,7 @@ export function JmapWebmailClient({
     const ids = Array.from(checkedIds);
     if (!ids.length) return;
 
-    if (action === 'destroy') {
+    if (action === 'destroy' || (action === 'delete' && activeFolder === 'trash')) {
       permanentlyDeleteEmails(ids);
       toast({
         title: `Permanently deleted ${ids.length} message${ids.length === 1 ? '' : 's'}`,
@@ -1219,6 +1252,23 @@ export function JmapWebmailClient({
       permanentlyDeleteEmails(ids);
       toast({
         title: `Discarded ${ids.length} draft${ids.length === 1 ? '' : 's'}`,
+      });
+    } else if (action === 'delete') {
+      batchActionEmails(ids, 'delete');
+      toast({
+        title: `Moved ${ids.length} message${ids.length === 1 ? '' : 's'} to trash`,
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              batchActionEmails(ids, 'inbox');
+              toast({ title: 'Restored to inbox' });
+            }}
+            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          >
+            Undo
+          </button>
+        ),
       });
     } else if (action === 'inbox' || action === 'not_spam') {
       batchActionEmails(ids, 'inbox');
@@ -3020,10 +3070,9 @@ export function JmapWebmailClient({
                       <>
                         <button
                           type="button"
-                          onClick={() => {
-                            moveEmailToFolder(selectedEmail.id, 'inbox');
-                            toast({ title: 'Restored from trash to inbox' });
-                          }}
+                          onClick={() =>
+                            handleThreadMove('inbox', 'Restored from trash to inbox')
+                          }
                           className="h-8 px-2.5 rounded border border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 flex items-center gap-1.5 transition-colors shadow-2xs"
                           title="Restore to inbox"
                         >
@@ -3032,11 +3081,7 @@ export function JmapWebmailClient({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            permanentlyDeleteEmails([selectedEmail.id]);
-                            setSelectedEmailId(null);
-                            toast({ title: 'Message permanently deleted' });
-                          }}
+                          onClick={handleThreadDestroy}
                           className="h-8 px-2.5 rounded border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 flex items-center gap-1.5 transition-colors shadow-2xs"
                           title="Delete forever"
                         >
@@ -3382,6 +3427,36 @@ export function JmapWebmailClient({
                     </DropdownMenu>
                   </div>
                 </div>
+
+                {/* Gmail-Style Trash Notice Banner */}
+                {selectedEmail.folder === 'trash' && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-100/90 border border-slate-200 text-xs text-slate-800">
+                    <div className="flex items-center gap-2.5">
+                      <Trash2 className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span>
+                        <strong>This conversation is in Trash.</strong> You can recover it to your Inbox or delete it forever.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleThreadMove('inbox', 'Restored from trash to inbox')
+                        }
+                        className="px-2.5 py-1 rounded-md bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 font-semibold transition-colors"
+                      >
+                        Recover to inbox
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleThreadDestroy}
+                        className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold transition-colors"
+                      >
+                        Delete forever
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Gmail-Style Spam Warning Banner */}
                 {selectedEmail.folder === 'spam' && (

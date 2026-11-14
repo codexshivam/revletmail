@@ -479,6 +479,24 @@ export async function PATCH(req: NextRequest) {
             (m.role && m.role.toLowerCase() === 'trash') ||
             (m.name && (m.name.toLowerCase().includes('deleted') || m.name.toLowerCase().includes('trash')))
         );
+        if (!targetMb) {
+          const createMbRes = await callStalwartJmap([
+            [
+              'Mailbox/set',
+              {
+                accountId,
+                create: {
+                  tr: { name: 'Trash', role: 'trash' },
+                },
+              },
+              'mset',
+            ],
+          ]);
+          const createdTrash = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.tr;
+          if (createdTrash?.id) {
+            targetMb = { id: createdTrash.id, role: 'trash', name: 'Trash' };
+          }
+        }
       } else if (targetFolder === 'drafts') {
         targetMb = mbList.find(
           (m) =>
