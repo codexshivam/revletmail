@@ -1015,103 +1015,304 @@ export function JmapWebmailClient({
       .replace(/'/g, '&#039;');
   };
 
-  const downloadMessageAsHtml = (email: JmapEmail) => {
-    const safeSubject = (email.subject || 'message')
-      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
-      .trim()
-      .replace(/\s+/g, '_') || 'message';
+  const formatRecipientList = (list?: { name?: string; email: string }[], fallback?: string) => {
+    if (!list || list.length === 0) return fallback || '';
+    return list
+      .map((a) =>
+        a.name && a.name.toLowerCase() !== a.email.toLowerCase()
+          ? `${a.name} <${a.email}>`
+          : a.email
+      )
+      .join(', ');
+  };
 
-    const htmlContent = `<!DOCTYPE html>
+  const buildExportHtmlDocument = (messages: JmapEmail[], title: string) => {
+    const blocks = messages
+      .map((msg, idx) => {
+        const toText = formatRecipientList(msg.to, msg.deliveredTo);
+        const ccText = formatRecipientList(msg.cc);
+        const bodyMarkup =
+          msg.bodyHtml && msg.bodyHtml.trim()
+            ? msg.bodyHtml
+            : `<pre style="white-space: pre-wrap; font-family: inherit; margin: 0;">${escapeHtml(
+                msg.bodyText || msg.snippet || ''
+              )}</pre>`;
+        const attMarkup =
+          msg.attachments && msg.attachments.length > 0
+            ? `<div class="attachments"><strong>Attachments (${msg.attachments.length}):</strong> ${msg.attachments
+                .map((att) => `${escapeHtml(att.name)} (${Math.max(1, Math.round(att.size / 1024))} KB)`)
+                .join(', ')}</div>`
+            : '';
+
+        return `
+        <article class="message ${idx > 0 ? 'message-reply' : ''}">
+          <div class="meta">
+            <div class="meta-row"><span class="meta-label">From:</span> ${escapeHtml(
+              msg.from.name ? `${msg.from.name} <${msg.from.email}>` : msg.from.email
+            )}</div>
+            <div class="meta-row"><span class="meta-label">To:</span> ${escapeHtml(toText)}</div>
+            ${
+              ccText
+                ? `<div class="meta-row"><span class="meta-label">Cc:</span> ${escapeHtml(ccText)}</div>`
+                : ''
+            }
+            <div class="meta-row"><span class="meta-label">Date:</span> ${escapeHtml(
+              new Date(msg.receivedAt).toLocaleString()
+            )}</div>
+          </div>
+          <div class="body-content">${bodyMarkup}</div>
+          ${attMarkup}
+        </article>`;
+      })
+      .join('\n');
+
+    return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>${escapeHtml(email.subject || '(No Subject)')}</title>
+  <title>${escapeHtml(title)}</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 24px; line-height: 1.6; color: #18181b; }
-    .header { border-bottom: 1px solid #e4e4e7; padding-bottom: 20px; margin-bottom: 24px; }
-    .subject { font-size: 22px; font-weight: 600; margin: 0 0 16px 0; color: #09090b; }
-    .meta-row { font-size: 13px; color: #71717a; margin-bottom: 6px; }
-    .meta-label { font-weight: 600; color: #27272a; display: inline-block; width: 60px; }
-    .body-content { font-size: 14px; color: #27272a; margin-top: 24px; }
+    @media print {
+      body { margin: 0; padding: 12mm; font-size: 11pt; }
+      @page { margin: 12mm; }
+      .message { break-inside: avoid-page; }
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      max-width: 820px;
+      margin: 28px auto;
+      padding: 0 24px 40px 24px;
+      line-height: 1.6;
+      color: #0f172a;
+      background: #ffffff;
+    }
+    .doc-header {
+      border-bottom: 2px solid #e2e8f0;
+      padding-bottom: 14px;
+      margin-bottom: 20px;
+    }
+    .subject {
+      font-size: 20px;
+      font-weight: 700;
+      margin: 0 0 4px 0;
+      color: #020617;
+    }
+    .thread-count {
+      font-size: 12px;
+      color: #64748b;
+    }
+    .message {
+      padding: 16px 0;
+    }
+    .message-reply {
+      border-top: 1px solid #e2e8f0;
+      margin-top: 8px;
+    }
+    .meta {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+    }
+    .meta-row {
+      font-size: 12px;
+      color: #475569;
+      margin-bottom: 3px;
+      word-break: break-word;
+    }
+    .meta-row:last-child { margin-bottom: 0; }
+    .meta-label {
+      font-weight: 600;
+      color: #0f172a;
+      display: inline-block;
+      min-width: 48px;
+    }
+    .body-content {
+      font-size: 14px;
+      color: #0f172a;
+      word-break: break-word;
+    }
+    .body-content blockquote {
+      margin: 8px 0 0 0;
+      padding-left: 12px;
+      border-left: 2px solid #cbd5e1;
+      color: #475569;
+    }
+    .attachments {
+      margin-top: 12px;
+      padding: 8px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      font-size: 12px;
+      color: #334155;
+    }
   </style>
 </head>
 <body>
-  <div class="header">
-    <div class="subject">${escapeHtml(email.subject || '(No Subject)')}</div>
-    <div class="meta-row"><span class="meta-label">From:</span> ${escapeHtml(email.from.name || email.from.email)} &lt;${escapeHtml(email.from.email)}&gt;</div>
-    <div class="meta-row"><span class="meta-label">To:</span> ${escapeHtml(email.deliveredTo || email.to.map((t) => t.email).join(', '))}</div>
-    <div class="meta-row"><span class="meta-label">Date:</span> ${new Date(email.receivedAt).toLocaleString()}</div>
+  <div class="doc-header">
+    <h1 class="subject">${escapeHtml(title)}</h1>
+    <div class="thread-count">RevletMail &middot; ${messages.length} ${
+      messages.length === 1 ? 'message' : 'messages'
+    }</div>
   </div>
-  <div class="body-content">
-    ${email.bodyHtml || `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(email.bodyText)}</pre>`}
-  </div>
+  ${blocks}
 </body>
 </html>`;
+  };
 
-    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${safeSubject}.html`;
+    a.download = filename;
+    a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const sanitizeFilename = (subject?: string) =>
+    (subject || 'message')
+      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+      .trim()
+      .replace(/\s+/g, '_')
+      .slice(0, 80) || 'message';
+
+  const downloadMessageAsHtml = (email: JmapEmail) => {
+    const safeSubject = sanitizeFilename(email.subject);
+    const threadMessages =
+      activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
+        ? activeThreadEmails
+        : [email];
+    const htmlContent = buildExportHtmlDocument(
+      threadMessages,
+      email.subject || '(No Subject)'
+    );
+    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+    triggerBlobDownload(blob, `${safeSubject}.html`);
     toast({ title: 'Message downloaded', description: `${safeSubject}.html` });
   };
 
+  const downloadMessageAsEml = (email: JmapEmail) => {
+    const safeSubject = sanitizeFilename(email.subject);
+    const boundary = `----=_RevletMail_${Date.now()}`;
+    const toHeader = formatRecipientList(email.to, email.deliveredTo);
+    const ccHeader = formatRecipientList(email.cc);
+    const fromHeader = email.from.name
+      ? `"${email.from.name.replace(/"/g, '\\"')}" <${email.from.email}>`
+      : `<${email.from.email}>`;
+    const dateHeader = new Date(email.receivedAt).toUTCString();
+    const messageIdHeader = email.headers?.messageId
+      ? `<${email.headers.messageId.replace(/^<|>$/g, '')}>`
+      : `<${email.id}@revlet.me>`;
+
+    const headers = [
+      `MIME-Version: 1.0`,
+      `Date: ${dateHeader}`,
+      `Message-ID: ${messageIdHeader}`,
+      ...(email.headers?.inReplyTo?.length
+        ? [`In-Reply-To: ${email.headers.inReplyTo.map((id) => `<${id.replace(/^<|>$/g, '')}>`).join(' ')}`]
+        : []),
+      ...(email.headers?.references?.length
+        ? [`References: ${email.headers.references.map((id) => `<${id.replace(/^<|>$/g, '')}>`).join(' ')}`]
+        : []),
+      `Subject: ${email.subject || '(No Subject)'}`,
+      `From: ${fromHeader}`,
+      `To: ${toHeader}`,
+      ...(ccHeader ? [`Cc: ${ccHeader}`] : []),
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    ];
+
+    const plainBody = email.bodyText || email.snippet || '';
+    const htmlBody =
+      email.bodyHtml ||
+      `<html><body><pre style="white-space:pre-wrap;font-family:sans-serif;">${escapeHtml(plainBody)}</pre></body></html>`;
+
+    const emlContent = [
+      ...headers,
+      '',
+      `--${boundary}`,
+      `Content-Type: text/plain; charset="UTF-8"`,
+      `Content-Transfer-Encoding: 8bit`,
+      '',
+      plainBody,
+      '',
+      `--${boundary}`,
+      `Content-Type: text/html; charset="UTF-8"`,
+      `Content-Transfer-Encoding: 8bit`,
+      '',
+      htmlBody,
+      '',
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+
+    const blob = new Blob([emlContent], { type: 'message/rfc822;charset=utf-8' });
+    triggerBlobDownload(blob, `${safeSubject}.eml`);
+    toast({ title: 'Original message downloaded', description: `${safeSubject}.eml` });
+  };
+
   const saveMessageAsPdf = (email: JmapEmail) => {
-    const printWindow = window.open('', '_blank', 'width=800,height=900');
-    if (!printWindow) {
+    const threadMessages =
+      activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
+        ? activeThreadEmails
+        : [email];
+    const htmlContent = buildExportHtmlDocument(
+      threadMessages,
+      email.subject || '(No Subject)'
+    );
+
+    const existingFrame = document.getElementById('revlet-print-frame');
+    if (existingFrame) existingFrame.remove();
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'revlet-print-frame';
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    document.body.appendChild(iframe);
+
+    const cleanup = () => {
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 1000);
+    };
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      cleanup();
       toast({
-        title: 'Popup blocked',
-        description: 'Please allow popups to save/print as PDF.',
+        title: 'Unable to print',
+        description: 'Could not initialize print frame in this browser.',
         variant: 'destructive',
       });
       return;
     }
 
-    const htmlContent = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>${escapeHtml(email.subject || '(No Subject)')}</title>
-  <style>
-    @media print {
-      body { margin: 0; padding: 20mm; font-size: 12pt; }
-      @page { margin: 15mm; }
-    }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #18181b; padding: 30px; max-width: 800px; margin: 0 auto; }
-    .header { border-bottom: 2px solid #e4e4e7; padding-bottom: 16px; margin-bottom: 24px; }
-    .subject { font-size: 20pt; font-weight: 700; margin-bottom: 16px; color: #09090b; }
-    .meta-row { font-size: 10pt; color: #52525b; margin-bottom: 6px; }
-    .meta-label { font-weight: 600; color: #18181b; display: inline-block; width: 60px; }
-    .content { font-size: 11pt; color: #27272a; margin-top: 20px; line-height: 1.6; }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div class="subject">${escapeHtml(email.subject || '(No Subject)')}</div>
-    <div class="meta-row"><span class="meta-label">From:</span> ${escapeHtml(email.from.name || email.from.email)} &lt;${escapeHtml(email.from.email)}&gt;</div>
-    <div class="meta-row"><span class="meta-label">To:</span> ${escapeHtml(email.deliveredTo || email.to.map((t) => t.email).join(', '))}</div>
-    <div class="meta-row"><span class="meta-label">Date:</span> ${new Date(email.receivedAt).toLocaleString()}</div>
-  </div>
-  <div class="content">
-    ${email.bodyHtml || `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(email.bodyText)}</pre>`}
-  </div>
-  <script>
-    window.onload = function() {
-      setTimeout(function() {
-        window.print();
-      }, 250);
-    };
-  </script>
-</body>
-</html>`;
+    doc.open();
+    doc.write(htmlContent);
+    doc.close();
 
-    printWindow.document.open();
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
+    const win = iframe.contentWindow;
+    win.addEventListener('afterprint', cleanup, { once: true });
+    setTimeout(() => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        cleanup();
+      }
+    }, 150);
   };
 
   // User display name & org display name from database
@@ -2535,6 +2736,13 @@ export function JmapWebmailClient({
                               <span>Recover from trash</span>
                             </DropdownMenuItem>
                             <DropdownMenuItem
+                              onClick={() => downloadMessageAsEml(selectedEmail)}
+                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                            >
+                              <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                              <span>Download message (.eml)</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
                               onClick={() => downloadMessageAsHtml(selectedEmail)}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
@@ -2546,7 +2754,17 @@ export function JmapWebmailClient({
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
                               <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Save as PDF</span>
+                              <span>Print / Save as PDF</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setSecurityEmail(selectedEmail);
+                                setIsSecurityModalOpen(true);
+                              }}
+                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
+                              <span>Show security details</span>
                             </DropdownMenuItem>
                             <DropdownMenuSeparator className="my-1 border-slate-100" />
                             <DropdownMenuItem
@@ -2575,6 +2793,14 @@ export function JmapWebmailClient({
                             </DropdownMenuItem>
 
                             <DropdownMenuItem
+                              onClick={() => downloadMessageAsEml(selectedEmail)}
+                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                            >
+                              <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                              <span>Download message (.eml)</span>
+                            </DropdownMenuItem>
+
+                            <DropdownMenuItem
                               onClick={() => downloadMessageAsHtml(selectedEmail)}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
@@ -2587,7 +2813,7 @@ export function JmapWebmailClient({
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
                               <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Save as PDF</span>
+                              <span>Print / Save as PDF</span>
                             </DropdownMenuItem>
 
                             <DropdownMenuItem

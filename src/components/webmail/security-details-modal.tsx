@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { JmapEmail } from '@/types/schema';
-import { ShieldCheck, ShieldAlert, Lock, CheckCircle2, Server, Globe } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, Lock } from 'lucide-react';
 
 interface SecurityDetailsModalProps {
   email: JmapEmail | null;
@@ -29,6 +29,10 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
     cipher: 'TLS_AES_256_GCM_SHA384',
     authenticatedAs: email.from.email,
   };
+
+  const senderDomain = (email.from.email || '').split('@')[1] || '';
+  const allPassed =
+    security.spf === 'PASS' && security.dkim === 'PASS' && security.dmarc === 'PASS';
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -55,15 +59,25 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-md sm:max-w-lg">
+      <DialogContent className="max-w-md sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <div className="flex items-center space-x-2.5">
-            <div className="p-2 bg-emerald-100 rounded-lg text-emerald-700">
-              <ShieldCheck className="w-5 h-5" />
+            <div
+              className={`p-2 rounded-lg ${
+                allPassed
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-amber-100 text-amber-700'
+              }`}
+            >
+              {allPassed ? (
+                <ShieldCheck className="w-5 h-5" />
+              ) : (
+                <ShieldAlert className="w-5 h-5" />
+              )}
             </div>
             <div>
               <DialogTitle className="text-base font-semibold text-zinc-900">
-                Security & Authentication Details
+                Security &amp; Authentication Details
               </DialogTitle>
               <DialogDescription className="text-xs text-zinc-500">
                 Verified delivery credentials and transport encryption status.
@@ -75,20 +89,58 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
         <div className="space-y-4 py-2 text-xs">
           {/* Email identity summary */}
           <div className="rounded-lg border border-zinc-200 p-3 bg-zinc-50/60 space-y-2">
-            <div className="flex justify-between items-center text-zinc-600">
-              <span className="font-medium text-zinc-700">From:</span>
-              <span className="font-mono text-zinc-900">{email.from.name} &lt;{email.from.email}&gt;</span>
-            </div>
-            <div className="flex justify-between items-center text-zinc-600">
-              <span className="font-medium text-zinc-700">To:</span>
-              <span className="font-mono text-zinc-900">
-                {email.to.map((t) => t.email).join(', ') || email.deliveredTo}
+            <div className="flex justify-between items-start gap-4 text-zinc-600">
+              <span className="font-medium text-zinc-700 shrink-0">From:</span>
+              <span className="font-mono text-zinc-900 text-right break-all">
+                {email.from.name ? `${email.from.name} ` : ''}&lt;{email.from.email}&gt;
               </span>
             </div>
-            <div className="flex justify-between items-center text-zinc-600">
-              <span className="font-medium text-zinc-700">Date:</span>
-              <span>{new Date(email.receivedAt).toLocaleString()}</span>
+            <div className="flex justify-between items-start gap-4 text-zinc-600">
+              <span className="font-medium text-zinc-700 shrink-0">To:</span>
+              <span className="font-mono text-zinc-900 text-right break-all">
+                {email.to.length > 0
+                  ? email.to.map((t) => t.email).join(', ')
+                  : email.deliveredTo}
+              </span>
             </div>
+            {email.cc && email.cc.length > 0 && (
+              <div className="flex justify-between items-start gap-4 text-zinc-600">
+                <span className="font-medium text-zinc-700 shrink-0">Cc:</span>
+                <span className="font-mono text-zinc-900 text-right break-all">
+                  {email.cc.map((c) => c.email).join(', ')}
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between items-start gap-4 text-zinc-600">
+              <span className="font-medium text-zinc-700 shrink-0">Date:</span>
+              <span className="text-right text-zinc-900">
+                {new Date(email.receivedAt).toLocaleString()}
+              </span>
+            </div>
+            {senderDomain && (
+              <div className="flex justify-between items-start gap-4 text-zinc-600">
+                <span className="font-medium text-zinc-700 shrink-0">Mailed-by:</span>
+                <span className="font-mono text-zinc-900 text-right break-all">
+                  {senderDomain}
+                </span>
+              </div>
+            )}
+            {senderDomain && security.dkim === 'PASS' && (
+              <div className="flex justify-between items-start gap-4 text-zinc-600">
+                <span className="font-medium text-zinc-700 shrink-0">Signed-by:</span>
+                <span className="font-mono text-zinc-900 text-right break-all">
+                  {senderDomain}
+                </span>
+              </div>
+            )}
+            {email.headers?.messageId && (
+              <div className="flex justify-between items-start gap-4 text-zinc-600">
+                <span className="font-medium text-zinc-700 shrink-0">Message-ID:</span>
+                <span className="font-mono text-[11px] text-zinc-600 text-right break-all">
+                  {email.headers.messageId}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Authentication Standards (SPF / DKIM / DMARC) */}
@@ -97,40 +149,37 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
               Sender Authentication
             </h4>
             <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
-              {/* SPF */}
-              <div className="flex items-center justify-between p-3">
+              <div className="flex items-center justify-between p-3 gap-3">
                 <div>
-                  <div className="font-medium text-zinc-900 flex items-center space-x-1.5">
-                    <span>SPF (Sender Policy Framework)</span>
+                  <div className="font-medium text-zinc-900">
+                    SPF (Sender Policy Framework)
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    Authorizes Stalwart and SES IP to send mail for domain
+                    Authorizes sending mail servers for {senderDomain || 'this domain'}
                   </p>
                 </div>
                 {getStatusBadge(security.spf)}
               </div>
 
-              {/* DKIM */}
-              <div className="flex items-center justify-between p-3">
+              <div className="flex items-center justify-between p-3 gap-3">
                 <div>
-                  <div className="font-medium text-zinc-900 flex items-center space-x-1.5">
-                    <span>DKIM (DomainKeys Identified Mail)</span>
+                  <div className="font-medium text-zinc-900">
+                    DKIM (DomainKeys Identified Mail)
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    Cryptographic signature verifies email was not modified in transit
+                    Cryptographic signature verifies message integrity in transit
                   </p>
                 </div>
                 {getStatusBadge(security.dkim)}
               </div>
 
-              {/* DMARC */}
-              <div className="flex items-center justify-between p-3">
+              <div className="flex items-center justify-between p-3 gap-3">
                 <div>
-                  <div className="font-medium text-zinc-900 flex items-center space-x-1.5">
-                    <span>DMARC (Domain-based Message Authentication)</span>
+                  <div className="font-medium text-zinc-900">
+                    DMARC (Domain-based Message Authentication)
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    Enforces domain alignment and protection against domain spoofing
+                    Enforces domain alignment and protection against spoofing
                   </p>
                 </div>
                 {getStatusBadge(security.dmarc)}
@@ -141,22 +190,26 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
           {/* Transport Security (TLS) */}
           <div className="space-y-2">
             <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wider">
-              Transport Security & Encryption
+              Transport Security &amp; Encryption
             </h4>
             <div className="rounded-lg border border-zinc-200 bg-white p-3 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center space-x-1.5 text-zinc-700">
                   <Lock className="w-3.5 h-3.5 text-emerald-600" />
                   <span className="font-medium">Protocol:</span>
                 </span>
-                <span className="font-mono text-zinc-900 font-semibold">{security.tlsVersion} (Standard Encryption)</span>
+                <span className="font-mono text-zinc-900 font-semibold text-right">
+                  {security.tlsVersion} (Standard Encryption)
+                </span>
               </div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-zinc-700 font-medium">Cipher Suite:</span>
-                <span className="font-mono text-[11px] text-zinc-600">{security.cipher}</span>
+                <span className="font-mono text-[11px] text-zinc-600 text-right break-all">
+                  {security.cipher}
+                </span>
               </div>
               {security.clientIp && (
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-700 font-medium">Sender IP:</span>
                   <span className="font-mono text-[11px] text-zinc-600">{security.clientIp}</span>
                 </div>
