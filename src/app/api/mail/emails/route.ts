@@ -819,12 +819,23 @@ export async function POST(req: NextRequest) {
                   ['Email/set', { accountId, destroy: [createdMsg.id] }, 'del'],
                 ]).catch(() => {});
               }
+
+              let errorMsg = `Delivery to ${failedRcpt} failed: ${
+                failedInfo.smtpReply || 'Rejected by outbound relay'
+              }`;
+
+              if (
+                failedInfo.smtpReply?.includes('554') &&
+                failedInfo.smtpReply?.toLowerCase().includes('not verified')
+              ) {
+                const domain = senderEmail.split('@')[1] || 'domain';
+                errorMsg = `Sending failed: ${domain} domain identity DKIM records were recently provisioned and are propagating with AWS SES. Once AWS SES completes validation (usually within minutes), sending will be automatically active.`;
+              }
+
               return NextResponse.json(
                 {
                   ok: false,
-                  error: `Delivery to ${failedRcpt} failed: ${
-                    failedInfo.smtpReply || 'Rejected by outbound relay'
-                  }`,
+                  error: errorMsg,
                 },
                 { status: 502 }
               );

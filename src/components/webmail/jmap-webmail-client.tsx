@@ -68,6 +68,7 @@ import {
   Smartphone,
   Menu,
   Lock,
+  MessageSquare,
   Eye,
   EyeOff,
   AlertCircle,
@@ -832,6 +833,36 @@ export function JmapWebmailClient({
     const start = (currentPage - 1) * pageSize;
     return filteredEmails.slice(start, start + pageSize);
   }, [filteredEmails, currentPage, pageSize]);
+
+  // Precompute thread message counts across email store for reply and conversation indicators
+  const threadCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of activeMailboxEmails) {
+      if (e.threadId) {
+        map.set(e.threadId, (map.get(e.threadId) || 0) + 1);
+      }
+    }
+    return map;
+  }, [activeMailboxEmails]);
+
+  // Messages belonging to the same thread as the currently selected email
+  const activeThreadEmails = useMemo(() => {
+    if (!selectedEmail) return [];
+    if (!selectedEmail.threadId) return [selectedEmail];
+    return activeMailboxEmails
+      .filter((e) => e.threadId === selectedEmail.threadId)
+      .sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
+  }, [activeMailboxEmails, selectedEmail]);
+
+  // Check if current message is a reply to an earlier thread message or has Re: in subject
+  const isCurrentEmailReply = useMemo(() => {
+    if (!selectedEmail) return false;
+    const subj = (selectedEmail.subject || '').trim().toLowerCase();
+    return (
+      subj.startsWith('re:') ||
+      (activeThreadEmails.length > 1 && activeThreadEmails[0].id !== selectedEmail.id)
+    );
+  }, [selectedEmail, activeThreadEmails]);
 
   const startIdx = filteredEmails.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const endIdx = Math.min(currentPage * pageSize, filteredEmails.length);
@@ -1967,6 +1998,17 @@ export function JmapWebmailClient({
                               return `to: ${targetName}${extra}`;
                             })() : (email.from.name || email.from.email)}
                           </span>
+                          {(() => {
+                            const count = email.threadId ? (threadCounts.get(email.threadId) || 1) : 1;
+                            if (count > 1) {
+                              return (
+                                <span className="font-mono text-[10px] font-bold text-slate-500 bg-slate-200/70 px-1.5 py-0.2 rounded-full shrink-0">
+                                  {count}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -1991,15 +2033,29 @@ export function JmapWebmailClient({
                         </div>
                       </div>
 
-                      {/* Subject */}
-                      <div
-                        className={cn(
-                          'text-xs truncate',
-                          email.isUnread ? 'font-bold text-slate-950' : 'font-medium text-slate-800'
-                        )}
-                      >
-                        {email.subject || '(No Subject)'}
-                      </div>
+                      {/* Subject with Gmail-style Reply Indicator */}
+                      {(() => {
+                        const isReply = (email.subject || '').trim().toLowerCase().startsWith('re:');
+                        return (
+                          <div
+                            className={cn(
+                              'text-xs truncate flex items-center gap-1.5',
+                              email.isUnread ? 'font-bold text-slate-950' : 'font-medium text-slate-800'
+                            )}
+                          >
+                            {isReply && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-1 rounded shrink-0"
+                                title="Reply to earlier message"
+                              >
+                                <Reply className="w-2.5 h-2.5 text-blue-600" />
+                                <span>Re:</span>
+                              </span>
+                            )}
+                            <span className="truncate">{email.subject || '(No Subject)'}</span>
+                          </div>
+                        );
+                      })()}
 
                       {/* Snippet: Darker slate grey, increased weight for superior contrast */}
                       <p className="text-xs text-slate-600 font-medium truncate leading-relaxed">
@@ -2154,6 +2210,22 @@ export function JmapWebmailClient({
                 {/* Conversation Header & Action Row */}
                 <div className="flex items-start justify-between gap-4 pb-4 border-b border-zinc-200/80">
                   <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                      {isCurrentEmailReply && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full shrink-0">
+                          <Reply className="w-3 h-3 text-blue-600" />
+                          <span>Reply</span>
+                        </span>
+                      )}
+                      {activeThreadEmails.length > 1 && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200/80 px-2.5 py-0.5 rounded-full shrink-0">
+                          <MessageSquare className="w-3 h-3 text-slate-500" />
+                          <span>
+                            Message {Math.max(1, activeThreadEmails.findIndex((e) => e.id === selectedEmail.id) + 1)} of {activeThreadEmails.length} in thread
+                          </span>
+                        </span>
+                      )}
+                    </div>
                     <h1 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight leading-snug break-words">
                       {selectedEmail.subject || '(No Subject)'}
                     </h1>
@@ -2568,6 +2640,63 @@ export function JmapWebmailClient({
                     </DropdownMenu>
                   </div>
                 </div>
+
+                {/* Thread Messages History Bar (if conversation has multiple messages) */}
+                {activeThreadEmails.length > 1 && (
+                  <div className="p-2.5 rounded-lg border border-slate-200/80 bg-slate-50/70 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                      <span className="flex items-center gap-1.5">
+                        <MessageSquare className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Thread Conversation ({activeThreadEmails.length} messages)</span>
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {activeThreadEmails.map((threadMsg, idx) => {
+                        const isCurrent = threadMsg.id === selectedEmail.id;
+                        const isMsgReply =
+                          (threadMsg.subject || '').trim().toLowerCase().startsWith('re:') ||
+                          idx > 0;
+                        return (
+                          <div
+                            key={threadMsg.id}
+                            onClick={() => !isCurrent && setSelectedEmailId(threadMsg.id)}
+                            className={cn(
+                              'flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs transition-colors',
+                              isCurrent
+                                ? 'bg-white border border-blue-300 font-semibold text-slate-950 shadow-2xs'
+                                : 'hover:bg-white/80 cursor-pointer text-slate-700 border border-transparent'
+                            )}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono text-[10px] text-slate-600 shrink-0">
+                                #{idx + 1}
+                              </span>
+                              {isMsgReply && (
+                                <Reply className="w-3 h-3 text-blue-500 shrink-0" />
+                              )}
+                              <span className="font-medium truncate">
+                                {threadMsg.from.name || threadMsg.from.email}
+                              </span>
+                              <span className="text-slate-600 truncate text-[11px]">
+                                — {threadMsg.snippet || threadMsg.subject}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isCurrent && (
+                                <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
+                                  Viewing
+                                </span>
+                              )}
+                              <span className="font-mono text-[10px] text-slate-600">
+                                {formatChatListDate(threadMsg.receivedAt)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Sender Metadata Block with Gmail-style Recipient Inspector */}
                 <div className="space-y-3">
