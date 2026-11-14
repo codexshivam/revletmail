@@ -301,9 +301,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     >
   >(new Map());
 
+  const isFetchingEmailsRef = React.useRef(false);
+
   const fetchLiveEmails = useCallback(async () => {
+    if (isFetchingEmailsRef.current) return;
+    isFetchingEmailsRef.current = true;
     try {
-      const res = await fetch('/api/mail/emails');
+      const res = await fetch('/api/mail/emails', { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
       if (data.ok && Array.isArray(data.emails)) {
@@ -377,6 +381,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     } catch (err) {
       console.warn('[RevletMailContext] Failed to fetch live emails:', err);
     } finally {
+      isFetchingEmailsRef.current = false;
       setIsEmailsLoading(false);
     }
   }, []);
@@ -521,17 +526,23 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     if (!currentUser) return;
     fetchLiveEmails();
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchLiveEmails();
       syncAuthAndDirectory();
-    }, 8000);
-    const onFocus = () => {
+    }, 5000);
+    const syncNow = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchLiveEmails();
       syncAuthAndDirectory();
     };
-    window.addEventListener('focus', onFocus);
+    window.addEventListener('focus', syncNow);
+    window.addEventListener('online', syncNow);
+    document.addEventListener('visibilitychange', syncNow);
     return () => {
       clearInterval(interval);
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('focus', syncNow);
+      window.removeEventListener('online', syncNow);
+      document.removeEventListener('visibilitychange', syncNow);
     };
   }, [currentUser, fetchLiveEmails, syncAuthAndDirectory]);
 

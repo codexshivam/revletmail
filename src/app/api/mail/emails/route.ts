@@ -156,7 +156,7 @@ export async function GET(req: NextRequest) {
         {
           accountId,
           sort: [{ property: 'receivedAt', isAscending: false }],
-          limit: 100,
+          limit: 250,
         },
         'q',
       ],

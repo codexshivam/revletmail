@@ -954,17 +954,36 @@ export function JmapWebmailClient({
   }, [isSettingsModalOpen]);
 
   const [currentPage, setCurrentPage] = useState(1);
+  const listScrollRef = React.useRef<HTMLDivElement>(null);
 
   // Reset pagination on filter or page size change
   useEffect(() => {
     setCurrentPage(1);
+    setCheckedIds(new Set());
   }, [activeFolder, selectedAliasFilter, searchQuery, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredEmails.length / pageSize));
+
+  // Clamp currentPage if messages are deleted/moved off the last page
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const safePage = Math.min(currentPage, totalPages);
+
   const paginatedEmails = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
+    const start = (safePage - 1) * pageSize;
     return filteredEmails.slice(start, start + pageSize);
-  }, [filteredEmails, currentPage, pageSize]);
+  }, [filteredEmails, safePage, pageSize]);
+
+  const goToPage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    setCurrentPage(clamped);
+    setCheckedIds(new Set());
+    listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   // Precompute thread message counts across email store for reply and conversation indicators
   const threadCounts = useMemo(() => {
@@ -1164,8 +1183,8 @@ export function JmapWebmailClient({
     setExpandedThreadIds(new Set([selectedEmail.id, latestId]));
   }, [selectedEmail?.id, activeThreadEmails.length]);
 
-  const startIdx = filteredEmails.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
-  const endIdx = Math.min(currentPage * pageSize, filteredEmails.length);
+  const startIdx = filteredEmails.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const endIdx = Math.min(safePage * pageSize, filteredEmails.length);
   const folderTitle =
     activeFolder === 'inbox'
       ? 'Inbox'
@@ -2610,34 +2629,62 @@ export function JmapWebmailClient({
             )}
           </div>
 
-          {/* Right Section: Showing X of Y in Folder (not bold) + Page controls */}
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-medium text-slate-700">
-              Showing {filteredEmails.length === 0 ? 0 : endIdx} of {filteredEmails.length} in {folderTitle}
+          {/* Right Section: Range indicator (1–25 of 50) + Page size + Page controls */}
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <span className="text-xs font-medium text-slate-700 tabular-nums">
+              {filteredEmails.length === 0 ? (
+                `0 of 0 in ${folderTitle}`
+              ) : (
+                <>
+                  <span className="font-semibold text-slate-900">{startIdx}–{endIdx}</span>
+                  {' '}of {filteredEmails.length} in {folderTitle}
+                </>
+              )}
               {selectedAliasFilter && (
                 <span className="font-mono text-slate-500 font-medium ml-1"> (to: {selectedAliasFilter})</span>
               )}
             </span>
 
+            <select
+              aria-label="Messages per page"
+              value={pageSize}
+              onChange={(e) => {
+                const next = parseInt(e.target.value, 10) || 25;
+                setPageSize(next);
+                if (typeof window !== 'undefined') {
+                  localStorage.setItem('revlet_setting_pagesize', String(next));
+                }
+              }}
+              className="hidden sm:inline-block h-6 rounded border border-slate-300 bg-white px-1.5 text-[11px] font-medium text-slate-700 focus:outline-none focus:border-slate-500 cursor-pointer"
+              title="Messages per page"
+            >
+              <option value={15}>15 / pg</option>
+              <option value={25}>25 / pg</option>
+              <option value={50}>50 / pg</option>
+              <option value={100}>100 / pg</option>
+            </select>
+
             <div className="flex items-center gap-1.5 pl-2 border-l border-slate-300">
               <span className="font-mono text-[11px] text-slate-700 font-semibold tabular-nums">
-                Page {currentPage} of {totalPages}
+                Page {safePage} of {totalPages}
               </span>
               <button
                 type="button"
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage <= 1}
+                onClick={() => goToPage(safePage - 1)}
+                disabled={safePage <= 1}
                 className="h-6 w-6 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-slate-700 transition-colors shadow-2xs"
-                title="Previous page"
+                title="Newer (Previous page)"
+                aria-label="Previous page"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage >= totalPages}
+                onClick={() => goToPage(safePage + 1)}
+                disabled={safePage >= totalPages}
                 className="h-6 w-6 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-slate-700 transition-colors shadow-2xs"
-                title="Next page"
+                title="Older (Next page)"
+                aria-label="Next page"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -2649,6 +2696,7 @@ export function JmapWebmailClient({
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {/* Thread List Column */}
           <div
+            ref={listScrollRef}
             className={cn(
               'w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80 flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30',
               selectedEmailId && 'hidden md:flex'
