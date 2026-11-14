@@ -3434,7 +3434,9 @@ export function JmapWebmailClient({
                                   <span className="font-medium text-slate-700">to:</span>
                                   <span>
                                     {toList.length === 0
-                                      ? threadMsg.deliveredTo || "me"
+                                      ? threadMsg.folder === "drafts"
+                                        ? "(no recipient)"
+                                        : threadMsg.deliveredTo || "me"
                                       : toList
                                           .slice(0, 3)
                                           .map((r) => r.name || r.email)
@@ -3490,31 +3492,45 @@ export function JmapWebmailClient({
                                   )}
                                 />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => openSmartReply(threadMsg, "reply")}
-                                title="Reply"
-                                className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
-                              >
-                                <Reply className="w-3 h-3" />
-                                <span className="hidden sm:inline">Reply</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openSmartReply(threadMsg, "reply_all")}
-                                title="Reply all"
-                                className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
-                              >
-                                <ReplyAll className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openSmartForward(threadMsg)}
-                                title="Forward"
-                                className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
-                              >
-                                <Forward className="w-3 h-3" />
-                              </button>
+                              {threadMsg.folder === "drafts" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openComposeDraft(threadMsg)}
+                                  title="Resume draft"
+                                  className="h-7 px-2.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center gap-1 text-[11px] font-semibold transition-colors"
+                                >
+                                  <FileEdit className="w-3 h-3" />
+                                  <span>Resume Draft</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openSmartReply(threadMsg, "reply")}
+                                    title="Reply"
+                                    className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                                  >
+                                    <Reply className="w-3 h-3" />
+                                    <span className="hidden sm:inline">Reply</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openSmartReply(threadMsg, "reply_all")}
+                                    title="Reply all"
+                                    className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                                  >
+                                    <ReplyAll className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openSmartForward(threadMsg)}
+                                    title="Forward"
+                                    className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 text-[11px] font-medium transition-colors"
+                                  >
+                                    <Forward className="w-3 h-3" />
+                                  </button>
+                                </>
+                              )}
                               {arr.length > 1 && (
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
@@ -3668,8 +3684,12 @@ export function JmapWebmailClient({
                   )}
                 </div>
 
-                {/* Inline Quick Reply Box (targets latest message in thread) */}
-                {matchedReplyIdentity && latestThreadMessage && (
+                {/* Inline Quick Reply Box (targets latest message in thread, hidden for drafts) */}
+                {matchedReplyIdentity &&
+                  latestThreadMessage &&
+                  selectedEmail.folder !== 'drafts' &&
+                  latestThreadMessage.folder !== 'drafts' &&
+                  activeFolder !== 'drafts' && (
                   <div className="pt-4 border-t border-zinc-200/80 space-y-2">
                     <div className="flex items-center justify-between text-xs text-zinc-500">
                       <span>

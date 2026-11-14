@@ -245,6 +245,8 @@ export async function GET(req: NextRequest) {
 
       const toAddresses = Array.isArray(e.to)
         ? e.to.map((t: any) => ({ name: t.name || t.email, email: t.email }))
+        : folder === 'drafts'
+        ? []
         : [{ name: session.displayName, email: session.email }];
 
       const ccAddresses = Array.isArray(e.cc)
@@ -256,9 +258,9 @@ export async function GET(req: NextRequest) {
         : undefined;
 
       // Resolve target deliveredTo: detect if delivered to one of user's aliases or groups
-      let targetDelivered = session.email;
-      if (folder === 'sent') {
-        targetDelivered = toAddresses[0]?.email || session.email;
+      let targetDelivered = folder === 'drafts' ? '' : session.email;
+      if (folder === 'sent' || folder === 'drafts') {
+        targetDelivered = toAddresses[0]?.email || '';
       } else {
         const sessionAliases = Array.isArray(session.aliases)
           ? session.aliases.map((a: string) => a.toLowerCase())
