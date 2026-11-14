@@ -814,11 +814,11 @@ export function JmapWebmailClient({
         return;
       }
 
-      // 's' -> Star active thread
+      // 's' -> Star / Unstar active conversation
       if (e.key === 's') {
         e.preventDefault();
         if (selectedEmail) {
-          toggleEmailStar(selectedEmail.id);
+          handleThreadStarToggle();
         }
         return;
       }
@@ -969,6 +969,16 @@ export function JmapWebmailClient({
     return selectedEmail ? [selectedEmail.id] : [];
   }, [activeThreadEmails, selectedEmail]);
 
+  const starredThreadIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of activeMailboxEmails) {
+      if (m.threadId && m.isFlagged && m.folder !== 'trash') {
+        set.add(m.threadId);
+      }
+    }
+    return set;
+  }, [activeMailboxEmails]);
+
   const isThreadStarred = useMemo(
     () => activeThreadEmails.some((m) => m.isFlagged) || Boolean(selectedEmail?.isFlagged),
     [activeThreadEmails, selectedEmail]
@@ -982,16 +992,18 @@ export function JmapWebmailClient({
   const handleThreadStarToggle = () => {
     if (!selectedEmail) return;
     if (isThreadStarred) {
-      const starredMsgs = activeThreadEmails.filter((m) => m.isFlagged);
-      if (starredMsgs.length > 0) {
-        starredMsgs.forEach((m) => toggleEmailStar(m.id));
+      const starredIds = activeThreadEmails.filter((m) => m.isFlagged).map((m) => m.id);
+      if (starredIds.length > 1) {
+        batchActionEmails(starredIds, 'unstar');
+      } else if (starredIds.length === 1) {
+        toggleEmailStar(starredIds[0], false);
       } else {
-        toggleEmailStar(selectedEmail.id);
+        toggleEmailStar(selectedEmail.id, false);
       }
       toast({ title: 'Removed from starred' });
     } else {
       const target = latestThreadMessage || selectedEmail;
-      toggleEmailStar(target.id);
+      toggleEmailStar(target.id, true);
       toast({ title: 'Starred conversation' });
     }
   };
@@ -1146,6 +1158,7 @@ export function JmapWebmailClient({
       | 'read'
       | 'unread'
       | 'star'
+      | 'unstar'
       | 'inbox'
       | 'not_spam'
       | 'destroy'
@@ -2369,13 +2382,30 @@ export function JmapWebmailClient({
                     >
                       Mark unread
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleBatch('star')}
-                      className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium"
-                    >
-                      Star
-                    </button>
+                    {(() => {
+                      const allCheckedStarred =
+                        activeFolder === 'starred' ||
+                        Array.from(checkedIds).every((id) => {
+                          const item = activeMailboxEmails.find((e) => e.id === id);
+                          return Boolean(item?.isFlagged || (item?.threadId && starredThreadIds.has(item.threadId)));
+                        });
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleBatch(allCheckedStarred ? 'unstar' : 'star')}
+                          className="px-2 py-0.5 rounded text-[11px] hover:bg-amber-50 text-zinc-700 hover:text-amber-700 font-medium inline-flex items-center gap-1 transition-colors"
+                          title={allCheckedStarred ? 'Remove star' : 'Add star'}
+                        >
+                          <Star
+                            className={cn(
+                              'w-3 h-3',
+                              allCheckedStarred ? 'text-amber-500' : 'fill-amber-400 text-amber-500'
+                            )}
+                          />
+                          <span>{allCheckedStarred ? 'Unstar' : 'Star'}</span>
+                        </button>
+                      );
+                    })()}
 
                     {/* Batch Snooze */}
                     <DropdownMenu>
@@ -2625,21 +2655,49 @@ export function JmapWebmailClient({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleEmailStar(email.id);
-                            }}
-                            className="text-slate-400 hover:text-amber-500 transition-colors"
-                          >
-                            <Star
-                              className={cn(
-                                'w-3.5 h-3.5',
-                                email.isFlagged && 'fill-amber-400 text-amber-500'
-                              )}
-                            />
-                          </button>
+                          {(() => {
+                            const isRowStarred =
+                              email.isFlagged ||
+                              Boolean(email.threadId && starredThreadIds.has(email.threadId));
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isRowStarred) {
+                                    const threadStarredIds = email.threadId
+                                      ? activeMailboxEmails
+                                          .filter((m) => m.threadId === email.threadId && m.isFlagged)
+                                          .map((m) => m.id)
+                                      : [email.id];
+                                    if (threadStarredIds.length > 1) {
+                                      batchActionEmails(threadStarredIds, 'unstar');
+                                    } else {
+                                      toggleEmailStar(threadStarredIds[0] || email.id, false);
+                                    }
+                                  } else {
+                                    toggleEmailStar(email.id, true);
+                                  }
+                                }}
+                                aria-label={isRowStarred ? 'Remove star' : 'Add star'}
+                                aria-pressed={isRowStarred}
+                                title={isRowStarred ? 'Starred' : 'Not starred'}
+                                className={cn(
+                                  'p-1 -m-1 rounded-full transition-all duration-150 active:scale-90',
+                                  isRowStarred
+                                    ? 'text-amber-500 hover:bg-amber-50'
+                                    : 'text-slate-300 group-hover:text-slate-400 hover:!text-amber-500 hover:bg-amber-50/70'
+                                )}
+                              >
+                                <Star
+                                  className={cn(
+                                    'w-3.5 h-3.5 transition-transform duration-150',
+                                    isRowStarred && 'fill-amber-400 text-amber-500 scale-105'
+                                  )}
+                                />
+                              </button>
+                            );
+                          })()}
                           <span className="font-mono text-[11px] text-slate-700 font-semibold tabular-nums">
                             {formatChatListDate(email.receivedAt)}
                           </span>
