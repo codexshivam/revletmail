@@ -395,6 +395,24 @@ export async function PATCH(req: NextRequest) {
             (m.role && (m.role.toLowerCase() === 'junk' || m.role.toLowerCase() === 'spam')) ||
             (m.name && (m.name.toLowerCase().includes('junk') || m.name.toLowerCase().includes('spam')))
         );
+        if (!targetMb) {
+          const createMbRes = await callStalwartJmap([
+            [
+              'Mailbox/set',
+              {
+                accountId,
+                create: {
+                  junk: { name: 'Junk', role: 'junk' },
+                },
+              },
+              'mset',
+            ],
+          ]);
+          const created = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.junk;
+          if (created?.id) {
+            targetMb = { id: created.id, role: 'junk', name: 'Junk' };
+          }
+        }
         updatePatch['keywords/$junk'] = true;
         updatePatch['keywords/$notjunk'] = null;
       } else if (targetFolder === 'inbox') {

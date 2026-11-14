@@ -166,7 +166,7 @@ interface RevletMailContextValue {
   batchSnoozeEmails: (emailIds: string[], until: Date | string) => Promise<void>;
   batchActionEmails: (
     emailIds: string[],
-    action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'destroy'
+    action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'destroy'
   ) => void;
   permanentlyDeleteEmails: (emailIds: string[]) => Promise<void>;
   sendOutboundEmail: (input: {
@@ -1256,15 +1256,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const toggleEmailRead = useCallback(
     async (emailId: string, forceRead?: boolean) => {
-      let targetUnread = false;
+      const currentEmail = emails.find((e) => e.id === emailId);
+      const targetUnread =
+        forceRead !== undefined ? !forceRead : !(currentEmail?.isUnread ?? false);
+
       setEmails((prev) =>
-        prev.map((e) => {
-          if (e.id === emailId) {
-            targetUnread = forceRead !== undefined ? !forceRead : !e.isUnread;
-            return { ...e, isUnread: targetUnread };
-          }
-          return e;
-        })
+        prev.map((e) => (e.id === emailId ? { ...e, isUnread: targetUnread } : e))
       );
 
       const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
@@ -1286,7 +1283,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         fetchLiveEmails();
       }
     },
-    [fetchLiveEmails]
+    [emails, fetchLiveEmails]
   );
 
   const moveEmailToFolder = useCallback(
@@ -1456,7 +1453,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const batchActionEmails = useCallback(
     async (
       emailIds: string[],
-      action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'destroy'
+      action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'destroy'
     ) => {
       if (!emailIds.length) return;
       const idSet = new Set(emailIds);
@@ -1478,7 +1475,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       }
 
       const targetFolder: JmapFolderRole | undefined =
-        action === 'archive' ? 'archive' : action === 'delete' ? 'trash' : undefined;
+        action === 'archive'
+          ? 'archive'
+          : action === 'delete'
+          ? 'trash'
+          : action === 'spam'
+          ? 'spam'
+          : action === 'inbox'
+          ? 'inbox'
+          : undefined;
       const targetUnread: boolean | undefined =
         action === 'read' ? false : action === 'unread' ? true : undefined;
       const targetFlagged: boolean | undefined =
@@ -1514,6 +1519,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             ? { emailIds, action: 'move', folder: 'archive' }
             : action === 'delete'
             ? { emailIds, action: 'move', folder: 'trash' }
+            : action === 'spam'
+            ? { emailIds, action: 'move', folder: 'spam' }
+            : action === 'inbox'
+            ? { emailIds, action: 'move', folder: 'inbox' }
             : { emailIds, action };
 
         await fetch('/api/mail/emails', {

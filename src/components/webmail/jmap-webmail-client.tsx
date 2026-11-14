@@ -814,6 +814,39 @@ export function JmapWebmailClient({
         return;
       }
 
+      // '!' -> Report spam (or Not spam if already in Spam)
+      if (e.key === '!') {
+        e.preventDefault();
+        if (selectedEmail && selectedEmail.folder !== 'drafts') {
+          if (selectedEmail.folder === 'spam') {
+            handleThreadMove('inbox', 'Moved to Inbox (Marked as not spam)');
+          } else {
+            handleThreadMove('spam', 'Reported as spam');
+          }
+        }
+        return;
+      }
+
+      // 'Shift+I' -> Mark conversation as read
+      if (e.shiftKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        if (activeThreadIds.length > 0) {
+          batchActionEmails(activeThreadIds, 'read');
+          toast({ title: 'Marked conversation as read' });
+        }
+        return;
+      }
+
+      // 'Shift+U' -> Mark conversation as unread
+      if (e.shiftKey && e.key.toLowerCase() === 'u') {
+        e.preventDefault();
+        if (activeThreadIds.length > 0) {
+          batchActionEmails(activeThreadIds, 'unread');
+          toast({ title: 'Marked conversation as unread' });
+        }
+        return;
+      }
+
       // 's' -> Star / Unstar active conversation
       if (e.key === 's') {
         e.preventDefault();
@@ -973,6 +1006,16 @@ export function JmapWebmailClient({
     const set = new Set<string>();
     for (const m of activeMailboxEmails) {
       if (m.threadId && m.isFlagged && m.folder !== 'trash') {
+        set.add(m.threadId);
+      }
+    }
+    return set;
+  }, [activeMailboxEmails]);
+
+  const unreadThreadIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of activeMailboxEmails) {
+      if (m.threadId && m.isUnread && m.folder !== 'trash') {
         set.add(m.threadId);
       }
     }
@@ -1159,6 +1202,7 @@ export function JmapWebmailClient({
       | 'unread'
       | 'star'
       | 'unstar'
+      | 'spam'
       | 'inbox'
       | 'not_spam'
       | 'destroy'
@@ -1177,12 +1221,17 @@ export function JmapWebmailClient({
         title: `Discarded ${ids.length} draft${ids.length === 1 ? '' : 's'}`,
       });
     } else if (action === 'inbox' || action === 'not_spam') {
-      ids.forEach((id) => moveEmailToFolder(id, 'inbox'));
+      batchActionEmails(ids, 'inbox');
       toast({
         title:
           action === 'not_spam'
-            ? `Marked ${ids.length} message(s) as not spam`
-            : `Moved ${ids.length} message(s) to inbox`,
+            ? `Marked ${ids.length} message${ids.length === 1 ? '' : 's'} as not spam`
+            : `Moved ${ids.length} message${ids.length === 1 ? '' : 's'} to inbox`,
+      });
+    } else if (action === 'spam') {
+      batchActionEmails(ids, 'spam');
+      toast({
+        title: `Reported ${ids.length} message${ids.length === 1 ? '' : 's'} as spam`,
       });
     } else {
       batchActionEmails(ids, action);
@@ -2436,18 +2485,38 @@ export function JmapWebmailClient({
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
-                    {activeFolder === 'spam' && (
-                      <button
-                        type="button"
-                        onClick={() => handleBatch('not_spam')}
-                        className="px-2.5 py-0.5 rounded text-[11px] hover:bg-emerald-100 bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold"
-                      >
-                        Not spam
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleBatch(activeFolder === 'archive' ? 'inbox' : 'archive')}
+                    {activeFolder === 'spam' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleBatch('not_spam')}
+                          className="px-2.5 py-0.5 rounded text-[11px] hover:bg-emerald-100 bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold"
+                        >
+                          Not spam
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleBatch('destroy')}
+                          className="px-2.5 py-0.5 rounded text-[11px] hover:bg-red-100 bg-red-50 text-red-700 border border-red-200 font-semibold flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3 text-red-600" />
+                          <span>Delete forever</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleBatch('spam')}
+                          className="px-2 py-0.5 rounded text-[11px] hover:bg-amber-50 text-zinc-700 hover:text-amber-700 font-medium inline-flex items-center gap-1"
+                          title="Report spam"
+                        >
+                          <AlertOctagon className="w-3 h-3" />
+                          <span>Spam</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleBatch(activeFolder === 'archive' ? 'inbox' : 'archive')}
                       className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium"
                     >
                       {activeFolder === 'archive' ? 'Unarchive' : 'Archive'}
@@ -2459,23 +2528,27 @@ export function JmapWebmailClient({
                     >
                       Trash
                     </button>
+                      </>
+                    )}
                   </>
                 )}
               </div>
             ) : (
-              activeFolder === 'trash' && filteredEmails.length > 0 && (
+              (activeFolder === 'trash' || activeFolder === 'spam') && filteredEmails.length > 0 && (
                 <div className="flex items-center gap-2 pl-2 border-l border-zinc-200">
                   <button
                     type="button"
                     onClick={() => {
-                      const allTrashIds = filteredEmails.map((e) => e.id);
-                      permanentlyDeleteEmails(allTrashIds);
-                      toast({ title: 'Trash emptied' });
+                      const allIds = filteredEmails.map((e) => e.id);
+                      permanentlyDeleteEmails(allIds);
+                      toast({
+                        title: activeFolder === 'spam' ? 'Spam messages deleted forever' : 'Trash emptied',
+                      });
                     }}
                     className="px-2.5 py-0.5 rounded text-[11px] text-red-600 hover:bg-red-50 border border-red-200 font-medium flex items-center gap-1 transition-colors"
                   >
                     <Trash2 className="w-3 h-3 text-red-500" />
-                    <span>Empty trash now</span>
+                    <span>{activeFolder === 'spam' ? 'Delete all spam messages now' : 'Empty trash now'}</span>
                   </button>
                 </div>
               )
@@ -2561,6 +2634,9 @@ export function JmapWebmailClient({
               paginatedEmails.map((email) => {
                 const isSelected = selectedEmail?.id === email.id;
                 const isChecked = checkedIds.has(email.id);
+                const isRowUnread =
+                  email.isUnread ||
+                  Boolean(email.threadId && unreadThreadIds.has(email.threadId));
 
                 return (
                   <div
@@ -2571,15 +2647,24 @@ export function JmapWebmailClient({
                         return;
                       }
                       setSelectedEmailId(email.id);
-                      if (email.isUnread) {
-                        toggleEmailRead(email.id, true);
+                      if (isRowUnread) {
+                        const threadUnreadIds = email.threadId
+                          ? activeMailboxEmails
+                              .filter((m) => m.threadId === email.threadId && m.isUnread)
+                              .map((m) => m.id)
+                          : [email.id];
+                        if (threadUnreadIds.length > 1) {
+                          batchActionEmails(threadUnreadIds, 'read');
+                        } else {
+                          toggleEmailRead(threadUnreadIds[0] || email.id, true);
+                        }
                       }
                     }}
                     className={cn(
                       'group relative px-3.5 py-3 border-b border-zinc-200/70 cursor-pointer transition-colors text-left flex gap-2.5',
                       isSelected
                         ? 'bg-zinc-100/90'
-                        : email.isUnread
+                        : isRowUnread
                         ? 'bg-white hover:bg-zinc-50/80'
                         : 'bg-zinc-50/40 hover:bg-zinc-100/60'
                     )}
@@ -2608,13 +2693,13 @@ export function JmapWebmailClient({
                       {/* Top Row: Sender + Unread Dot + Star + Timestamp */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          {email.isUnread && (
+                          {isRowUnread && (
                             <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" title="Unread" />
                           )}
                           <span
                             className={cn(
                               'truncate',
-                              email.isUnread ? 'font-bold text-slate-950 text-[13px]' : 'font-semibold text-slate-800 text-[13px]'
+                              isRowUnread ? 'font-bold text-slate-950 text-[13px]' : 'font-semibold text-slate-800 text-[13px]'
                             )}
                           >
                             {email.folder === 'drafts' || activeFolder === 'drafts' ? (
@@ -3049,8 +3134,8 @@ export function JmapWebmailClient({
                           </DropdownMenuContent>
                         </DropdownMenu>
 
-                        {/* Not Spam Button (When viewing Spam folder) */}
-                        {selectedEmail.folder === 'spam' && (
+                        {/* Not Spam / Report Spam Button */}
+                        {selectedEmail.folder === 'spam' ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -3061,6 +3146,15 @@ export function JmapWebmailClient({
                           >
                             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                             <span>Not spam</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleThreadMove('spam', 'Reported as spam')}
+                            className="h-8 w-8 rounded border border-slate-300 text-slate-700 hover:bg-amber-50 hover:text-amber-700 hover:border-amber-200 flex items-center justify-center transition-colors shadow-2xs"
+                            title="Report spam"
+                          >
+                            <AlertOctagon className="w-3.5 h-3.5" />
                           </button>
                         )}
 
@@ -3288,6 +3382,36 @@ export function JmapWebmailClient({
                     </DropdownMenu>
                   </div>
                 </div>
+
+                {/* Gmail-Style Spam Warning Banner */}
+                {selectedEmail.folder === 'spam' && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950">
+                    <div className="flex items-center gap-2.5">
+                      <AlertOctagon className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>
+                        <strong>Why is this message in spam?</strong> It was marked as spam or matched your spam filter.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleThreadMove('inbox', 'Moved to Inbox (Marked as not spam)')
+                        }
+                        className="px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-semibold transition-colors"
+                      >
+                        Report not spam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleThreadDestroy}
+                        className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold transition-colors"
+                      >
+                        Delete forever
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Gmail-style Threaded Conversation Stack */}
                 {activeThreadEmails.length > 1 && (
