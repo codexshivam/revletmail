@@ -14,7 +14,6 @@ interface SandboxedEmailBodyProps {
   senderEmail?: string;
   isTrustedSender?: boolean;
   onTrustSender?: (email: string) => void;
-  darkMode?: boolean;
 }
 
 function escapeHtml(value: string): string {
@@ -90,7 +89,6 @@ export function SandboxedEmailBody({
   senderEmail,
   isTrustedSender = false,
   onTrustSender,
-  darkMode = false,
 }: SandboxedEmailBodyProps) {
   const [allowRemoteImages, setAllowRemoteImages] = useState(isTrustedSender);
   const [showTrimmedContent, setShowTrimmedContent] = useState(false);
@@ -150,7 +148,7 @@ export function SandboxedEmailBody({
       html, body {
         margin: 0;
         padding: 0;
-        background: ${darkMode ? '#0f172a' : '#ffffff'};
+        background: #ffffff;
         overflow-x: hidden;
       }
       body {
@@ -158,12 +156,12 @@ export function SandboxedEmailBody({
         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
         line-height: 1.6;
-        color: ${darkMode ? '#e2e8f0' : '#0f172a'};
+        color: #0f172a;
         word-break: break-word;
         overflow-wrap: break-word;
       }
       a {
-        color: ${darkMode ? '#60a5fa' : '#2563eb'};
+        color: #2563eb;
         text-decoration: underline;
       }
       img {
