@@ -215,10 +215,17 @@ function buildJmapSearchFilter(
         )}</div>`;
       }
 
-      const fromAddress = {
-        name: e.from?.[0]?.name || e.from?.[0]?.email || 'Unknown',
-        email: e.from?.[0]?.email || '',
-      };
+      const rawFromEmail = (e.from?.[0]?.email || '').trim();
+      const isSesMailerDaemon = /^mailer-daemon@(?:[\w-]+\.)*amazonses\.com$/i.test(rawFromEmail);
+      const fromAddress = isSesMailerDaemon
+        ? {
+            name: 'Mail Delivery Subsystem',
+            email: (process.env.REVLET_MAILER_DAEMON_EMAIL || 'mailer-daemon@revlet.me').trim(),
+          }
+        : {
+            name: e.from?.[0]?.name || rawFromEmail || 'Unknown',
+            email: rawFromEmail,
+          };
 
       const toAddresses = Array.isArray(e.to)
         ? e.to.map((t: any) => ({ name: t.name || t.email, email: t.email }))
