@@ -122,6 +122,7 @@ export function JmapWebmailClient({
     activeMailbox,
     activeMailboxAliases,
     activeMailboxGroups,
+    sharedMailboxes,
     sortedJmapIdentities,
     activeMailboxEmails,
     isUnifiedInbox,
@@ -153,10 +154,11 @@ export function JmapWebmailClient({
   const { toast } = useToast();
 
   const [activeFolder, setActiveFolder] = useState<JmapFolderRole>('inbox');
-  const [activeInboxCategory, setActiveInboxCategory] = useState<'all' | 'primary' | 'updates' | 'promotions'>('all');
   const [dragOverFolder, setDragOverFolder] = useState<JmapFolderRole | null>(null);
   const [selectedAliasFilter, setSelectedAliasFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [isServerSearching, setIsServerSearching] = useState(false);
+  const lastServerSearchRef = React.useRef('');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -164,38 +166,24 @@ export function JmapWebmailClient({
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // URL Deep-Linking (?folder=, ?q=, ?id=)
+  // Automatic debounced full-text & operator search against Stalwart JMAP server
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const urlFolder = params.get('folder') as JmapFolderRole | null;
-    const urlQuery = params.get('q');
-    const urlId = params.get('id');
-    const validFolders: JmapFolderRole[] = ['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'archive', 'spam', 'trash'];
-    if (urlFolder && validFolders.includes(urlFolder)) {
-      setActiveFolder(urlFolder);
-    }
-    if (urlQuery) {
-      setSearchQuery(urlQuery);
-    }
-    if (urlId) {
-      setSelectedEmailId(urlId);
-    }
-  }, []);
+    const trimmed = searchQuery.trim();
+    if (!trimmed && !lastServerSearchRef.current) return;
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    if (activeFolder !== 'inbox') params.set('folder', activeFolder);
-    else params.delete('folder');
-    if (searchQuery.trim()) params.set('q', searchQuery.trim());
-    else params.delete('q');
-    if (selectedEmailId) params.set('id', selectedEmailId);
-    else params.delete('id');
-    const qs = params.toString();
-    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
-    window.history.replaceState(null, '', nextUrl);
-  }, [activeFolder, searchQuery, selectedEmailId]);
+    const timer = setTimeout(async () => {
+      if (trimmed === lastServerSearchRef.current) return;
+      lastServerSearchRef.current = trimmed;
+      setIsServerSearching(true);
+      try {
+        await serverSearchEmails(trimmed);
+      } finally {
+        setIsServerSearching(false);
+      }
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, serverSearchEmails]);
 
   // Profile modal password update state
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -689,12 +677,6 @@ export function JmapWebmailClient({
         if (!email.isFlagged || email.folder === 'trash') return false;
       } else if (email.folder !== activeFolder) {
         return false;
-      }
-
-      // Inbox Category tab filter
-      if (activeFolder === 'inbox' && !searchScope && activeInboxCategory !== 'all') {
-        const cat = email.category || 'primary';
-        if (cat !== activeInboxCategory) return false;
       }
 
       // Alias / Group View Filter
@@ -2237,6 +2219,52 @@ export function JmapWebmailClient({
                 })}
             </div>
           )}
+
+          {/* Shared Mailboxes Section */}
+          {sharedMailboxes && sharedMailboxes.length > 0 && (
+            <div className="pt-3 border-t border-slate-200 mt-2 space-y-0.5">
+              <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                Shared Mailboxes ({sharedMailboxes.length})
+              </div>
+              {sharedMailboxes.map((sm) => {
+                const cleanSharedEmail = normalizeAddress(sm.email);
+                const isSelected = selectedAliasFilter?.toLowerCase() === cleanSharedEmail;
+                return (
+                  <button
+                    key={sm.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveFolder('inbox');
+                      setSelectedAliasFilter(isSelected ? null : cleanSharedEmail);
+                      setSelectedEmailId(null);
+                      if (isMobileDrawer) setIsMobileDrawerOpen(false);
+                    }}
+                    className={cn(
+                      "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
+                      isSelected
+                        ? "bg-white text-slate-900 font-semibold border border-slate-200 shadow-xs"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-normal"
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5 truncate">
+                      <Inbox
+                        className={cn(
+                          "w-4 h-4 shrink-0 transition-colors",
+                          isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
+                        )}
+                      />
+                      <span className="font-mono text-[11px] truncate" title={`${sm.displayName} (${sm.accessLevel})`}>
+                        {cleanSharedEmail}
+                      </span>
+                    </div>
+                    <span className="text-[9px] font-mono uppercase text-slate-400 bg-slate-200/60 px-1 py-0.5 rounded">
+                      {sm.accessLevel === 'FULL_ACCESS' ? 'FULL' : sm.accessLevel === 'SEND_AS' ? 'SEND' : 'READ'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </nav>
 
         {/* Bottom Pinned Items */}
@@ -2887,51 +2915,15 @@ export function JmapWebmailClient({
         </div>
 
         {/* Master-Detail Split Pane */}
-        <div
-          className={cn(
-            'flex-1 flex min-h-0 overflow-hidden',
-            userSettings?.readingPaneLayout === 'bottom' ? 'flex-col' : 'flex-row'
-          )}
-        >
+        <div className="flex-1 flex flex-row min-h-0 overflow-hidden">
           {/* Thread List Column */}
           <div
             ref={listScrollRef}
             className={cn(
-              'flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30',
-              userSettings?.readingPaneLayout === 'bottom'
-                ? 'w-full h-1/2 border-b border-zinc-200/80'
-                : userSettings?.readingPaneLayout === 'off'
-                ? 'w-full flex-1'
-                : 'w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80',
-              selectedEmailId && (userSettings?.readingPaneLayout === 'off' ? 'hidden' : 'hidden md:flex')
+              'flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30 w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80',
+              selectedEmailId && 'hidden md:flex'
             )}
           >
-            {activeFolder === 'inbox' && !searchQuery.trim() && (
-              <div className="flex items-center gap-1 px-2.5 py-1.5 border-b border-zinc-200/70 bg-white shrink-0">
-                {(
-                  [
-                    { id: 'all', label: 'All' },
-                    { id: 'primary', label: 'Primary' },
-                    { id: 'updates', label: 'Updates' },
-                    { id: 'promotions', label: 'Promotions' },
-                  ] as const
-                ).map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setActiveInboxCategory(cat.id)}
-                    className={cn(
-                      'px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors',
-                      activeInboxCategory === cat.id
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    )}
-                  >
-                    {cat.label}
-                  </button>
-                ))}
-              </div>
-            )}
             {isEmailsLoading || isRefreshing ? (
               <div className="divide-y divide-zinc-200/60">
                 {Array.from({ length: 8 }).map((_, i) => (
@@ -3233,10 +3225,19 @@ export function JmapWebmailClient({
                 {searchQuery.trim() && (
                   <button
                     type="button"
-                    onClick={() => serverSearchEmails(searchQuery.trim())}
-                    className="w-full py-1.5 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 transition-colors"
+                    disabled={isServerSearching}
+                    onClick={() => {
+                      lastServerSearchRef.current = searchQuery.trim();
+                      setIsServerSearching(true);
+                      Promise.resolve(serverSearchEmails(searchQuery.trim())).finally(() =>
+                        setIsServerSearching(false)
+                      );
+                    }}
+                    className="w-full py-1.5 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 text-[11px] font-medium text-slate-700 transition-colors"
                   >
-                    Search all server mail for &ldquo;{searchQuery.trim()}&rdquo;
+                    {isServerSearching
+                      ? `Searching server for "${searchQuery.trim()}"...`
+                      : `Re-run server search for "${searchQuery.trim()}"`}
                   </button>
                 )}
                 {hasMoreEmails && (
@@ -3256,12 +3257,8 @@ export function JmapWebmailClient({
           {/* Reading Pane Column */}
           <div
             className={cn(
-              'flex-1 flex flex-col min-w-0 h-full overflow-y-auto',
-              userSettings?.theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-white',
-              userSettings?.readingPaneLayout === 'bottom' && 'h-1/2',
-              userSettings?.readingPaneLayout === 'off'
-                ? selectedEmailId ? 'flex' : 'hidden'
-                : !selectedEmailId && 'hidden md:flex'
+              'flex-1 flex flex-col min-w-0 h-full overflow-y-auto bg-white',
+              !selectedEmailId && 'hidden md:flex'
             )}
           >
             {selectedEmailId && !selectedEmail && (isEmailsLoading || isRefreshing) ? (
@@ -4317,24 +4314,28 @@ export function JmapWebmailClient({
                               senderEmail={threadMsg.from?.email}
                               isTrustedSender={Boolean(
                                 threadMsg.from?.email &&
-                                  userSettings?.trustedSenders?.includes(
-                                    threadMsg.from.email.toLowerCase()
+                                  (userSettings?.trustedSenders || []).some(
+                                    (s) => s.toLowerCase().trim() === threadMsg.from.email.toLowerCase().trim()
                                   )
                               )}
-                              onTrustSender={(addr) =>
+                              onTrustSender={(addr) => {
+                                const normalized = addr.toLowerCase().trim();
                                 updateUserSettings(
                                   {
                                     trustedSenders: Array.from(
                                       new Set([
-                                        ...(userSettings?.trustedSenders || []),
-                                        addr.toLowerCase(),
+                                        ...(userSettings?.trustedSenders || []).map((s) => s.toLowerCase().trim()),
+                                        normalized,
                                       ])
                                     ),
                                   },
                                   true
-                                )
-                              }
-                              darkMode={userSettings?.theme === 'dark'}
+                                );
+                                toast({
+                                  title: 'Sender trusted',
+                                  description: `Remote images will automatically load for ${normalized}.`,
+                                });
+                              }}
                             />
                           </div>
 
@@ -4776,12 +4777,6 @@ export function JmapWebmailClient({
         }}
         aliases={activeMailboxAliases.map((a) => a.alias_email)}
         onSelectAlias={(alias) => setSelectedAliasFilter(alias)}
-        emails={activeMailboxEmails}
-        onSelectEmail={(em) => {
-          setActiveFolder(em.folder);
-          setSelectedAliasFilter(null);
-          setSelectedEmailId(em.id);
-        }}
       />
 
       {/* Shortcuts Help Modal (?) */}
