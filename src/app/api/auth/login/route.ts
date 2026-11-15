@@ -5,6 +5,7 @@ import {
   SESSION_COOKIE_MAX_AGE,
   MailUserSession,
 } from '@/lib/session';
+import { emitSiemAuditEvent } from '@/lib/governance-engine';
 
 export async function POST(req: NextRequest) {
   try {
@@ -76,12 +77,22 @@ export async function POST(req: NextRequest) {
       orgDomain: data.organization.domain,
       orgName: data.organization.name,
       aliases: Array.isArray(data.mailbox.aliases) ? data.mailbox.aliases : [],
+      sharedMailboxes: Array.isArray(data.mailbox.sharedMailboxes) ? data.mailbox.sharedMailboxes : [],
       orgUnitPath: data.mailbox.orgUnitPath || '/',
       isCatchAllTarget: Boolean(data.mailbox.isCatchAllTarget),
       identities: Array.isArray(data.mailbox.identities) ? data.mailbox.identities : [],
     };
 
     const token = createSessionToken(sessionPayload);
+
+    emitSiemAuditEvent({
+      orgId: sessionPayload.orgId,
+      actorUid: sessionPayload.userId,
+      actorEmail: sessionPayload.email,
+      action: 'MAIL_USER_LOGIN',
+      target: sessionPayload.email,
+      metadata: { role: sessionPayload.role },
+    }).catch(() => {});
 
     const response = NextResponse.json({
       ok: true,
