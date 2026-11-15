@@ -139,6 +139,12 @@ interface RevletMailContextValue {
   groupAliases: GroupAlias[];
   orgGroupAliases: GroupAlias[];
   activeMailboxGroups: GroupAlias[];
+  sharedMailboxes: Array<{
+    id: string;
+    displayName: string;
+    email: string;
+    accessLevel: 'FULL_ACCESS' | 'SEND_AS' | 'READ_ONLY';
+  }>;
   createGroupAlias: (input: {
     domain_id: string;
     group_email: string;
@@ -264,6 +270,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     vacationResponder: { isEnabled: false, subject: 'Out of Office', body: '' },
   });
   const knownEmailIdsRef = React.useRef<Set<string>>(new Set());
+  const userSettingsRef = React.useRef<UserMailSettings>(userSettings);
+  useEffect(() => {
+    userSettingsRef.current = userSettings;
+  }, [userSettings]);
   const [isUnifiedInbox, setIsUnifiedInbox] = useState(false);
   const [stalwartSyncLogs, setStalwartSyncLogs] = useState<StalwartSyncLog[]>(
     INITIAL_STALWART_SYNC_LOGS
@@ -406,18 +416,36 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           localStorage.setItem('revletmail_offline_emails_v1', JSON.stringify(mergedLive.slice(0, 100)));
         } catch {}
 
-        // Trigger Desktop Web Notification for newly arrived unread inbox mail
-        if (knownEmailIdsRef.current.size > 0 && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        // Trigger Desktop Web Notification for newly arrived unread inbox mail when enabled
+        if (
+          knownEmailIdsRef.current.size > 0 &&
+          userSettingsRef.current.desktopNotifications &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
           const newUnread = mergedLive.filter(
             (m) => m.folder === 'inbox' && m.isUnread && !knownEmailIdsRef.current.has(m.id)
           );
           if (newUnread.length > 0) {
             const first = newUnread[0];
             try {
-              new Notification(first.from.name || first.from.email, {
-                body: first.subject || '(No Subject)',
-                icon: '/favicon.svg',
+              const senderLabel = first.from.name || first.from.email || 'New Email';
+              const bodyText =
+                newUnread.length > 1
+                  ? `${first.subject || '(No Subject)'} (+${newUnread.length - 1} more)`
+                  : first.subject || '(No Subject)';
+              const notification = new Notification(senderLabel, {
+                body: bodyText,
+                tag: `revlet-mail-${first.id}`,
+                icon: '/favicon.ico',
               });
+              notification.onclick = () => {
+                try {
+                  window.focus();
+                  notification.close();
+                } catch {}
+              };
             } catch {}
           }
         }
@@ -493,23 +521,53 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const updateUserSettings = useCallback(
     async (updates: Partial<UserMailSettings>, persistServer = true) => {
-      setUserSettings((prev) => {
-        const next: UserMailSettings = {
-          ...prev,
-          ...updates,
-          vacationResponder: updates.vacationResponder
-            ? { ...prev.vacationResponder, ...updates.vacationResponder }
-            : prev.vacationResponder,
-        };
-        if (persistServer && currentUser) {
-          fetch('/api/mail/settings', {
+      const prev = userSettingsRef.current;
+      const next: UserMailSettings = {
+        ...prev,
+        ...updates,
+        trustedSenders: Array.isArray(updates.trustedSenders)
+          ? Array.from(
+              new Set(
+                updates.trustedSenders
+                  .map((s) => String(s).toLowerCase().trim())
+                  .filter((s) => s.includes('@'))
+              )
+            )
+          : prev.trustedSenders,
+        blockedSenders: Array.isArray(updates.blockedSenders)
+          ? Array.from(
+              new Set(
+                updates.blockedSenders
+                  .map((s) => String(s).toLowerCase().trim())
+                  .filter((s) => s.includes('@'))
+              )
+            )
+          : prev.blockedSenders,
+        vacationResponder: updates.vacationResponder
+          ? { ...prev.vacationResponder, ...updates.vacationResponder }
+          : prev.vacationResponder,
+      };
+      userSettingsRef.current = next;
+      setUserSettings(next);
+
+      if (currentUser?.email) {
+        try {
+          localStorage.setItem(
+            `revletmail_user_settings_${currentUser.email.toLowerCase()}`,
+            JSON.stringify(next)
+          );
+        } catch {}
+      }
+
+      if (persistServer && currentUser) {
+        try {
+          await fetch('/api/mail/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ settings: next }),
-          }).catch(() => {});
-        }
-        return next;
-      });
+          });
+        } catch {}
+      }
     },
     [currentUser]
   );
@@ -654,12 +712,29 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     if (!currentUser) return;
     fetchLiveEmails();
 
-    // Load server-synced settings
+    // Hydrate cached settings immediately, then load authoritative server-synced settings
+    const settingsStorageKey = `revletmail_user_settings_${currentUser.email.toLowerCase()}`;
+    try {
+      const cachedSettingsRaw = localStorage.getItem(settingsStorageKey);
+      if (cachedSettingsRaw) {
+        const parsed = JSON.parse(cachedSettingsRaw);
+        if (parsed && typeof parsed === 'object') {
+          const mergedCached = { ...userSettingsRef.current, ...parsed };
+          userSettingsRef.current = mergedCached;
+          setUserSettings(mergedCached);
+        }
+      }
+    } catch {}
+
     fetch('/api/mail/settings', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.ok && data.settings) {
+          userSettingsRef.current = data.settings;
           setUserSettings(data.settings);
+          try {
+            localStorage.setItem(settingsStorageKey, JSON.stringify(data.settings));
+          } catch {}
         }
       })
       .catch(() => {});
@@ -835,14 +910,36 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     );
   }, [orgGroupAliases, activeMailbox]);
 
-  // Sorted JMAP Identities (PRD 4.1.2: Primary email ALWAYS first, aliases below)
+  const sharedMailboxes = useMemo(
+    () => (Array.isArray(currentUser?.sharedMailboxes) ? currentUser.sharedMailboxes : []),
+    [currentUser?.sharedMailboxes]
+  );
+
+  // Sorted JMAP Identities (PRD 4.1.2: Primary email ALWAYS first, aliases + send-as shared mailboxes below)
   const sortedJmapIdentities = useMemo(() => {
     if (!activeMailbox) return [];
-    return StalwartAdminService.resolveSortedJmapIdentities(
+    const base = StalwartAdminService.resolveSortedJmapIdentities(
       activeMailbox,
       activeMailboxAliases
     );
-  }, [activeMailbox, activeMailboxAliases]);
+    const existingEmails = new Set(base.map((i) => i.email.toLowerCase()));
+    const sharedIds: JmapIdentity[] = sharedMailboxes
+      .filter(
+        (sm) =>
+          (sm.accessLevel === 'FULL_ACCESS' || sm.accessLevel === 'SEND_AS') &&
+          !existingEmails.has(sm.email.toLowerCase())
+      )
+      .map((sm) => ({
+        id: `shared-${sm.id}`,
+        name: sm.displayName,
+        email: sm.email,
+        isPrimary: false,
+        mayDelete: false,
+        htmlSignature: '',
+        textSignature: '',
+      }));
+    return [...base, ...sharedIds];
+  }, [activeMailbox, activeMailboxAliases, sharedMailboxes]);
 
   const activeMailboxEmails = useMemo(() => {
     if (isUnifiedInbox) return emails;
@@ -851,9 +948,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     const aliasSet = new Set(
       activeMailboxAliases.map((a) => a.alias_email.toLowerCase())
     );
-    const groupSet = new Set(
-      activeMailboxGroups.map((g) => g.group_email.toLowerCase())
-    );
+    const groupSet = new Set([
+      ...activeMailboxGroups.map((g) => g.group_email.toLowerCase()),
+      ...sharedMailboxes.map((sm) => sm.email.toLowerCase()),
+    ]);
 
     return emails
       .filter((e) => {
@@ -2750,6 +2848,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       groupAliases,
       orgGroupAliases,
       activeMailboxGroups,
+      sharedMailboxes,
       createGroupAlias,
       updateGroupMembers,
       deleteGroupAlias,
@@ -2823,6 +2922,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       groupAliases,
       orgGroupAliases,
       activeMailboxGroups,
+      sharedMailboxes,
       createGroupAlias,
       updateGroupMembers,
       deleteGroupAlias,
