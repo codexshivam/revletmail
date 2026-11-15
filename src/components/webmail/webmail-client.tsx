@@ -1106,6 +1106,7 @@ export function JmapWebmailClient({
     moveEmailToFolder,
     toggleEmailStar,
     permanentlyDeleteEmails,
+    userSettings?.keyboardShortcuts,
   ]);
 
   const toggleSelectRow = (id: string) => {
@@ -3000,6 +3001,45 @@ export function JmapWebmailClient({
           </div>
         </div>
 
+        {/* Vacation Responder Active Banner */}
+        {userSettings?.vacationResponder?.isEnabled && (
+          <div className="px-4 py-2 bg-amber-50/90 border-b border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
+              <span className="font-semibold">Vacation responder is on</span>
+              <span className="text-amber-800 truncate">
+                — {userSettings.vacationResponder.subject || 'Out of Office'}
+                {(userSettings.vacationResponder.fromDate || userSettings.vacationResponder.toDate) &&
+                  ` (${userSettings.vacationResponder.fromDate || 'Now'} to ${userSettings.vacationResponder.toDate || 'Indefinitely'})`}
+              </span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsSettingsModalOpen(true)}
+                className="font-medium text-amber-900 hover:underline"
+              >
+                Vacation settings
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void updateUserSettings({
+                    vacationResponder: {
+                      ...userSettings.vacationResponder,
+                      isEnabled: false,
+                    },
+                  });
+                  toast({ title: 'Vacation responder turned off' });
+                }}
+                className="font-semibold text-amber-950 hover:underline"
+              >
+                End now
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Master-Detail Split Pane */}
         <div className="flex-1 flex flex-row min-h-0 overflow-hidden">
           {/* Thread List Column */}
@@ -4426,25 +4466,58 @@ export function JmapWebmailClient({
                               compact={arr.length > 1}
                               attachments={threadMsg.attachments}
                               senderEmail={threadMsg.from?.email}
-                              isTrustedSender={Boolean(
-                                threadMsg.from?.email &&
-                                  (userSettings?.trustedSenders || []).some(
-                                    (s) => s.toLowerCase().trim() === threadMsg.from.email.toLowerCase().trim()
-                                  )
-                              )}
+                              isTrustedSender={(() => {
+                                const rawAddr = (threadMsg.from?.email || '').toLowerCase().trim();
+                                const cleanAddr = (rawAddr.match(/<([^>]+)>/)?.[1] || rawAddr).trim();
+                                if (!cleanAddr) return false;
+                                const inContext = (userSettings?.trustedSenders || []).some(
+                                  (s) => s.toLowerCase().trim() === cleanAddr
+                                );
+                                if (inContext) return true;
+                                if (typeof window !== 'undefined') {
+                                  try {
+                                    const rawLocal = localStorage.getItem('revlet_trusted_senders');
+                                    const parsed = rawLocal ? JSON.parse(rawLocal) : [];
+                                    if (
+                                      Array.isArray(parsed) &&
+                                      parsed.some((s) => String(s).toLowerCase().trim() === cleanAddr)
+                                    ) {
+                                      return true;
+                                    }
+                                  } catch {}
+                                }
+                                return false;
+                              })()}
                               onTrustSender={(addr) => {
-                                const normalized = addr.toLowerCase().trim();
-                                updateUserSettings(
+                                const rawAddr = (addr || '').toLowerCase().trim();
+                                const normalized = (rawAddr.match(/<([^>]+)>/)?.[1] || rawAddr).trim();
+                                if (!normalized) return;
+                                let existingLocal: string[] = [];
+                                if (typeof window !== 'undefined') {
+                                  try {
+                                    const rawLocal = localStorage.getItem('revlet_trusted_senders');
+                                    if (rawLocal) existingLocal = JSON.parse(rawLocal);
+                                  } catch {}
+                                }
+                                const nextTrusted = Array.from(
+                                  new Set([
+                                    ...(userSettings?.trustedSenders || []).map((s) => s.toLowerCase().trim()),
+                                    ...(Array.isArray(existingLocal)
+                                      ? existingLocal.map((s) => String(s).toLowerCase().trim())
+                                      : []),
+                                    normalized,
+                                  ])
+                                );
+                                try {
+                                  localStorage.setItem('revlet_trusted_senders', JSON.stringify(nextTrusted));
+                                } catch {}
+                                void updateUserSettings(
                                   {
-                                    trustedSenders: Array.from(
-                                      new Set([
-                                        ...(userSettings?.trustedSenders || []).map((s) => s.toLowerCase().trim()),
-                                        normalized,
-                                      ])
-                                    ),
+                                    trustedSenders: nextTrusted,
                                   },
                                   true
                                 );
+                                setSettingsVersion((v) => v + 1);
                                 toast({
                                   title: 'Sender trusted',
                                   description: `Remote images will automatically load for ${normalized}.`,
