@@ -669,6 +669,10 @@ export function JmapWebmailClient({
     return new Set(activeMailboxGroups.map((g) => normalizeAddress(g.group_email)).filter(Boolean));
   }, [activeMailboxGroups, currentUser?.orgDomain, activeMailbox?.primary_email]);
 
+  const sharedMailboxEmailSet = useMemo(() => {
+    return new Set((sharedMailboxes || []).map((sm) => normalizeAddress(sm.email)).filter(Boolean));
+  }, [sharedMailboxes, currentUser?.orgDomain, activeMailbox?.primary_email]);
+
   const resolveEmailAliasOrGroup = (email: {
     deliveredTo?: string;
     to?: { email?: string }[];
@@ -734,6 +738,12 @@ export function JmapWebmailClient({
         if (email.folder !== searchScope) return false;
       } else if (activeFolder === 'starred') {
         if (!email.isFlagged || email.folder === 'trash') return false;
+      } else if (
+        selectedAliasFilter &&
+        sharedMailboxEmailSet.has(selectedAliasFilter.toLowerCase()) &&
+        activeFolder === 'inbox'
+      ) {
+        if (email.folder !== 'inbox' && email.folder !== 'sent') return false;
       } else if (email.folder !== activeFolder) {
         return false;
       }
@@ -853,7 +863,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, searchQuery, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
 
   // Keep selected email in sync
   const selectedEmail: JmapEmail | null = useMemo(() => {
@@ -2062,7 +2072,7 @@ export function JmapWebmailClient({
           <button
             type="button"
             onClick={() => {
-              openComposeNew();
+              openComposeNew(selectedAliasFilter || undefined);
               if (isMobileDrawer) setIsMobileDrawerOpen(false);
             }}
             className={cn(
@@ -3077,7 +3087,13 @@ export function JmapWebmailClient({
                 <p className="text-xs font-semibold text-zinc-700">No messages in {folderTitle}</p>
                 <p className="text-[11px] text-zinc-400 max-w-xs leading-relaxed">
                   {selectedAliasFilter
-                    ? `No emails found for ${groupEmailSet.has(selectedAliasFilter.toLowerCase()) ? 'group' : 'alias'} ${selectedAliasFilter}`
+                    ? `No emails found for ${
+                        groupEmailSet.has(selectedAliasFilter.toLowerCase())
+                          ? 'group'
+                          : sharedMailboxEmailSet.has(selectedAliasFilter.toLowerCase())
+                            ? 'shared mailbox'
+                            : 'alias'
+                      } ${selectedAliasFilter}`
                     : 'Your mailbox is up to date.'}
                 </p>
               </div>
