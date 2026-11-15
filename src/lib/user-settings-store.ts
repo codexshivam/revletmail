@@ -1,11 +1,3 @@
-export interface VacationResponderSettings {
-  isEnabled: boolean;
-  subject: string;
-  body: string;
-  fromDate?: string;
-  toDate?: string;
-}
-
 export interface MailSettings {
   pageSize: number;
   undoSendSeconds: number;
@@ -14,7 +6,6 @@ export interface MailSettings {
   conversationView: boolean;
   newestOnTop: boolean;
   desktopNotifications: boolean;
-  vacationResponder: VacationResponderSettings;
   blockedSenders: string[];
   trustedSenders: string[];
 }
@@ -43,11 +34,6 @@ const DEFAULT_SETTINGS: MailSettings = {
   conversationView: true,
   newestOnTop: false,
   desktopNotifications: false,
-  vacationResponder: {
-    isEnabled: false,
-    subject: 'Out of Office',
-    body: '',
-  },
   blockedSenders: [],
   trustedSenders: [],
 };
@@ -69,7 +55,6 @@ export function getOrInitUserState(email: string): PersistedUserState {
   const fresh: PersistedUserState = {
     settings: {
       ...DEFAULT_SETTINGS,
-      vacationResponder: { ...DEFAULT_SETTINGS.vacationResponder },
       blockedSenders: [],
       trustedSenders: [],
     },
@@ -126,10 +111,6 @@ export async function fetchPersistedUserState(
       settings: {
         ...fallback.settings,
         ...(data.settings || {}),
-        vacationResponder: {
-          ...fallback.settings.vacationResponder,
-          ...(data.settings?.vacationResponder || {}),
-        },
         blockedSenders: Array.isArray(data.settings?.blockedSenders)
           ? data.settings.blockedSenders
           : fallback.settings.blockedSenders,
