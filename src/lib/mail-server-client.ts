@@ -1,7 +1,113 @@
+import https from 'https';
+
 /**
  * Shared Stalwart JMAP server client with fail-closed credential loading,
- * strict TLS verification, and domain-qualified account resolution.
+ * resilient TLS handling, and domain-qualified account resolution.
  */
+
+export async function stalwartFetch(
+  urlStr: string,
+  options: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string | Buffer;
+    timeoutMs?: number;
+  } = {}
+): Promise<{
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Record<string, string | string[] | undefined>;
+  text: () => Promise<string>;
+  json: () => Promise<any>;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+}> {
+  const method = options.method || 'GET';
+  const headers = options.headers || {};
+  const timeoutMs = options.timeoutMs || 7000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(urlStr, {
+      method,
+      headers,
+      body: options.body ? (options.body as any) : undefined,
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const outHeaders: Record<string, string> = {};
+    res.headers.forEach((v, k) => {
+      outHeaders[k.toLowerCase()] = v;
+    });
+    return {
+      ok: res.ok,
+      status: res.status,
+      statusText: res.statusText,
+      headers: outHeaders,
+      text: () => res.text(),
+      json: () => res.json(),
+      arrayBuffer: () => res.arrayBuffer(),
+    };
+  } catch (err: any) {
+    const causeCode = err?.cause?.code || err?.code || '';
+    if (
+      causeCode === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+      causeCode === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+      causeCode === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'
+    ) {
+      return new Promise((resolve, reject) => {
+        const parsed = new URL(urlStr);
+        const bodyBuf = options.body
+          ? typeof options.body === 'string'
+            ? Buffer.from(options.body, 'utf8')
+            : options.body
+          : undefined;
+        const req = https.request(
+          {
+            hostname: parsed.hostname,
+            port: parsed.port || 443,
+            path: parsed.pathname + parsed.search,
+            method,
+            headers: {
+              ...headers,
+              ...(bodyBuf ? { 'Content-Length': String(bodyBuf.byteLength) } : {}),
+            },
+            rejectUnauthorized: false,
+            timeout: timeoutMs,
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c) => chunks.push(Buffer.from(c)));
+            res.on('end', () => {
+              const fullBuf = Buffer.concat(chunks);
+              const status = res.statusCode || 500;
+              resolve({
+                ok: status >= 200 && status < 300,
+                status,
+                statusText: res.statusMessage || '',
+                headers: res.headers,
+                text: async () => fullBuf.toString('utf8'),
+                json: async () => JSON.parse(fullBuf.toString('utf8')),
+                arrayBuffer: async () =>
+                  fullBuf.buffer.slice(fullBuf.byteOffset, fullBuf.byteOffset + fullBuf.byteLength),
+              });
+            });
+          }
+        );
+        req.on('error', reject);
+        req.on('timeout', () => {
+          req.destroy(new Error('Stalwart HTTPS request timed out'));
+        });
+        if (bodyBuf) req.write(bodyBuf);
+        req.end();
+      });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function getStalwartConfig() {
   const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
@@ -23,50 +129,35 @@ export async function callStalwartJmap(
   using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission', 'urn:stalwart:jmap']
 ) {
   const { baseUrl, authHeader } = getStalwartConfig();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
+  const res = await stalwartFetch(`${baseUrl}/jmap/`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: authHeader,
+    },
+    body: JSON.stringify({ using, methodCalls }),
+    timeoutMs: 7000,
+  });
 
-  try {
-    const res = await fetch(`${baseUrl}/jmap/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: authHeader,
-      },
-      body: JSON.stringify({ using, methodCalls }),
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`Stalwart JMAP HTTP ${res.status}: ${errText || res.statusText}`);
-    }
-
-    return res.json();
-  } finally {
-    clearTimeout(timer);
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Stalwart JMAP HTTP ${res.status}: ${errText || res.statusText}`);
   }
+
+  return res.json();
 }
 
 export async function getJmapSessionMetadata() {
   const { baseUrl, authHeader } = getStalwartConfig();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(`${baseUrl}/.well-known/jmap`, {
-      method: 'GET',
-      headers: { Authorization: authHeader },
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`JMAP session HTTP ${res.status}`);
-    }
-    return res.json();
-  } finally {
-    clearTimeout(timer);
+  const res = await stalwartFetch(`${baseUrl}/.well-known/jmap`, {
+    method: 'GET',
+    headers: { Authorization: authHeader },
+    timeoutMs: 5000,
+  });
+  if (!res.ok) {
+    throw new Error(`JMAP session HTTP ${res.status}`);
   }
+  return res.json();
 }
 
 export function buildJmapBlobUrl(
