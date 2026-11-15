@@ -80,6 +80,9 @@ export function GmailSettingsModal({
       .catch(() => setMfaTotpQr(null));
   }, [mfaTotpUri]);
   const [mfaPasskeys, setMfaPasskeys] = useState<Array<{ id: string; label: string }>>([]);
+  const [mfaPasskeyLabel, setMfaPasskeyLabel] = useState('');
+  const [mfaShowAddPasskey, setMfaShowAddPasskey] = useState(false);
+  const [mfaLoading, setMfaLoading] = useState(true);
   const [mfaSecondaryEmail, setMfaSecondaryEmail] = useState('');
   const [mfaSecondaryVerified, setMfaSecondaryVerified] = useState(false);
   const [mfaEmailSent, setMfaEmailSent] = useState(false);
@@ -87,6 +90,7 @@ export function GmailSettingsModal({
   const [isStepUpOpen, setIsStepUpOpen] = useState(false);
 
   const loadMfa = () => {
+    setMfaLoading(true);
     fetch('/api/auth/mfa')
       .then((r) => r.json())
       .then((d) => {
@@ -97,7 +101,8 @@ export function GmailSettingsModal({
           setMfaSecondaryVerified(Boolean(d.mfa.secondaryEmailVerified));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setMfaLoading(false));
   };
 
   useEffect(() => {
@@ -1282,7 +1287,7 @@ export function GmailSettingsModal({
                     type="email"
                     value={newBlockedSender}
                     onChange={(e) => setNewBlockedSender(e.target.value)}
-                    placeholder="Enter email to block (e.g. spammer@domain.com)..."
+                    placeholder="Enter email to block (e.g. spammer@example.com)..."
                     className="h-8 text-xs bg-white flex-1"
                   />
                   <Button type="submit" size="sm" className="h-8 px-3 text-xs gap-1.5 bg-slate-900 hover:bg-slate-800 text-white">
@@ -1349,12 +1354,29 @@ export function GmailSettingsModal({
           {/* 6. SECURITY & MFA TAB */}
           {activeTab === 'mfa' && (
             <div className="space-y-5 max-w-2xl">
+              {mfaLoading ? (
+                <div className="space-y-4">
+                  {Array.from({ length: 3 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-4 animate-pulse"
+                    >
+                      <div className="space-y-2 flex-1">
+                        <div className="h-4 w-40 rounded bg-slate-200" />
+                        <div className="h-3 w-64 rounded bg-slate-100" />
+                      </div>
+                      <div className="h-8 w-24 rounded-lg bg-slate-200 shrink-0" />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
               {/* Authenticator App */}
               <div className="p-4 rounded-xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Smartphone className="w-4 h-4 text-slate-700" />
-                    <span className="font-semibold text-xs text-slate-900">Authenticator App (TOTP)</span>
+                    <span className="font-semibold text-xs text-slate-900">Authenticator App</span>
                   </div>
                   <span className="text-[11px] font-medium text-slate-600">
                     {mfaTotpEnabled ? 'Enrolled' : 'Not enrolled'}
@@ -1384,7 +1406,7 @@ export function GmailSettingsModal({
                 {mfaTotpSecret && (
                   <div className="space-y-3 pt-3 border-t border-slate-100">
                     <p className="text-xs text-slate-600">
-                      Scan this QR code with Google Authenticator, 1Password, or Authy, or enter the key manually:
+                      Scan this QR code with your authenticator app, or enter the key manually:
                     </p>
                     <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
                       {mfaTotpQr && (
@@ -1424,7 +1446,7 @@ export function GmailSettingsModal({
                             toast({ title: 'Authenticator App Enabled' });
                             loadMfa();
                           } else {
-                            toast({ title: d.error || 'Invalid code', variant: 'destructive' });
+                            toast({ title: sanitizeUserError(d.error, 'Invalid code'), variant: 'destructive' });
                           }
                         }}
                       >
@@ -1440,71 +1462,110 @@ export function GmailSettingsModal({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <KeyRound className="w-4 h-4 text-slate-700" />
-                    <span className="font-semibold text-xs text-slate-900">Passkeys (WebAuthn)</span>
+                    <span className="font-semibold text-xs text-slate-900">Passkeys &amp; Security Keys</span>
                   </div>
                   <span className="text-[11px] font-medium text-slate-600">{mfaPasskeys.length} registered</span>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={async () => {
-                    if (typeof window === 'undefined' || !window.PublicKeyCredential) {
-                      toast({ title: 'WebAuthn unsupported', variant: 'destructive' });
-                      return;
-                    }
-                    try {
-                      const optRes = await fetch('/api/auth/mfa', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ action: 'passkey_register_options' }),
-                      });
-                      const opt = await optRes.json();
-                      if (!opt.ok) throw new Error(opt.error);
-                      const toBuf = (s: string) => {
-                        const b = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
-                        const a = new Uint8Array(b.length);
-                        for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
-                        return a.buffer;
-                      };
-                      const toB64u = (buf: ArrayBuffer) => {
-                        const bytes = new Uint8Array(buf);
-                        let str = '';
-                        for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
-                        return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-                      };
-                      const cred = (await navigator.credentials.create({
-                        publicKey: {
-                          challenge: toBuf(opt.challenge),
-                          rp: opt.rp,
-                          user: { id: toBuf(opt.user.id), name: opt.user.name, displayName: opt.user.displayName },
-                          pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
-                          timeout: 60000,
-                        },
-                      })) as PublicKeyCredential | null;
-                      if (!cred) return;
-                      const resp = cred.response as AuthenticatorAttestationResponse;
-                      const ver = await fetch('/api/auth/mfa', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          action: 'passkey_register_verify',
-                          credentialId: toB64u(cred.rawId),
-                          clientDataJSON: toB64u(resp.clientDataJSON),
-                          label: 'Browser Passkey',
-                        }),
-                      });
-                      const vd = await ver.json();
-                      if (!vd.ok) throw new Error(vd.error);
-                      toast({ title: 'Passkey registered' });
-                      loadMfa();
-                    } catch (e: any) {
-                      toast({ title: e?.message || 'Passkey registration failed', variant: 'destructive' });
-                    }
-                  }}
-                >
-                  Register Passkey
-                </Button>
+                {!mfaShowAddPasskey ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setMfaPasskeyLabel('');
+                      setMfaShowAddPasskey(true);
+                    }}
+                  >
+                    Register Passkey
+                  </Button>
+                ) : (
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-2 pt-1">
+                    <div className="space-y-1 flex-1 max-w-xs">
+                      <Label className="text-xs text-slate-700">Device or passkey name</Label>
+                      <Input
+                        value={mfaPasskeyLabel}
+                        onChange={(e) => setMfaPasskeyLabel(e.target.value)}
+                        placeholder="Enter device name"
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setMfaPasskeyLabel('');
+                          setMfaShowAddPasskey(false);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={async () => {
+                          if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+                            toast({ title: 'Passkeys are not supported in this browser.', variant: 'destructive' });
+                            return;
+                          }
+                          try {
+                            const optRes = await fetch('/api/auth/mfa', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ action: 'passkey_register_options' }),
+                            });
+                            const opt = await optRes.json();
+                            if (!opt.ok) throw new Error(opt.error);
+                            const toBuf = (s: string) => {
+                              const b = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+                              const a = new Uint8Array(b.length);
+                              for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+                              return a.buffer;
+                            };
+                            const toB64u = (buf: ArrayBuffer) => {
+                              const bytes = new Uint8Array(buf);
+                              let str = '';
+                              for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+                              return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                            };
+                            const cred = (await navigator.credentials.create({
+                              publicKey: {
+                                challenge: toBuf(opt.challenge),
+                                rp: opt.rp,
+                                user: { id: toBuf(opt.user.id), name: opt.user.name, displayName: opt.user.displayName },
+                                pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
+                                timeout: 60000,
+                              },
+                            })) as PublicKeyCredential | null;
+                            if (!cred) return;
+                            const resp = cred.response as AuthenticatorAttestationResponse;
+                            const ver = await fetch('/api/auth/mfa', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                action: 'passkey_register_verify',
+                                credentialId: toB64u(cred.rawId),
+                                clientDataJSON: toB64u(resp.clientDataJSON),
+                                label: mfaPasskeyLabel.trim() || 'Passkey',
+                              }),
+                            });
+                            const vd = await ver.json();
+                            if (!vd.ok) throw new Error(vd.error);
+                            setMfaPasskeyLabel('');
+                            setMfaShowAddPasskey(false);
+                            toast({ title: 'Passkey registered' });
+                            loadMfa();
+                          } catch (e: any) {
+                            toast({ title: sanitizeUserError(e, 'Passkey registration failed'), variant: 'destructive' });
+                          }
+                        }}
+                      >
+                        Continue
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Secondary Email */}
@@ -1523,7 +1584,7 @@ export function GmailSettingsModal({
                     type="email"
                     value={mfaSecondaryEmail}
                     onChange={(e) => setMfaSecondaryEmail(e.target.value)}
-                    placeholder="backup@domain.com"
+                    placeholder="backup@example.com"
                     className="h-8 text-xs max-w-xs"
                   />
                   <Button
@@ -1541,7 +1602,7 @@ export function GmailSettingsModal({
                         setMfaEmailSent(true);
                         toast({ title: 'Verification code sent' });
                       } else {
-                        toast({ title: d.error || 'Failed', variant: 'destructive' });
+                        toast({ title: sanitizeUserError(d.error, 'Could not send code'), variant: 'destructive' });
                       }
                     }}
                   >
@@ -1573,7 +1634,7 @@ export function GmailSettingsModal({
                           toast({ title: 'Secondary email verified' });
                           loadMfa();
                         } else {
-                          toast({ title: d.error || 'Invalid code', variant: 'destructive' });
+                          toast({ title: sanitizeUserError(d.error, 'Invalid code'), variant: 'destructive' });
                         }
                       }}
                     >
@@ -1588,7 +1649,7 @@ export function GmailSettingsModal({
                 <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between">
                   <div>
                     <div className="font-semibold text-xs text-slate-900">SIEM Audit Log Export</div>
-                    <div className="text-[11px] text-slate-500">Download NDJSON security logs (requires Step-Up MFA)</div>
+                    <div className="text-[11px] text-slate-500">Download NDJSON security logs (requires verification)</div>
                   </div>
                   <Button
                     type="button"
@@ -1615,6 +1676,8 @@ export function GmailSettingsModal({
                     <Download className="w-3.5 h-3.5 mr-1.5" /> Export SIEM
                   </Button>
                 </div>
+              )}
+                </>
               )}
             </div>
           )}
