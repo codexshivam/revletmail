@@ -230,6 +230,8 @@ export interface JmapEmail {
   folder: JmapFolderRole;
   category?: 'primary' | 'updates' | 'promotions';
   listUnsubscribe?: string;
+  dispositionNotificationTo?: string;
+  readReceiptSent?: boolean;
   from: JmapEmailAddress;
   to: JmapEmailAddress[];
   cc?: JmapEmailAddress[];
