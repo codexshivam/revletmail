@@ -5,7 +5,7 @@ export const CONSOLE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
 export const SITE_NAME = 'RevletMail';
 export const ORG_NAME = 'Revlet';
-export const SITE_TITLE = 'RevletMail | Business Email on Your Own Domain';
+export const SITE_TITLE = 'RevletMail | Custom Domain Based Email';
 export const SITE_DESCRIPTION =
   'Fast, secure business webmail on your own domain. Read, compose, and organize team email with custom aliases, smart filters, and passkey security in RevletMail.';
 
@@ -22,7 +22,7 @@ export const PAGE_SEO = {
       'Sign in to RevletMail for fast, clutter-free business email on your own custom domain with passkey and authenticator 2-Step Verification.',
     ogTitle: 'Sign in to RevletMail',
     ogDescription:
-      'Fast, secure business webmail on your own domain — built by Revlet Platform.',
+      'Fast, secure business webmail on your own domain — built by Revlet.',
     ogEyebrow: 'RevletMail Sign In',
     ogHeadline: 'Business email on your own domain, built for focus.',
   },
@@ -85,6 +85,8 @@ export function buildPageMetadata({
     },
     twitter: {
       card: 'summary_large_image',
+      site: '@revletme',
+      creator: '@revletme',
       title: socialTitle,
       description: socialDescription,
     },
