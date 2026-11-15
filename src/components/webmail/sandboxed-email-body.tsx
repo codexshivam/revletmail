@@ -226,7 +226,7 @@ export function SandboxedEmailBody({
       {hasRemoteImages && !allowRemoteImages && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 text-xs">
           <div className="flex items-center space-x-2">
-            <ShieldAlert className="w-4 h-4 text-blue-600 shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-zinc-900 shrink-0" />
             <span>
               Remote images are blocked to protect your privacy and prevent tracking pixels.
             </span>
@@ -238,7 +238,7 @@ export function SandboxedEmailBody({
               onClick={() => setAllowRemoteImages(true)}
               className="h-7 text-xs bg-white hover:bg-slate-100 border-slate-300 text-slate-900"
             >
-              <ImageIcon className="w-3.5 h-3.5 mr-1 text-blue-600" />
+              <ImageIcon className="w-3.5 h-3.5 mr-1 text-zinc-900" />
               Load images
             </Button>
             {senderEmail && onTrustSender && (

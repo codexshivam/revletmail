@@ -207,7 +207,7 @@ export function StepUpMfaModal({
       <DialogContent className="sm:max-w-md bg-white">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <ShieldCheck className="w-5 h-5 text-blue-600" />
+            <ShieldCheck className="w-5 h-5 text-zinc-900" />
             Verification Required
           </DialogTitle>
           <DialogDescription className="text-xs">{actionLabel}</DialogDescription>

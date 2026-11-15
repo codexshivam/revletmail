@@ -100,7 +100,7 @@ export function CommandPalette({
         {/* Quick Actions */}
         <CommandGroup heading="Actions">
           <CommandItem onSelect={handleCompose} className="cursor-pointer">
-            <Plus className="mr-2 h-4 w-4 text-blue-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
+            <Plus className="mr-2 h-4 w-4 text-zinc-900 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Compose New Message</span>
           </CommandItem>
           {onOpenSettings && (
@@ -113,7 +113,7 @@ export function CommandPalette({
             >
               <Settings className="mr-2 h-4 w-4 text-slate-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
               <span>Open Settings</span>
-              <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-blue-700 group-data-[selected=true]:text-white group-hover:bg-blue-700 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
+              <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-zinc-800 group-data-[selected=true]:text-white group-hover:bg-zinc-800 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
                 ⌘,
               </span>
             </CommandItem>
@@ -129,7 +129,7 @@ export function CommandPalette({
           <CommandItem onSelect={handleShortcuts} className="cursor-pointer">
             <Keyboard className="mr-2 h-4 w-4 text-amber-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Keyboard Shortcuts Help</span>
-            <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-blue-700 group-data-[selected=true]:text-white group-hover:bg-blue-700 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
+            <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-zinc-800 group-data-[selected=true]:text-white group-hover:bg-zinc-800 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
               ?
             </span>
           </CommandItem>
@@ -182,7 +182,7 @@ export function CommandPalette({
             <CommandSeparator />
             <CommandGroup heading="Filter by Alias / Identity">
               <CommandItem onSelect={() => handleAlias(null)} className="cursor-pointer">
-                <AtSign className="mr-2 h-4 w-4 text-blue-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
+                <AtSign className="mr-2 h-4 w-4 text-zinc-900 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
                 <span>Show All Inboxes (Unified View)</span>
               </CommandItem>
               {aliases.map((alias) => (

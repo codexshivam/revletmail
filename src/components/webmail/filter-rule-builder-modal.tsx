@@ -220,7 +220,7 @@ export function SieveRuleBuilderModal({
             >
               <ChevronLeft className="w-5 h-5 stroke-[2.25]" />
             </button>
-            <div className="hidden sm:flex p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100 shrink-0">
+            <div className="hidden sm:flex p-2 bg-zinc-100 text-zinc-900 rounded-lg border border-zinc-200 shrink-0">
               <Sliders className="w-5 h-5 stroke-[2.25]" />
             </div>
             <div className="min-w-0">
@@ -278,7 +278,7 @@ export function SieveRuleBuilderModal({
                     resetForm();
                     setIsCreating(true);
                   }}
-                  className="h-8 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium gap-1.5 shadow-2xs"
+                  className="h-8 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium gap-1.5 shadow-2xs"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Create Rule
@@ -291,10 +291,10 @@ export function SieveRuleBuilderModal({
           {isCreating && (
             <form
               onSubmit={handleCreateRule}
-              className="p-5 border border-blue-200 bg-blue-50/40 rounded-xl space-y-4 animate-in fade-in"
+              className="p-5 border border-zinc-200 bg-zinc-50/70 rounded-xl space-y-4 animate-in fade-in"
             >
-              <div className="flex items-center justify-between border-b border-blue-100 pb-2.5">
-                <span className="text-xs font-bold text-blue-900">
+              <div className="flex items-center justify-between border-b border-zinc-200 pb-2.5">
+                <span className="text-xs font-bold text-zinc-900">
                   {editingRuleId ? 'Edit Email Filter' : 'New Email Filter'}
                 </span>
                 <Button
@@ -409,14 +409,14 @@ export function SieveRuleBuilderModal({
                     type="checkbox"
                     checked={applyToExisting}
                     onChange={(e) => setApplyToExisting(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                   />
                   <span>Also apply filter to matching conversations in Inbox</span>
                 </label>
                 <Button
                   size="sm"
                   type="submit"
-                  className="h-8 px-4 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                  className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium"
                 >
                   {editingRuleId ? 'Update & Apply Rule' : 'Save & Apply Rule'}
                 </Button>
@@ -465,7 +465,7 @@ export function SieveRuleBuilderModal({
                       size="sm"
                       variant="ghost"
                       onClick={() => handleEditRule(rule)}
-                      className="h-7 w-7 p-0 text-slate-400 hover:text-blue-600 hover:bg-blue-50"
+                      className="h-7 w-7 p-0 text-slate-400 hover:text-zinc-900 hover:bg-zinc-100"
                       title="Edit rule"
                     >
                       <Edit3 className="w-3.5 h-3.5" />

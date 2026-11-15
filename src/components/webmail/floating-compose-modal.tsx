@@ -840,7 +840,7 @@ export function FloatingComposeModal() {
         <Button
           size="sm"
           variant="ghost"
-          className="h-7 px-2.5 text-xs text-blue-400 font-semibold hover:bg-slate-800 hover:text-blue-300"
+          className="h-7 px-2.5 text-xs text-zinc-200 font-semibold hover:bg-zinc-800 hover:text-white"
           onClick={() => {
             isCancelled = true;
             clearTimeout(timer);
@@ -920,7 +920,7 @@ export function FloatingComposeModal() {
               handleSend();
             }}
             disabled={isSending}
-            className="sm:hidden px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold flex items-center gap-1 transition-colors"
+            className="sm:hidden px-3 py-1 bg-zinc-950 hover:bg-zinc-800 text-white rounded text-xs font-semibold flex items-center gap-1 transition-colors"
           >
             {isSending ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1005,7 +1005,7 @@ export function FloatingComposeModal() {
                     <SelectItem
                       key={idItem.id}
                       value={idItem.id}
-                      className="text-xs group cursor-pointer focus:bg-blue-600 focus:text-white data-[highlighted]:bg-blue-600 data-[highlighted]:text-white"
+                      className="text-xs group cursor-pointer focus:bg-zinc-950 focus:text-white data-[highlighted]:bg-zinc-950 data-[highlighted]:text-white"
                     >
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-zinc-900 group-data-[highlighted]:!text-white group-focus:!text-white">
@@ -1128,7 +1128,7 @@ export function FloatingComposeModal() {
                       }
                       setShowDirectorySuggestions(null);
                     }}
-                    className="w-full px-3 py-1.5 text-left hover:bg-blue-600 hover:text-white flex items-center justify-between gap-2 text-xs group transition-colors cursor-pointer"
+                    className="w-full px-3 py-1.5 text-left hover:bg-zinc-950 hover:text-white flex items-center justify-between gap-2 text-xs group transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {item.kind === 'MAILBOX' && (
@@ -1322,11 +1322,11 @@ export function FloatingComposeModal() {
             }}
             className={cn(
               'flex-1 flex flex-col min-h-0 overflow-y-auto p-4 space-y-3 relative transition-colors bg-white',
-              isDragging ? 'bg-blue-50/70 border-2 border-dashed border-blue-400' : ''
+              isDragging ? 'bg-zinc-100/80 border-2 border-dashed border-zinc-400' : ''
             )}
           >
             {isDragging && (
-              <div className="absolute inset-0 bg-blue-50/80 flex flex-col items-center justify-center pointer-events-none z-10 text-blue-700">
+              <div className="absolute inset-0 bg-zinc-100/85 flex flex-col items-center justify-center pointer-events-none z-10 text-zinc-900">
                 <UploadCloud className="w-8 h-8 mb-2 animate-bounce" />
                 <span className="font-semibold text-xs">Drop files to attach to email</span>
               </div>
@@ -1391,7 +1391,7 @@ export function FloatingComposeModal() {
                   className={cn(
                     'inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors',
                     requestReadReceipt
-                      ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                      ? 'bg-zinc-100 text-zinc-900 border border-zinc-300'
                       : 'text-zinc-500 hover:bg-zinc-100'
                   )}
                   title="Request Read Receipt (Disposition-Notification-To)"
@@ -1444,7 +1444,7 @@ export function FloatingComposeModal() {
               className="flex-1 min-h-[160px] bg-white outline-none text-xs sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
             />
             {isUploadingAttachment && (
-              <div className="flex items-center gap-1.5 text-xs text-blue-600 pt-1">
+              <div className="flex items-center gap-1.5 text-xs text-zinc-900 pt-1">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>Uploading attachment to Stalwart...</span>
               </div>
@@ -1519,12 +1519,12 @@ export function FloatingComposeModal() {
           <div className="px-4 py-2.5 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 flex-wrap">
               {/* Split Send Button with Scheduled Send */}
-              <div className="inline-flex items-center rounded-lg shadow-xs overflow-hidden border border-blue-600 bg-blue-600">
+              <div className="inline-flex items-center rounded-lg shadow-xs overflow-hidden border border-zinc-950 bg-zinc-950">
                 <Button
                   type="button"
                   disabled={isSending}
                   onClick={handleSend}
-                  className="h-8 px-3.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-blue-700"
+                  className="h-8 px-3.5 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>{isSending ? 'Sending...' : 'Send'}</span>
@@ -1535,7 +1535,7 @@ export function FloatingComposeModal() {
                     <button
                       type="button"
                       disabled={isSending}
-                      className="h-8 px-1.5 bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition"
+                      className="h-8 px-1.5 bg-zinc-950 hover:bg-zinc-800 text-white flex items-center justify-center transition"
                       title="More sending options"
                     >
                       <ChevronDown className="w-3.5 h-3.5" />
@@ -1628,9 +1628,9 @@ export function FloatingComposeModal() {
                         );
                       }
                     }}
-                    className="cursor-pointer text-blue-600 hover:text-blue-700 font-medium"
+                    className="cursor-pointer text-zinc-900 hover:text-zinc-700 font-medium"
                   >
-                    <Settings className="w-3.5 h-3.5 mr-2 text-blue-600" />
+                    <Settings className="w-3.5 h-3.5 mr-2 text-zinc-900" />
                     <span>Manage Snippets in Settings</span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>

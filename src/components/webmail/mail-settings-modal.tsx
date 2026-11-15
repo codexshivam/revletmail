@@ -524,7 +524,7 @@ export function GmailSettingsModal({
             >
               <ChevronLeft className="w-5 h-5 stroke-[2.25]" />
             </button>
-            <div className="hidden sm:flex p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100 shrink-0">
+            <div className="hidden sm:flex p-2 bg-zinc-100 text-zinc-900 rounded-lg border border-zinc-200 shrink-0">
               <Settings className="w-5 h-5 stroke-[2.25]" />
             </div>
             <div className="min-w-0">
@@ -568,11 +568,11 @@ export function GmailSettingsModal({
                   className={cn(
                     'px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5',
                     isActive
-                      ? 'bg-blue-50 text-blue-700 border border-blue-200 font-semibold'
+                      ? 'bg-zinc-100 text-zinc-900 border border-zinc-300 font-semibold'
                       : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
                   )}
                 >
-                  <tab.icon className={cn('w-3.5 h-3.5', isActive ? 'text-blue-600' : 'text-slate-400')} />
+                  <tab.icon className={cn('w-3.5 h-3.5', isActive ? 'text-zinc-900' : 'text-slate-400')} />
                   <span>{tab.label}</span>
                 </button>
               );
@@ -601,11 +601,11 @@ export function GmailSettingsModal({
                   className={cn(
                     'w-full px-3 py-2.5 rounded-lg text-left text-xs transition-all flex items-center gap-2.5',
                     isActive
-                      ? 'bg-white text-blue-700 font-semibold border border-slate-200 shadow-2xs'
+                      ? 'bg-white text-zinc-950 font-semibold border border-zinc-200 shadow-2xs'
                       : 'text-slate-600 font-medium hover:text-slate-950 hover:bg-white/70 border border-transparent'
                   )}
                 >
-                  <tab.icon className={cn('w-4 h-4 shrink-0', isActive ? 'text-blue-600' : 'text-slate-400')} />
+                  <tab.icon className={cn('w-4 h-4 shrink-0', isActive ? 'text-zinc-900' : 'text-slate-400')} />
                   <span className="truncate">{tab.label}</span>
                 </button>
               );
@@ -625,7 +625,7 @@ export function GmailSettingsModal({
                     <select
                       value={pageSize}
                       onChange={(e) => setPageSize(e.target.value)}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-zinc-900 font-semibold cursor-pointer shadow-2xs"
                     >
                       <option value="15">15 conversations</option>
                       <option value="25">25 conversations</option>
@@ -645,7 +645,7 @@ export function GmailSettingsModal({
                     <select
                       value={undoSendSeconds}
                       onChange={(e) => setUndoSendSeconds(e.target.value)}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-500 font-semibold cursor-pointer shadow-2xs"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-zinc-900 font-semibold cursor-pointer shadow-2xs"
                     >
                       <option value="5">5 seconds</option>
                       <option value="10">10 seconds</option>
@@ -671,7 +671,7 @@ export function GmailSettingsModal({
                       value="reply"
                       checked={defaultReplyBehavior === 'reply'}
                       onChange={() => setDefaultReplyBehavior('reply')}
-                      className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Reply</span>
                   </label>
@@ -682,7 +682,7 @@ export function GmailSettingsModal({
                       value="reply_all"
                       checked={defaultReplyBehavior === 'reply_all'}
                       onChange={() => setDefaultReplyBehavior('reply_all')}
-                      className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Reply all</span>
                   </label>
@@ -701,7 +701,7 @@ export function GmailSettingsModal({
                       type="checkbox"
                       checked={conversationView}
                       onChange={(e) => setConversationView(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Group emails into conversations</span>
                   </label>
@@ -710,7 +710,7 @@ export function GmailSettingsModal({
                       type="checkbox"
                       checked={newestOnTop}
                       onChange={(e) => setNewestOnTop(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Show newest messages on top inside threads</span>
                   </label>
@@ -737,7 +737,7 @@ export function GmailSettingsModal({
                           } catch {}
                           void updateUserSettings({ keyboardShortcuts: true });
                         }}
-                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                       />
                       <span className="font-medium text-slate-800">Keyboard shortcuts on</span>
                     </label>
@@ -753,7 +753,7 @@ export function GmailSettingsModal({
                           } catch {}
                           void updateUserSettings({ keyboardShortcuts: false });
                         }}
-                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                       />
                       <span className="font-medium text-slate-800">Keyboard shortcuts off</span>
                     </label>
@@ -793,7 +793,7 @@ export function GmailSettingsModal({
                         setDesktopNotifications(checked);
                         void updateUserSettings({ desktopNotifications: checked });
                       }}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">New mail desktop notifications</span>
                   </label>
@@ -817,7 +817,7 @@ export function GmailSettingsModal({
                     <select
                       value={selectedIdentityId}
                       onChange={(e) => handleIdentityChange(e.target.value)}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-500 cursor-pointer shadow-2xs truncate"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-zinc-900 cursor-pointer shadow-2xs truncate"
                     >
                       {sortedJmapIdentities.map((id) => (
                         <option key={id.id} value={id.id}>
@@ -993,7 +993,7 @@ export function GmailSettingsModal({
                     type="button"
                     size="sm"
                     onClick={handleSaveSnippet}
-                    className="h-7 px-3.5 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg"
+                    className="h-7 px-3.5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium rounded-lg"
                   >
                     {editingSnippetId ? 'Update Snippet' : 'Save Snippet'}
                   </Button>
@@ -1035,7 +1035,7 @@ export function GmailSettingsModal({
                               setSnippetTitle(snip.title);
                               setSnippetBody(snip.body);
                             }}
-                            className="h-7 w-7 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
+                            className="h-7 w-7 text-slate-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg"
                             title="Edit snippet"
                             aria-label={`Edit snippet ${snip.title}`}
                           >
@@ -1150,7 +1150,7 @@ export function GmailSettingsModal({
                   <Button
                     type="submit"
                     disabled={isUpdatingPassword}
-                    className="h-8 px-4 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium gap-1.5 shadow-2xs"
+                    className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium gap-1.5 shadow-2xs"
                   >
                     {isUpdatingPassword ? (
                       <>
@@ -1608,7 +1608,7 @@ export function GmailSettingsModal({
               size="sm"
               onClick={() => handleUpdatePassword()}
               disabled={isUpdatingPassword}
-              className="h-8 px-6 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-xs flex items-center gap-1.5"
+              className="h-8 px-6 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium rounded-lg shadow-xs flex items-center gap-1.5"
             >
               {isUpdatingPassword ? (
                 <>
@@ -1625,7 +1625,7 @@ export function GmailSettingsModal({
               size="sm"
               onClick={handleSaveAll}
               disabled={isSaving}
-              className="h-8 px-6 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-xs"
+              className="h-8 px-6 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium rounded-lg shadow-xs"
             >
               {isSaving ? 'Saving...' : 'Save Changes'}
             </Button>

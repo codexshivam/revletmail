@@ -269,7 +269,7 @@ export default function MailLoginPage() {
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700">
-                  <span className="h-2 w-2 rounded-full bg-blue-600" />
+                  <span className="h-2 w-2 rounded-full bg-zinc-950" />
                   <span className="truncate max-w-[200px]">{mfaUserEmail || email || 'Account'}</span>
                 </div>
                 <button
@@ -351,7 +351,7 @@ export default function MailLoginPage() {
                     }}
                     className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
                   >
-                    <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
+                    <Smartphone className="w-4 h-4 text-zinc-900 shrink-0" />
                     <div>
                       <div className="text-xs font-semibold text-slate-900">Authenticator app</div>
                       <div className="text-[11px] text-slate-500">Time-based 6-digit verification code</div>
@@ -368,7 +368,7 @@ export default function MailLoginPage() {
                     }}
                     className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
                   >
-                    <KeyRound className="w-4 h-4 text-blue-600 shrink-0" />
+                    <KeyRound className="w-4 h-4 text-zinc-900 shrink-0" />
                     <div>
                       <div className="text-xs font-semibold text-slate-900">Passkey or Security Key</div>
                       <div className="text-[11px] text-slate-500">Touch ID, Face ID, or hardware key</div>
@@ -386,7 +386,7 @@ export default function MailLoginPage() {
                     }}
                     className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
                   >
-                    <Mail className="w-4 h-4 text-blue-600 shrink-0" />
+                    <Mail className="w-4 h-4 text-zinc-900 shrink-0" />
                     <div>
                       <div className="text-xs font-semibold text-slate-900">Recovery email ({mfaStatus.secondaryEmail})</div>
                       <div className="text-[11px] text-slate-500">One-time verification code</div>
@@ -415,7 +415,7 @@ export default function MailLoginPage() {
 
                 {mfaMethod === 'passkey' && (
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-center">
-                    <KeyRound className="w-6 h-6 text-blue-600 mx-auto" />
+                    <KeyRound className="w-6 h-6 text-zinc-900 mx-auto" />
                     <p className="text-xs font-medium text-slate-900">Verify with your Passkey</p>
                     <p className="text-[11px] text-slate-500">
                       Click Next to complete biometric or hardware security key verification.
@@ -452,7 +452,7 @@ export default function MailLoginPage() {
                   <button
                     type="button"
                     onClick={() => setShowMethodPicker(true)}
-                    className="text-xs font-medium text-blue-600 hover:underline inline-flex items-center gap-1"
+                    className="text-xs font-medium text-zinc-900 hover:underline inline-flex items-center gap-1"
                   >
                     Try another way
                     <ChevronDown className="w-3.5 h-3.5" />
@@ -579,7 +579,7 @@ export default function MailLoginPage() {
                 href="https://revlet.me/support"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-blue-600 hover:text-blue-700 underline underline-offset-2"
+                className="font-medium text-zinc-900 hover:text-zinc-700 underline underline-offset-2"
               >
                 Visit Revlet Support
               </a>

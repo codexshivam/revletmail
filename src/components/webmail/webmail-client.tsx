@@ -412,7 +412,7 @@ export function JmapWebmailClient({
             unsnoozeEmails(ids);
             toast({ title: 'Snooze undone' });
           }}
-          className="px-2 py-1 rounded text-blue-400 hover:text-blue-300 hover:bg-slate-800 text-xs font-semibold transition-colors"
+          className="px-2 py-1 rounded text-zinc-200 hover:text-white hover:bg-zinc-800 text-xs font-semibold transition-colors"
         >
           Undo
         </button>
@@ -2079,7 +2079,7 @@ export function JmapWebmailClient({
               if (isMobileDrawer) setIsMobileDrawerOpen(false);
             }}
             className={cn(
-              "w-full flex items-center justify-start gap-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium shadow-xs hover:shadow transition-all tracking-tight group",
+              "w-full flex items-center justify-start gap-2.5 bg-zinc-950 hover:bg-zinc-800 active:bg-zinc-900 text-white font-medium shadow-xs hover:shadow transition-all tracking-tight group",
               isMobileDrawer
                 ? "px-4 h-11 rounded-xl text-sm font-semibold"
                 : "px-3 h-9 rounded-lg text-xs"
@@ -2142,7 +2142,7 @@ export function JmapWebmailClient({
                 className={cn(
                   "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
                   dragOverFolder === folder.id
-                    ? "bg-blue-50 text-blue-700 border border-blue-300 font-semibold"
+                    ? "bg-zinc-100 text-zinc-950 border border-zinc-300 font-semibold"
                     : isActive
                     ? "bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs"
                     : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
@@ -3133,7 +3133,7 @@ export function JmapWebmailClient({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
                           {isRowUnread && (
-                            <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" title="Unread" />
+                            <span className="w-2 h-2 rounded-full bg-zinc-950 shrink-0" title="Unread" />
                           )}
                           <span
                             className={cn(
@@ -3240,10 +3240,10 @@ export function JmapWebmailClient({
                           >
                             {isReply && (
                               <span
-                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-1 rounded shrink-0"
+                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-zinc-900 bg-zinc-100 border border-zinc-200 px-1 rounded shrink-0"
                                 title="Reply to earlier message"
                               >
-                                <Reply className="w-2.5 h-2.5 text-blue-600" />
+                                <Reply className="w-2.5 h-2.5 text-zinc-900" />
                                 <span>Re:</span>
                               </span>
                             )}
@@ -3456,8 +3456,8 @@ export function JmapWebmailClient({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                       {isCurrentEmailReply && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full shrink-0">
-                          <Reply className="w-3 h-3 text-blue-600" />
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-900 bg-zinc-100 border border-zinc-200 px-2.5 py-0.5 rounded-full shrink-0">
+                          <Reply className="w-3 h-3 text-zinc-900" />
                           <span>Reply</span>
                         </span>
                       )}
@@ -3483,10 +3483,10 @@ export function JmapWebmailClient({
                         <button
                           type="button"
                           onClick={() => openComposeDraft(selectedEmail)}
-                          className="h-8 px-2.5 rounded border border-blue-300 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 flex items-center gap-1.5 transition-colors shadow-2xs"
+                          className="h-8 px-2.5 rounded border border-zinc-300 bg-zinc-100 text-xs font-semibold text-zinc-900 hover:bg-zinc-200 flex items-center gap-1.5 transition-colors shadow-2xs"
                           title="Resume draft"
                         >
-                          <FileEdit className="w-3.5 h-3.5 text-blue-600" />
+                          <FileEdit className="w-3.5 h-3.5 text-zinc-900" />
                           <span>Resume Draft</span>
                         </button>
                         <button
@@ -3733,7 +3733,7 @@ export function JmapWebmailClient({
                               onClick={() => openComposeDraft(selectedEmail)}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
-                              <FileEdit className="w-3.5 h-3.5 text-blue-600 transition-colors" />
+                              <FileEdit className="w-3.5 h-3.5 text-zinc-900 transition-colors" />
                               <span>Resume draft</span>
                             </DropdownMenuItem>
                             <DropdownMenuItem
@@ -3997,7 +3997,7 @@ export function JmapWebmailClient({
                 {activeThreadEmails.length > 1 && (
                   <div className="flex items-center justify-between px-3 py-1.5 rounded-lg border border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold text-slate-700">
                     <span className="flex items-center gap-1.5">
-                      <MessageSquare className="w-3.5 h-3.5 text-blue-600" />
+                      <MessageSquare className="w-3.5 h-3.5 text-zinc-900" />
                       <span>Conversation ({activeThreadEmails.length} messages)</span>
                     </span>
                     <button
@@ -4013,7 +4013,7 @@ export function JmapWebmailClient({
                           setExpandedThreadIds(new Set(activeThreadEmails.map((m) => m.id)));
                         }
                       }}
-                      className="text-[11px] font-medium text-blue-600 hover:underline"
+                      className="text-[11px] font-medium text-zinc-900 hover:underline"
                     >
                       {activeThreadEmails.every((m) => expandedThreadIds.has(m.id))
                         ? "Collapse all"
@@ -4054,7 +4054,7 @@ export function JmapWebmailClient({
                                     {senderDisplay}
                                   </span>
                                   {idx > 0 && (
-                                    <Reply className="w-3 h-3 text-blue-500 shrink-0" />
+                                    <Reply className="w-3 h-3 text-zinc-700 shrink-0" />
                                   )}
                                 </div>
                                 <p className="text-[11px] text-slate-500 truncate">
@@ -4122,7 +4122,7 @@ export function JmapWebmailClient({
                             )}
                           >
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                              <div className="w-8 h-8 rounded-full bg-blue-50 text-blue-700 border border-blue-100 flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5">
+                              <div className="w-8 h-8 rounded-full bg-zinc-100 text-zinc-900 border border-zinc-200 flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5">
                                 {senderInitial}
                               </div>
                               <div className="space-y-0.5 min-w-0 flex-1">
@@ -4199,7 +4199,7 @@ export function JmapWebmailClient({
                                   title={`Read receipt requested for ${threadMsg.dispositionNotificationTo}`}
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-medium"
                                 >
-                                  <CheckCheck className="w-3 h-3 text-blue-600" />
+                                  <CheckCheck className="w-3 h-3 text-zinc-900" />
                                   <span>Read receipt requested</span>
                                 </span>
                               )}
@@ -4233,7 +4233,7 @@ export function JmapWebmailClient({
                                       type="button"
                                       onClick={() => openComposeDraft(threadMsg)}
                                       title="Resume draft"
-                                      className="h-7 px-2.5 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center gap-1 text-[11px] font-semibold transition-colors"
+                                      className="h-7 px-2.5 rounded-md border border-zinc-200 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center gap-1 text-[11px] font-semibold transition-colors"
                                     >
                                       <FileEdit className="w-3 h-3" />
                                       <span>Resume Draft</span>
@@ -4406,9 +4406,9 @@ export function JmapWebmailClient({
                             threadMsg.folder !== "sent" &&
                             !threadMsg.readReceiptSent &&
                             !mdnHandledIds.has(threadMsg.id) && (
-                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-blue-50/80 border border-blue-200/80 text-xs text-slate-700">
+                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-zinc-100/90 border border-zinc-200 text-xs text-slate-700">
                                 <div className="flex items-center gap-2">
-                                  <CheckCheck className="w-4 h-4 text-blue-600 shrink-0" />
+                                  <CheckCheck className="w-4 h-4 text-zinc-900 shrink-0" />
                                   <span>
                                     The sender requested a read receipt for this message.
                                   </span>
@@ -4420,7 +4420,7 @@ export function JmapWebmailClient({
                                     variant="ghost"
                                     disabled={mdnSendingId === threadMsg.id}
                                     onClick={() => handleReadReceiptAction(threadMsg, false)}
-                                    className="h-7 px-2.5 text-xs text-slate-600 hover:text-slate-900 hover:bg-blue-100/60"
+                                    className="h-7 px-2.5 text-xs text-slate-600 hover:text-slate-900 hover:bg-zinc-200/70"
                                   >
                                     No thanks
                                   </Button>
@@ -4429,7 +4429,7 @@ export function JmapWebmailClient({
                                     size="sm"
                                     disabled={mdnSendingId === threadMsg.id}
                                     onClick={() => handleReadReceiptAction(threadMsg, true)}
-                                    className="h-7 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                                    className="h-7 px-3 text-xs bg-zinc-950 hover:bg-zinc-800 text-white"
                                   >
                                     {mdnSendingId === threadMsg.id ? (
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -4644,7 +4644,7 @@ export function JmapWebmailClient({
                               setIsSendingQuickReply(false);
                             }
                           }}
-                          className="h-7 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-semibold text-xs rounded flex items-center gap-1.5 transition-colors"
+                          className="h-7 px-3 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white font-semibold text-xs rounded flex items-center gap-1.5 transition-colors"
                         >
                           <Send className="w-3 h-3" />
                           <span>{isSendingQuickReply ? "Sending..." : "Send reply"}</span>
@@ -4684,7 +4684,7 @@ export function JmapWebmailClient({
         <button
           type="button"
           onClick={() => openComposeNew()}
-          className="md:hidden fixed bottom-6 right-5 z-30 h-14 w-14 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white shadow-xl flex items-center justify-center p-3.5 transition-all active:scale-95"
+          className="md:hidden fixed bottom-6 right-5 z-30 h-14 w-14 rounded-full bg-zinc-950 hover:bg-zinc-800 active:bg-zinc-900 text-white shadow-xl flex items-center justify-center p-3.5 transition-all active:scale-95"
           title="Compose new message"
           aria-label="Compose new message"
         >

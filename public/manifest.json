@@ -4,8 +4,8 @@
   "description": "Multi-tenant custom domain webmail powered by Stalwart JMAP and AWS SES relay.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0B0D24",
-  "theme_color": "#0B0D24",
+  "background_color": "#ffffff",
+  "theme_color": "#09090b",
   "icons": [
     {
       "src": "/favicon-48x48.png",
