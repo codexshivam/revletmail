@@ -726,10 +726,12 @@ export function GmailSettingsModal({
                               variant: 'destructive',
                             });
                             setDesktopNotifications(false);
+                            void updateUserSettings({ desktopNotifications: false });
                             return;
                           }
                         }
                         setDesktopNotifications(checked);
+                        void updateUserSettings({ desktopNotifications: checked });
                       }}
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                     />
