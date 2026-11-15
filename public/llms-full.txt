@@ -1,0 +1,20 @@
+# RevletMail — Complete Webmail & Organization Email Overview
+
+> `RevletMail` (`https://mail.revlet.me`) — Webmail Client by Revlet (`https://revlet.me`)
+> Admin & Domain Provisioning: `https://app.revlet.me`
+
+## Overview
+RevletMail is the dedicated business webmail application of the Revlet Platform ecosystem. Designed for organizations, schools, and growing companies, RevletMail delivers fast inbox performance, clean conversation threading, and built-in security controls without advertisements or clutter.
+
+## Core Capabilities
+- **Custom Domain Webmail (`/mail`)**: Read and compose rich emails using your organization's domain managed in Revlet (`app.revlet.me`).
+- **Unified Alias & Group Identities**: Send and receive across assigned aliases and distribution addresses from a single mailbox.
+- **Productivity Workflows**: Keyboard command palette, undo-send delay, snooze scheduling, filter rules, and contact autocomplete.
+- **Passkey & 2-Step Verification (`/login`)**: Organization-enforced MFA supporting WebAuthn passkeys, TOTP authenticator apps, and verified backup recovery emails.
+
+## Ecosystem & Knowledge Graph Identity
+- **Parent Organization**: Revlet (`https://revlet.me`)
+- **Founder**: Shivam Yadav (`https://revlet.me/about/`)
+- **Admin Control Plane**: `https://app.revlet.me`
+- **Webmail Sign In**: `https://mail.revlet.me/login`
+- **Help & Support**: `https://app.revlet.me/support` (`hello@revlet.me`)

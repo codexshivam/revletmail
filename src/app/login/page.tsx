@@ -480,10 +480,10 @@ export default function MailLoginPage() {
         <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-[0_2px_8px_rgba(0,0,0,0.04)] space-y-6">
           <div className="space-y-1.5 text-center sm:text-left">
             <h1 className="text-xl sm:text-2xl font-headline font-semibold text-slate-900 tracking-tight">
-              Sign In to Revlet Mail
+              Sign in to RevletMail
             </h1>
             <p className="text-xs text-slate-500 leading-relaxed">
-              Enter your organization email address and password to access your webmail inbox.
+              Fast, secure business webmail on your organization&rsquo;s custom domain.
             </p>
           </div>
 
@@ -576,12 +576,21 @@ export default function MailLoginPage() {
             <p className="text-[11px] text-slate-500 text-center sm:text-left">
               Need help?{' '}
               <a
-                href="https://revlet.me/support"
+                href="https://app.revlet.me/support"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-medium text-zinc-900 hover:text-zinc-700 underline underline-offset-2"
               >
                 Visit Revlet Support
+              </a>
+              {' · '}
+              <a
+                href="https://revlet.me"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-slate-700 hover:text-zinc-900 underline underline-offset-2"
+              >
+                About Revlet
               </a>
             </p>
           </div>

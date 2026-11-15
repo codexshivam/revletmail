@@ -1,0 +1,103 @@
+import type { Metadata } from 'next';
+
+export const SITE_URL = 'https://mail.revlet.me';
+export const CONSOLE_URL = 'https://app.revlet.me';
+export const MARKETING_URL = 'https://revlet.me';
+export const SITE_NAME = 'RevletMail';
+export const ORG_NAME = 'Revlet';
+export const SITE_TITLE = 'RevletMail | Business Email on Your Own Domain';
+export const SITE_DESCRIPTION =
+  'Fast, secure business webmail on your own domain. Read, compose, and organize team email with custom aliases, smart filters, and passkey security in RevletMail.';
+
+/**
+ * Benefit-led search and social copy for RevletMail (mail.revlet.me).
+ * Titles stay concise (~<60 chars) and descriptions (~<160 chars) so they
+ * display cleanly in Google SERPs and link previews while tying to Revlet.
+ */
+export const PAGE_SEO = {
+  login: {
+    path: '/login',
+    title: 'Sign In | RevletMail',
+    description:
+      'Sign in to RevletMail for fast, clutter-free business email on your own custom domain with passkey and authenticator 2-Step Verification.',
+    ogTitle: 'Sign in to RevletMail',
+    ogDescription:
+      'Fast, secure business webmail on your own domain — built by Revlet Platform.',
+    ogEyebrow: 'RevletMail Sign In',
+    ogHeadline: 'Business email on your own domain, built for focus.',
+  },
+  inbox: {
+    title: 'Inbox | RevletMail',
+    description:
+      'Read, reply, and organize your custom domain business email in RevletMail.',
+  },
+  notFound: {
+    title: 'Page Not Found | RevletMail',
+    description: 'The RevletMail page you are looking for does not exist or has moved.',
+  },
+} as const;
+
+interface PageMetadataOptions {
+  title: string;
+  description: string;
+  path?: string;
+  indexable?: boolean;
+  ogTitle?: string;
+  ogDescription?: string;
+}
+
+/**
+ * Generates consistent Next.js metadata. Public landing/sign-in routes get
+ * canonical URLs, Open Graph cards, X/Twitter cards, and rich snippet robots
+ * directives. Authenticated inbox routes are strictly marked noindex, nofollow.
+ */
+export function buildPageMetadata({
+  title,
+  description,
+  path,
+  indexable = false,
+  ogTitle,
+  ogDescription,
+}: PageMetadataOptions): Metadata {
+  if (!indexable) {
+    return {
+      title: { absolute: title },
+      description,
+      robots: { index: false, follow: false, googleBot: { index: false, follow: false } },
+    };
+  }
+
+  const canonicalUrl = path ? `${SITE_URL}${path}` : SITE_URL;
+  const socialTitle = ogTitle || title;
+  const socialDescription = ogDescription || description;
+
+  return {
+    title: { absolute: title },
+    description,
+    alternates: { canonical: canonicalUrl },
+    openGraph: {
+      title: socialTitle,
+      description: socialDescription,
+      url: canonicalUrl,
+      type: 'website',
+      siteName: SITE_NAME,
+      locale: 'en_US',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: socialTitle,
+      description: socialDescription,
+    },
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        'max-image-preview': 'large',
+        'max-snippet': -1,
+        'max-video-preview': -1,
+      },
+    },
+  };
+}
