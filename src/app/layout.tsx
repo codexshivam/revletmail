@@ -42,8 +42,16 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} ${spaceGrotesk.variable}`}>
       <body className="font-body antialiased bg-[#F8FAFC] text-slate-900">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:px-3.5 focus:py-2 focus:rounded-lg focus:bg-blue-600 focus:text-white focus:text-xs focus:font-medium focus:shadow-md focus:outline-none"
+        >
+          Skip to main content
+        </a>
         <RevletMailProvider>
-          {children}
+          <div id="main-content" tabIndex={-1} className="focus:outline-none">
+            {children}
+          </div>
           <Toaster />
         </RevletMailProvider>
         <script

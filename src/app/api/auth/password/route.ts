@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
+import {
+  verifySessionToken,
+  createSessionToken,
+  revokeAllUserSessions,
+  SESSION_COOKIE_NAME,
+  SESSION_COOKIE_MAX_AGE,
+} from '@/lib/session';
 
 export async function POST(req: NextRequest) {
   try {
@@ -89,10 +95,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({
+    // Revoke all prior sessions for this user and issue a fresh rotated session cookie
+    revokeAllUserSessions(session.userId);
+    const { jti: _jti, iat: _iat, exp: _exp, ...rest } = session;
+    const rotatedToken = createSessionToken(rest);
+
+    const response = NextResponse.json({
       ok: true,
       message: 'Password updated successfully.',
     });
+    response.cookies.set({
+      name: SESSION_COOKIE_NAME,
+      value: rotatedToken,
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: SESSION_COOKIE_MAX_AGE,
+    });
+    return response;
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'An unexpected error occurred.' },

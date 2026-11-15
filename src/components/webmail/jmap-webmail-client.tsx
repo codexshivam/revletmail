@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -21,6 +22,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import { StalwartAdminService } from '@/services/stalwart-admin';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import {
@@ -80,13 +82,32 @@ import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { sanitizeUserError } from '@/lib/sanitize-error';
-import { FloatingComposeModal } from './floating-compose-modal';
-import { GmailSettingsModal } from './gmail-settings-modal';
-import { CommandPalette } from './command-palette';
-import { ShortcutsHelpModal } from './shortcuts-help-modal';
-import { SieveRuleBuilderModal } from './sieve-rule-builder-modal';
-import { SecurityDetailsModal } from './security-details-modal';
 import { SandboxedEmailBody } from './sandboxed-email-body';
+
+const FloatingComposeModal = dynamic(
+  () => import('./floating-compose-modal').then((m) => m.FloatingComposeModal),
+  { ssr: false }
+);
+const GmailSettingsModal = dynamic(
+  () => import('./gmail-settings-modal').then((m) => m.GmailSettingsModal),
+  { ssr: false }
+);
+const CommandPalette = dynamic(
+  () => import('./command-palette').then((m) => m.CommandPalette),
+  { ssr: false }
+);
+const ShortcutsHelpModal = dynamic(
+  () => import('./shortcuts-help-modal').then((m) => m.ShortcutsHelpModal),
+  { ssr: false }
+);
+const SieveRuleBuilderModal = dynamic(
+  () => import('./sieve-rule-builder-modal').then((m) => m.SieveRuleBuilderModal),
+  { ssr: false }
+);
+const SecurityDetailsModal = dynamic(
+  () => import('./security-details-modal').then((m) => m.SecurityDetailsModal),
+  { ssr: false }
+);
 
 export function JmapWebmailClient({
   initialEmails,
@@ -1494,89 +1515,11 @@ export function JmapWebmailClient({
     rawHtml: string,
     scopeId: string
   ): { styles: string; bodyHtml: string } => {
-    if (typeof DOMParser === 'undefined') {
-      return { styles: '', bodyHtml: rawHtml };
-    }
-
-    try {
-      const parser = new DOMParser();
-      const parsed = parser.parseFromString(rawHtml, 'text/html');
-
-      // Remove unsafe or non-printable elements
-      parsed
-        .querySelectorAll('script, iframe, object, embed')
-        .forEach((el) => el.remove());
-
-      // Strip inline event handlers and javascript: URLs
-      parsed.querySelectorAll('*').forEach((el) => {
-        Array.from(el.attributes).forEach((attr) => {
-          const name = attr.name.toLowerCase();
-          const value = attr.value.trim();
-          if (name.startsWith('on')) {
-            el.removeAttribute(attr.name);
-          } else if (
-            (name === 'href' || name === 'src' || name === 'xlink:href') &&
-            /^javascript:/i.test(value)
-          ) {
-            el.removeAttribute(attr.name);
-          }
-        });
-      });
-
-      // Ensure all rich images load eagerly and have valid absolute URLs
-      parsed.querySelectorAll('img').forEach((img) => {
-        const blockedSrc = img.getAttribute('data-blocked-src');
-        const currentSrc = img.getAttribute('src') || '';
-        if (blockedSrc && (!currentSrc || currentSrc.startsWith('data:image/svg+xml'))) {
-          img.setAttribute('src', blockedSrc);
-          img.removeAttribute('data-blocked-src');
-        }
-        const src = img.getAttribute('src');
-        if (src && src.startsWith('//')) {
-          img.setAttribute('src', `https:${src}`);
-        }
-        if (img.getAttribute('loading') === 'lazy') {
-          img.setAttribute('loading', 'eager');
-        }
-      });
-
-      // Extract <style> blocks and rewrite html/body selectors so they stay scoped to this message
-      const styleChunks: string[] = [];
-      parsed.querySelectorAll('style').forEach((styleEl) => {
-        const cssText = styleEl.textContent || '';
-        if (cssText.trim()) {
-          const scopedCss = cssText.replace(
-            /(^|[,}\s])(html|body)(?=[\s{,:>+~.#\[])/gi,
-            `$1#${scopeId} .email-root`
-          );
-          styleChunks.push(scopedCss);
-        }
-        styleEl.remove();
-      });
-
-      const bodyInlineStyle = parsed.body?.getAttribute('style') || '';
-      const bodyBgColor = parsed.body?.getAttribute('bgcolor') || '';
-      const rootStyleParts: string[] = [];
-      if (bodyBgColor && !/background(-color)?\s*:/i.test(bodyInlineStyle)) {
-        rootStyleParts.push(`background-color: ${bodyBgColor}`);
-      }
-      if (bodyInlineStyle) {
-        rootStyleParts.push(bodyInlineStyle);
-      }
-
-      const rootStyleAttr = rootStyleParts.length
-        ? ` style="${escapeHtml(rootStyleParts.join('; '))}"`
-        : '';
-
-      return {
-        styles: styleChunks.join('\n'),
-        bodyHtml: `<div id="${scopeId}"><div class="email-root"${rootStyleAttr}>${
-          parsed.body?.innerHTML || rawHtml
-        }</div></div>`,
-      };
-    } catch {
-      return { styles: '', bodyHtml: rawHtml };
-    }
+    const sanitizedBody = sanitizeEmailHtml(rawHtml, { resolveBlockedImages: true });
+    return {
+      styles: '',
+      bodyHtml: `<div id="${scopeId}"><div class="email-root">${sanitizedBody}</div></div>`,
+    };
   };
 
   const buildExportHtmlDocument = (messages: JmapEmail[], title: string) => {
@@ -1862,6 +1805,7 @@ export function JmapWebmailClient({
     const iframe = document.createElement('iframe');
     iframe.id = 'revlet-print-frame';
     iframe.setAttribute('aria-hidden', 'true');
+    iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
     iframe.style.position = 'fixed';
     iframe.style.left = '-10000px';
     iframe.style.top = '0';
@@ -1870,7 +1814,6 @@ export function JmapWebmailClient({
     iframe.style.border = '0';
     iframe.style.opacity = '0';
     iframe.style.pointerEvents = 'none';
-    document.body.appendChild(iframe);
 
     const cleanup = () => {
       setTimeout(() => {
@@ -1878,27 +1821,23 @@ export function JmapWebmailClient({
       }, 1000);
     };
 
-    const doc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!doc || !iframe.contentWindow) {
-      cleanup();
-      toast({
-        title: 'Unable to print',
-        description: 'Could not initialize print frame in this browser.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    doc.open();
-    doc.write(htmlContent);
-    doc.close();
-
-    const win = iframe.contentWindow;
-    win.addEventListener('afterprint', cleanup, { once: true });
-
     let printed = false;
     const waitForAssetsAndPrint = async () => {
       if (printed) return;
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      const win = iframe.contentWindow;
+      if (!doc || !win) {
+        cleanup();
+        toast({
+          title: 'Unable to print',
+          description: 'Could not initialize print frame in this browser.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      win.addEventListener('afterprint', cleanup, { once: true });
+
       try {
         const images = Array.from(doc.images || []);
         const imagePromises = images.map((img) => {
@@ -1945,12 +1884,10 @@ export function JmapWebmailClient({
       }
     };
 
-    if (doc.readyState === 'complete') {
-      void waitForAssetsAndPrint();
-    } else {
-      win.addEventListener('load', () => void waitForAssetsAndPrint(), { once: true });
-      setTimeout(() => void waitForAssetsAndPrint(), 300);
-    }
+    iframe.addEventListener('load', () => void waitForAssetsAndPrint(), { once: true });
+    iframe.srcdoc = htmlContent;
+    document.body.appendChild(iframe);
+    setTimeout(() => void waitForAssetsAndPrint(), 500);
   };
 
   // User display name & org display name from database

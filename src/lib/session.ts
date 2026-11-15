@@ -6,6 +6,7 @@ export interface MailUserSession {
   displayName: string;
   firstName?: string;
   lastName?: string;
+  role?: 'ORG_ADMIN' | 'TEACHER' | 'STUDENT' | 'STAFF' | 'MEMBER' | string;
   orgId: string;
   orgDomain: string;
   orgName: string;
@@ -19,18 +20,72 @@ export interface MailUserSession {
     isPrimary: boolean;
     mayDelete: boolean;
   }>;
+  jti?: string;
+  iat?: number;
   exp: number;
 }
 
 export const SESSION_COOKIE_NAME = 'revlet_mail_session';
 export const SESSION_COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 days in seconds
 
+// Bounded in-memory revocation lists for logout and password-change invalidation.
+// Note: In multi-instance deployments, back this with Redis / shared control-plane state.
+const MAX_REVOKED_ENTRIES = 10_000;
+const revokedJtis = new Map<string, number>();
+const userRevokedBefore = new Map<string, number>();
+
+function pruneRevokedEntries(now: number) {
+  if (revokedJtis.size > MAX_REVOKED_ENTRIES) {
+    for (const [jti, exp] of revokedJtis.entries()) {
+      if (exp <= now || revokedJtis.size > MAX_REVOKED_ENTRIES) {
+        revokedJtis.delete(jti);
+      }
+    }
+  }
+  if (userRevokedBefore.size > MAX_REVOKED_ENTRIES) {
+    const oldestKey = userRevokedBefore.keys().next().value;
+    if (oldestKey) userRevokedBefore.delete(oldestKey);
+  }
+}
+
+export function revokeSession(jti: string | undefined, exp: number): void {
+  if (!jti) return;
+  const now = Date.now();
+  pruneRevokedEntries(now);
+  revokedJtis.set(jti, exp);
+}
+
+export function revokeAllUserSessions(userId: string | undefined): void {
+  if (!userId) return;
+  const now = Date.now();
+  pruneRevokedEntries(now);
+  userRevokedBefore.set(userId, now);
+}
+
+function isSessionRevoked(session: MailUserSession): boolean {
+  const now = Date.now();
+  if (session.jti) {
+    const exp = revokedJtis.get(session.jti);
+    if (typeof exp === 'number') {
+      if (exp > now) return true;
+      revokedJtis.delete(session.jti);
+    }
+  }
+  if (session.userId) {
+    const revokedBefore = userRevokedBefore.get(session.userId);
+    if (typeof revokedBefore === 'number') {
+      const issuedAt = typeof session.iat === 'number' ? session.iat : 0;
+      if (issuedAt <= revokedBefore) return true;
+    }
+  }
+  return false;
+}
+
 function getMasterKey(): Buffer {
-  const secret = (
-    process.env.TOKEN_ENCRYPTION_SECRET ||
-    process.env.REVLET_MAIL_INTERNAL_SECRET ||
-    'fallback-revlet-mail-encryption-key-32b-min'
-  ).trim();
+  const secret = (process.env.TOKEN_ENCRYPTION_SECRET || '').trim();
+  if (!secret) {
+    throw new Error('TOKEN_ENCRYPTION_SECRET environment variable is not configured.');
+  }
 
   // If secret is 64-char hex string (32 bytes), parse directly; otherwise hash with sha256
   if (/^[0-9a-fA-F]{64}$/.test(secret)) {
@@ -50,9 +105,12 @@ export function createSessionToken(
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
 
-  const exp = payload.exp || Date.now() + SESSION_COOKIE_MAX_AGE * 1000;
+  const now = Date.now();
+  const exp = payload.exp || now + SESSION_COOKIE_MAX_AGE * 1000;
   const sessionData: MailUserSession = {
     ...payload,
+    jti: payload.jti || crypto.randomUUID(),
+    iat: payload.iat || now,
     exp,
   };
 
@@ -65,7 +123,7 @@ export function createSessionToken(
 
 /**
  * Decrypts and validates an encrypted session token.
- * Returns null if token is malformed, tampered with, or expired.
+ * Returns null if token is malformed, tampered with, expired, or revoked.
  */
 export function verifySessionToken(token: string): MailUserSession | null {
   if (!token || typeof token !== 'string') return null;
@@ -92,6 +150,7 @@ export function verifySessionToken(token: string): MailUserSession | null {
 
     if (!session || typeof session.exp !== 'number') return null;
     if (Date.now() > session.exp) return null;
+    if (isSessionRevoked(session)) return null;
 
     return session;
   } catch {

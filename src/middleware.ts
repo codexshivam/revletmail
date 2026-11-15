@@ -28,7 +28,86 @@ const PUBLIC_PATHS = [
   '/api/meet',
 ];
 
-export function middleware(request: NextRequest) {
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    return null;
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < hex.length; i += 2) {
+    bytes[i / 2] = parseInt(hex.slice(i, i + 2), 16);
+  }
+  return bytes;
+}
+
+async function getEdgeMasterKey(): Promise<CryptoKey | null> {
+  const secret = (process.env.TOKEN_ENCRYPTION_SECRET || '').trim();
+  if (!secret) return null;
+
+  let rawKey: Uint8Array;
+  if (/^[0-9a-fA-F]{64}$/.test(secret)) {
+    const parsed = hexToBytes(secret);
+    if (!parsed) return null;
+    rawKey = parsed;
+  } else {
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(secret)
+    );
+    rawKey = new Uint8Array(digest);
+  }
+
+  return globalThis.crypto.subtle.importKey(
+    'raw',
+    rawKey as unknown as BufferSource,
+    { name: 'AES-GCM' },
+    false,
+    ['decrypt']
+  );
+}
+
+async function verifySessionTokenEdge(
+  token: string | undefined
+): Promise<{ valid: boolean; role?: string } | null> {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const [ivHex, tagHex, dataHex] = parts;
+  const iv = hexToBytes(ivHex);
+  const tag = hexToBytes(tagHex);
+  const data = hexToBytes(dataHex);
+  if (!iv || !tag || !data || iv.length !== 12 || tag.length !== 16) {
+    return null;
+  }
+
+  try {
+    const key = await getEdgeMasterKey();
+    if (!key) return null;
+
+    // Web Crypto AES-GCM expects ciphertext || authTag
+    const combined = new Uint8Array(data.length + tag.length);
+    combined.set(data, 0);
+    combined.set(tag, data.length);
+
+    const decrypted = await globalThis.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+      key,
+      combined as unknown as BufferSource
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as {
+      exp?: number;
+      role?: string;
+    };
+    if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
+      return null;
+    }
+    return { valid: true, role: parsed.role };
+  } catch {
+    return null;
+  }
+}
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // 1. Prevent Directory Traversal
@@ -52,15 +131,32 @@ export function middleware(request: NextRequest) {
   const sessionCookie = request.cookies.get('revlet_mail_session')?.value;
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-  // If on login page and already authenticated, redirect to mailbox root '/'
-  if (pathname === '/login' && sessionCookie) {
+  const verified = sessionCookie ? await verifySessionTokenEdge(sessionCookie) : null;
+
+  // If on login page and already holding a cryptographically valid session, redirect to '/'
+  if (pathname === '/login' && verified?.valid) {
     return NextResponse.redirect(new URL('/', request.url));
   }
 
-  // If on a protected app page and not authenticated, redirect to login
-  if (!isPublic && !sessionCookie) {
+  // If on a protected route without a valid session, deny API calls with 401 or redirect pages to /login
+  if (!isPublic && !verified?.valid) {
+    if (pathname.startsWith('/api/')) {
+      const res = NextResponse.json(
+        { ok: false, error: 'Unauthorized: Valid session required.' },
+        { status: 401 }
+      );
+      if (sessionCookie) res.cookies.delete('revlet_mail_session');
+      return res;
+    }
     const loginUrl = new URL('/login', request.url);
-    return NextResponse.redirect(loginUrl);
+    const res = NextResponse.redirect(loginUrl);
+    if (sessionCookie) res.cookies.delete('revlet_mail_session');
+    return res;
+  }
+
+  // Enforce ORG_ADMIN role for /admin UI route
+  if ((pathname === '/admin' || pathname.startsWith('/admin/')) && verified?.role !== 'ORG_ADMIN') {
+    return NextResponse.redirect(new URL('/', request.url));
   }
 
   return NextResponse.next();

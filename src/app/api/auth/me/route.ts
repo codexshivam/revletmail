@@ -5,6 +5,7 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
+import { callStalwartJmap } from '@/lib/stalwart-client';
 
 export async function GET(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -55,35 +56,56 @@ export async function GET(req: NextRequest) {
               (m.primaryEmail && m.primaryEmail.toLowerCase() === session.email.toLowerCase())
           );
 
-          if (liveMb) {
-            const liveAliases: string[] = Array.isArray(liveMb.aliases) ? liveMb.aliases : [];
-            const prevAliases: string[] = Array.isArray(session.aliases) ? session.aliases : [];
+          if (!liveMb) {
+            const revokedRes = NextResponse.json(
+              { ok: false, user: null, error: 'Mailbox is no longer active.' },
+              { status: 401 }
+            );
+            revokedRes.cookies.delete(SESSION_COOKIE_NAME);
+            return revokedRes;
+          }
 
-            // Detect if aliases list has changed
-            const aliasesChanged =
-              liveAliases.length !== prevAliases.length ||
-              liveAliases.some((a) => !prevAliases.includes(a)) ||
-              prevAliases.some((a) => !liveAliases.includes(a));
+          const liveAliases: string[] = Array.isArray(liveMb.aliases) ? liveMb.aliases : [];
+          const prevAliases: string[] = Array.isArray(session.aliases) ? session.aliases : [];
 
-            if (aliasesChanged) {
-              updatedSession.aliases = liveAliases;
-              tokenNeedsRefresh = true;
-            }
+          // Detect if aliases list has changed
+          const aliasesChanged =
+            liveAliases.length !== prevAliases.length ||
+            liveAliases.some((a) => !prevAliases.includes(a)) ||
+            prevAliases.some((a) => !liveAliases.includes(a));
 
-            if (liveMb.displayName && liveMb.displayName !== session.displayName) {
-              updatedSession.displayName = liveMb.displayName;
-              tokenNeedsRefresh = true;
-            }
+          if (aliasesChanged) {
+            updatedSession.aliases = liveAliases;
+            tokenNeedsRefresh = true;
+          }
 
-            if (Boolean(liveMb.isCatchAllTarget) !== Boolean(session.isCatchAllTarget)) {
-              updatedSession.isCatchAllTarget = Boolean(liveMb.isCatchAllTarget);
-              tokenNeedsRefresh = true;
-            }
+          if (liveMb.displayName && liveMb.displayName !== session.displayName) {
+            updatedSession.displayName = liveMb.displayName;
+            tokenNeedsRefresh = true;
+          }
+
+          if (liveMb.role && liveMb.role !== session.role) {
+            updatedSession.role = liveMb.role;
+            tokenNeedsRefresh = true;
+          }
+
+          if (Boolean(liveMb.isCatchAllTarget) !== Boolean(session.isCatchAllTarget)) {
+            updatedSession.isCatchAllTarget = Boolean(liveMb.isCatchAllTarget);
+            tokenNeedsRefresh = true;
           }
         }
+      } else {
+        return NextResponse.json(
+          { ok: false, user: null, error: 'Directory verification unavailable.' },
+          { status: 503 }
+        );
       }
     } catch (err) {
       console.warn('[/api/auth/me] Failed to sync live directory from control plane:', err);
+      return NextResponse.json(
+        { ok: false, user: null, error: 'Directory verification failed.' },
+        { status: 503 }
+      );
     }
   }
 
@@ -118,29 +140,16 @@ export async function GET(req: NextRequest) {
 
 async function ensureStalwartAliases(email: string, aliases: string[]) {
   try {
-    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-    const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
-    const user = (process.env.STALWART_ADMIN_USER || 'admin@example.org').trim();
-    const pass = (process.env.STALWART_ADMIN_TOKEN || '8fWSeq9XjleYWnco').trim();
-    const authHeader = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
-
     const [localPart, domainPart] = email.toLowerCase().split('@');
     if (!localPart || !domainPart) return;
 
-    const res = await fetch(`${baseUrl}/jmap/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: authHeader },
-      body: JSON.stringify({
-        using: ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
-        methodCalls: [
-          ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
-          ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
-        ],
-      }),
-      cache: 'no-store',
-    });
-    if (!res.ok) return;
-    const data = await res.json();
+    const data = await callStalwartJmap(
+      [
+        ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
+        ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
+      ],
+      ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap']
+    );
     const accList = data.methodResponses?.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
     const domList = data.methodResponses?.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
 
@@ -179,17 +188,12 @@ async function ensureStalwartAliases(email: string, aliases: string[]) {
         }
       }
 
-      await fetch(`${baseUrl}/jmap/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: authHeader },
-        body: JSON.stringify({
-          using: ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
-          methodCalls: [
-            ['x:Account/set', { accountId: 'b', update: { [acc.id]: { aliases: aliasesMap } } }, 'updAliases'],
-          ],
-        }),
-        cache: 'no-store',
-      });
+      await callStalwartJmap(
+        [
+          ['x:Account/set', { accountId: 'b', update: { [acc.id]: { aliases: aliasesMap } } }, 'updAliases'],
+        ],
+        ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap']
+      );
     }
   } catch (err) {
     console.warn('[/api/auth/me ensureStalwartAliases] Error:', err);

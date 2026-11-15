@@ -446,7 +446,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             domain_id: domainId,
             primary_email: user.email,
             display_name: user.displayName || user.email.split('@')[0],
-            role: 'MEMBER',
+            role: (user.role || 'MEMBER') as Mailbox['role'],
             department_group: user.orgUnitPath || '/',
             quota_bytes: 2147483648,
             used_bytes: 14500000,

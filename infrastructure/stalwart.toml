@@ -16,7 +16,8 @@ protocol = "smtp"
 tls.implicit = true
 
 [server.listener."jmap"]
-bind = ["[::]:8080"]
+# Bind plaintext HTTP listener to loopback only; terminate TLS on 443 via reverse proxy or use SSH tunnel
+bind = ["127.0.0.1:8080"]
 protocol = "http"
 
 # 1. Local NVMe RocksDB Index & Metadata Storage

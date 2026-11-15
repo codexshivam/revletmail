@@ -1180,6 +1180,7 @@ export function OrgAdminPortal({
                                     <Button
                                       variant="ghost"
                                       size="icon"
+                                      aria-label={`Delete alias ${alias.alias_email}`}
                                       onClick={() => {
                                         deleteEmailAlias(alias.id);
                                         toast({
@@ -1244,6 +1245,7 @@ export function OrgAdminPortal({
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  aria-label={`Delete group ${grp.group_email}`}
                                   onClick={() => deleteGroupAlias(grp.id)}
                                   className="h-7 w-7 text-slate-400 hover:text-red-600"
                                 >

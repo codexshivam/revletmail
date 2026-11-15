@@ -1,0 +1,273 @@
+/**
+ * Strict allowlist-based client-side HTML sanitizer.
+ * Used for email export/print previews and signature previews to prevent XSS.
+ */
+
+const FORBIDDEN_SUBTREE_TAGS = new Set([
+  'script',
+  'style',
+  'svg',
+  'math',
+  'iframe',
+  'frame',
+  'frameset',
+  'object',
+  'embed',
+  'applet',
+  'form',
+  'input',
+  'button',
+  'textarea',
+  'select',
+  'option',
+  'meta',
+  'base',
+  'link',
+  'noscript',
+  'template',
+  'title',
+  'head',
+]);
+
+const ALLOWED_TAGS = new Set([
+  'a',
+  'abbr',
+  'b',
+  'blockquote',
+  'br',
+  'caption',
+  'code',
+  'col',
+  'colgroup',
+  'dd',
+  'del',
+  'details',
+  'div',
+  'dl',
+  'dt',
+  'em',
+  'figcaption',
+  'figure',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'i',
+  'img',
+  'ins',
+  'kbd',
+  'li',
+  'mark',
+  'ol',
+  'p',
+  'pre',
+  'q',
+  's',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'summary',
+  'sup',
+  'table',
+  'tbody',
+  'td',
+  'tfoot',
+  'th',
+  'thead',
+  'tr',
+  'u',
+  'ul',
+]);
+
+const GLOBAL_ALLOWED_ATTRS = new Set([
+  'align',
+  'alt',
+  'bgcolor',
+  'border',
+  'cellpadding',
+  'cellspacing',
+  'class',
+  'colspan',
+  'dir',
+  'height',
+  'id',
+  'lang',
+  'rowspan',
+  'title',
+  'valign',
+  'width',
+]);
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=\s]+$/i;
+const SAFE_COLOR_RE = /^(#[0-9a-f]{3,8}|[a-z]{1,24}|rgba?\([^)]+\))$/i;
+
+export function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function normalizeUrlForCheck(raw: string): string {
+  // Strip ASCII control chars and whitespace often used to obfuscate javascript: URLs
+  return raw.replace(/[\u0000-\u0020\u007f]+/g, '').trim();
+}
+
+export function sanitizeUrl(raw: string, allowRasterDataImage = false): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  const normalized = normalizeUrlForCheck(candidate).toLowerCase();
+
+  if (normalized.startsWith('#') || (normalized.startsWith('/') && !normalized.startsWith('//'))) {
+    return candidate;
+  }
+
+  if (
+    normalized.startsWith('http://') ||
+    normalized.startsWith('https://') ||
+    normalized.startsWith('mailto:') ||
+    normalized.startsWith('tel:')
+  ) {
+    return candidate;
+  }
+
+  if (allowRasterDataImage && SAFE_DATA_IMAGE_RE.test(normalized)) {
+    return candidate;
+  }
+
+  return null;
+}
+
+export function sanitizeEmailHtml(
+  rawHtml: string,
+  options: { resolveBlockedImages?: boolean } = {}
+): string {
+  if (!rawHtml) return '';
+  if (typeof DOMParser === 'undefined') {
+    return escapeHtmlText(rawHtml);
+  }
+
+  try {
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(rawHtml, 'text/html');
+    const body = parsed.body;
+    if (!body) return '';
+
+    const sanitizeNode = (node: Node): void => {
+      if (node.nodeType === Node.COMMENT_NODE) {
+        node.parentNode?.removeChild(node);
+        return;
+      }
+
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        return;
+      }
+
+      const el = node as Element;
+      const tag = el.tagName.toLowerCase();
+
+      if (FORBIDDEN_SUBTREE_TAGS.has(tag)) {
+        el.parentNode?.removeChild(el);
+        return;
+      }
+
+      // Sanitize children first (copy array because collection mutates during removal/unwrap)
+      Array.from(el.childNodes).forEach(sanitizeNode);
+
+      if (!ALLOWED_TAGS.has(tag)) {
+        const parent = el.parentNode;
+        if (parent) {
+          while (el.firstChild) {
+            parent.insertBefore(el.firstChild, el);
+          }
+          parent.removeChild(el);
+        }
+        return;
+      }
+
+      if (tag === 'img' && options.resolveBlockedImages) {
+        const blockedSrc = el.getAttribute('data-blocked-src');
+        const currentSrc = el.getAttribute('src') || '';
+        if (blockedSrc && (!currentSrc || currentSrc.startsWith('data:image/svg+xml'))) {
+          el.setAttribute('src', blockedSrc);
+        }
+        if (el.getAttribute('loading') === 'lazy') {
+          el.setAttribute('loading', 'eager');
+        }
+      }
+
+      // Filter attributes against strict allowlist
+      Array.from(el.attributes).forEach((attr) => {
+        const name = attr.name.toLowerCase();
+        const val = attr.value;
+
+        if (name === 'href' && tag === 'a') {
+          const safe = sanitizeUrl(val, false);
+          if (safe) {
+            el.setAttribute('href', safe);
+          } else {
+            el.removeAttribute(attr.name);
+          }
+          return;
+        }
+
+        if (name === 'target' && tag === 'a') {
+          if (val === '_blank' || val === '_self') {
+            el.setAttribute('target', val);
+          } else {
+            el.removeAttribute(attr.name);
+          }
+          return;
+        }
+
+        if (name === 'rel' && tag === 'a') {
+          el.setAttribute('rel', 'noopener noreferrer');
+          return;
+        }
+
+        if (name === 'src' && tag === 'img') {
+          const safe = sanitizeUrl(val, true);
+          if (safe) {
+            el.setAttribute('src', safe);
+          } else {
+            el.removeAttribute(attr.name);
+          }
+          return;
+        }
+
+        if (name === 'loading' && tag === 'img') {
+          el.setAttribute('loading', val === 'lazy' ? 'lazy' : 'eager');
+          return;
+        }
+
+        if (name === 'bgcolor') {
+          if (!SAFE_COLOR_RE.test(val.trim())) {
+            el.removeAttribute(attr.name);
+          }
+          return;
+        }
+
+        if (!GLOBAL_ALLOWED_ATTRS.has(name)) {
+          el.removeAttribute(attr.name);
+        }
+      });
+
+      if (tag === 'a' && el.getAttribute('target') === '_blank') {
+        el.setAttribute('rel', 'noopener noreferrer');
+      }
+    };
+
+    Array.from(body.childNodes).forEach(sanitizeNode);
+    return body.innerHTML;
+  } catch {
+    return escapeHtmlText(rawHtml);
+  }
+}

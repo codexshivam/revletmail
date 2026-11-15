@@ -97,7 +97,7 @@ services:
       - "587:587"
       - "80:80"
       - "443:443"
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - /opt/stalwart/data:/opt/stalwart-mail
     environment:
@@ -107,7 +107,7 @@ EOF
 cd /opt/stalwart
 docker compose up -d
 
-# 6. Configure UFW host firewall
+# 6. Configure UFW host firewall (port 8080 intentionally omitted; access via TLS 443 or SSH tunnel)
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow 22/tcp
@@ -116,5 +116,4 @@ ufw allow 80/tcp
 ufw allow 443/tcp
 ufw allow 465/tcp
 ufw allow 587/tcp
-ufw allow 8080/tcp
 ufw --force enable

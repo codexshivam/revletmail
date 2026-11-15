@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRevletMail } from '@/context/revlet-mail-context';
+import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import {
   Dialog,
   DialogContent,
@@ -228,7 +229,7 @@ export function IdentitiesSettingsModal({
                       </span>
                       <div
                         className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800"
-                        dangerouslySetInnerHTML={{ __html: signatureHtml }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(signatureHtml) }}
                       />
                     </div>
                   )}

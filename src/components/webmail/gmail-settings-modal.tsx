@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { useRevletMail } from '@/context/revlet-mail-context';
+import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import {
   Settings,
   User,
@@ -641,9 +642,11 @@ export function GmailSettingsModal({
                       <div
                         className="text-xs text-slate-700 prose prose-sm max-w-none"
                         dangerouslySetInnerHTML={{
-                          __html: signatureHtml.includes('<')
-                            ? signatureHtml
-                            : signatureHtml.replace(/\n/g, '<br />'),
+                          __html: sanitizeEmailHtml(
+                            signatureHtml.includes('<')
+                              ? signatureHtml
+                              : signatureHtml.replace(/\n/g, '<br />')
+                          ),
                         }}
                       />
                     </div>
@@ -797,6 +800,7 @@ export function GmailSettingsModal({
                             }}
                             className="h-7 w-7 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
                             title="Edit snippet"
+                            aria-label={`Edit snippet ${snip.title}`}
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </Button>
@@ -807,6 +811,7 @@ export function GmailSettingsModal({
                             onClick={() => handleDeleteSnippet(snip.id)}
                             className="h-7 w-7 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
                             title="Delete snippet"
+                            aria-label={`Delete snippet ${snip.title}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </Button>

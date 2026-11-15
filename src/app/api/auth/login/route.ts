@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
       displayName: data.mailbox.displayName,
       firstName: data.mailbox.firstName,
       lastName: data.mailbox.lastName,
+      role: data.mailbox.role || 'MEMBER',
       orgId: data.organization.id,
       orgDomain: data.organization.domain,
       orgName: data.organization.name,

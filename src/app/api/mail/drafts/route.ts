@@ -1,111 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
-
-// mx.revlet.me uses internal TLS certificates
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
-function getStalwartConfig() {
-  const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
-  const user = (process.env.STALWART_ADMIN_USER || 'admin@example.org').trim();
-  const pass = (process.env.STALWART_ADMIN_TOKEN || '8fWSeq9XjleYWnco').trim();
-  const authHeader = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
-  return { baseUrl, authHeader };
-}
+import {
+  callStalwartJmap as callStalwartJmapRaw,
+  resolveStalwartAccountId,
+} from '@/lib/stalwart-client';
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
-  const { baseUrl, authHeader } = getStalwartConfig();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-
-  try {
-    const res = await fetch(`${baseUrl}/jmap/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: authHeader,
-      },
-      body: JSON.stringify({
-        using: [
-          'urn:ietf:params:jmap:core',
-          'urn:ietf:params:jmap:mail',
-          'urn:ietf:params:jmap:submission',
-          'urn:stalwart:jmap',
-        ],
-        methodCalls,
-      }),
-      signal: controller.signal,
-      cache: 'no-store',
-    });
-
-    if (!res.ok) {
-      throw new Error(`Stalwart JMAP HTTP error ${res.status}`);
-    }
-
-    const data = await res.json();
-    return data.methodResponses || [];
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function resolveStalwartAccountId(email: string): Promise<string | null> {
-  const cleanEmail = email.toLowerCase().trim();
-  try {
-    const responses = await callStalwartJmap([
-      ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
-      ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
-    ]);
-
-    const accResponse = responses.find((r: any) => r[0] === 'x:Account/get');
-    if (!accResponse || !accResponse[1]?.list) return null;
-
-    const list: any[] = accResponse[1].list;
-    const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
-    const domMap = new Map<string, string>(
-      domList.map((d: any) => [d.id, (d.name || '').toLowerCase()])
-    );
-
-    const [prefix, domain] = cleanEmail.split('@');
-
-    let match = list.find(
-      (a) => (a.emailAddress || '').toLowerCase() === cleanEmail
-    );
-
-    if (!match) {
-      match = list.find((a) => {
-        if (a.aliases && typeof a.aliases === 'object') {
-          for (const [key, val] of Object.entries(a.aliases)) {
-            if (key.toLowerCase() === cleanEmail) return true;
-            if (val && typeof val === 'object') {
-              const aliasName = ((val as any).name || '').toLowerCase();
-              const aliasDom = domMap.get((val as any).domainId) || '';
-              const fullAlias = aliasDom ? `${aliasName}@${aliasDom}` : '';
-              if (
-                fullAlias === cleanEmail ||
-                (aliasName === prefix && (!domain || aliasDom === domain))
-              ) {
-                return true;
-              }
-            }
-          }
-        }
-        return false;
-      });
-    }
-
-    if (!match) {
-      match = list.find(
-        (a) =>
-          a.name?.toLowerCase() === cleanEmail ||
-          (a.name?.toLowerCase() === prefix && !a.emailAddress)
-      );
-    }
-
-    return match?.id || null;
-  } catch (err) {
-    console.warn('[JMAP resolveStalwartAccountId] Error:', err);
-    return null;
-  }
+  const data = await callStalwartJmapRaw(methodCalls);
+  return data.methodResponses || [];
 }
 
 function escapeHtml(text: string): string {
@@ -175,7 +77,21 @@ export async function POST(req: NextRequest) {
       .filter((e) => e.includes('@'))
       .map((e) => ({ name: e.split('@')[0], email: e }));
 
-    const senderEmail = (typeof body.fromEmail === 'string' && body.fromEmail.trim()) || session.email;
+    const allowedSenders = new Set([
+      session.email.toLowerCase(),
+      ...(Array.isArray(session.aliases) ? session.aliases.map((a) => a.toLowerCase()) : []),
+    ]);
+    const requestedFrom =
+      typeof body.fromEmail === 'string' && body.fromEmail.trim()
+        ? body.fromEmail.trim().toLowerCase()
+        : session.email.toLowerCase();
+    if (!allowedSenders.has(requestedFrom)) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: Sender address is not authorized for this account.' },
+        { status: 403 }
+      );
+    }
+    const senderEmail = requestedFrom;
     const senderName = (typeof body.fromName === 'string' && body.fromName.trim()) || session.displayName || senderEmail.split('@')[0];
     const subject = typeof body.subject === 'string' ? body.subject : '';
     const bodyText = typeof body.bodyText === 'string' ? body.bodyText : '';

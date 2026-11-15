@@ -2,129 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
-
-// mx.revlet.me uses internal TLS certificates
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
-function getStalwartConfig() {
-  const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
-  const user = (process.env.STALWART_ADMIN_USER || 'admin@example.org').trim();
-  const pass = (process.env.STALWART_ADMIN_TOKEN || '8fWSeq9XjleYWnco').trim();
-  const authHeader = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
-  return { baseUrl, authHeader };
-}
+import {
+  callStalwartJmap as callStalwartJmapRaw,
+  resolveStalwartAccountId,
+} from '@/lib/stalwart-client';
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
-  const { baseUrl, authHeader } = getStalwartConfig();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-
-  try {
-    const res = await fetch(`${baseUrl}/jmap/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: authHeader,
-      },
-      body: JSON.stringify({
-        using: [
-          'urn:ietf:params:jmap:core',
-          'urn:ietf:params:jmap:mail',
-          'urn:ietf:params:jmap:submission',
-          'urn:stalwart:jmap',
-        ],
-        methodCalls,
-      }),
-      signal: controller.signal,
-      cache: 'no-store',
-    });
-
-    if (!res.ok) {
-      throw new Error(`Stalwart JMAP HTTP error ${res.status}`);
-    }
-
-    const data = await res.json();
-    return data.methodResponses || [];
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// In-memory cache for mapping email to Stalwart accountId
-const accountIdCache = new Map<string, { id: string; cachedAt: number }>();
-const CACHE_TTL_MS = 60 * 1000; // 1 minute
-
-async function resolveStalwartAccountId(email: string): Promise<string | null> {
-  const cleanEmail = email.toLowerCase().trim();
-  const cached = accountIdCache.get(cleanEmail);
-  if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
-    return cached.id;
-  }
-
-  try {
-    const responses = await callStalwartJmap([
-      ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
-      ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
-    ]);
-
-    const accResponse = responses.find((r: any) => r[0] === 'x:Account/get');
-    if (!accResponse || !accResponse[1]?.list) return null;
-
-    const list: any[] = accResponse[1].list;
-    const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
-    const domMap = new Map<string, string>(
-      domList.map((d: any) => [d.id, (d.name || '').toLowerCase()])
-    );
-
-    const [prefix, domain] = cleanEmail.split('@');
-
-    // 1. Exact primary emailAddress match first
-    let match = list.find(
-      (a) => (a.emailAddress || '').toLowerCase() === cleanEmail
-    );
-
-    // 2. Exact alias match second (supports Stalwart v1 object-list aliases: { '0': { name, domainId } })
-    if (!match) {
-      match = list.find((a) => {
-        if (a.aliases && typeof a.aliases === 'object') {
-          for (const [key, val] of Object.entries(a.aliases)) {
-            if (key.toLowerCase() === cleanEmail) return true;
-            if (val && typeof val === 'object') {
-              const aliasName = ((val as any).name || '').toLowerCase();
-              const aliasDom = domMap.get((val as any).domainId) || '';
-              const fullAlias = aliasDom ? `${aliasName}@${aliasDom}` : '';
-              if (
-                fullAlias === cleanEmail ||
-                (aliasName === prefix && (!domain || aliasDom === domain))
-              ) {
-                return true;
-              }
-            }
-          }
-        }
-        return false;
-      });
-    }
-
-    // 3. Fallback to account name match only if no email/alias matched
-    if (!match) {
-      match = list.find(
-        (a) =>
-          a.name?.toLowerCase() === cleanEmail ||
-          (a.name?.toLowerCase() === prefix && !a.emailAddress)
-      );
-    }
-
-    if (match && match.id) {
-      accountIdCache.set(cleanEmail, { id: match.id, cachedAt: Date.now() });
-      return match.id;
-    }
-
-    return null;
-  } catch (err) {
-    console.warn('[JMAP resolveStalwartAccountId] Error:', err);
-    return null;
-  }
+  const data = await callStalwartJmapRaw(methodCalls);
+  return data.methodResponses || [];
 }
 
 /**
@@ -697,42 +582,56 @@ export async function POST(req: NextRequest) {
         : undefined;
     const allRecipients = Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc]));
 
-    // 2. Outbound Quota verification & counter increment with Revlet Control Plane
+    // 2. Outbound Quota verification & counter increment with Revlet Control Plane (fail closed)
     const controlPlaneUrl = (
       process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
     ).replace(/\/$/, '');
     const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
 
-    if (internalSecret) {
-      try {
-        const quotaRes = await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${internalSecret}`,
+    if (!internalSecret) {
+      return NextResponse.json(
+        { ok: false, error: 'Outbound quota service configuration missing.' },
+        { status: 500 }
+      );
+    }
+
+    const quotaController = new AbortController();
+    const quotaTimer = setTimeout(() => quotaController.abort(), 5000);
+    try {
+      const quotaRes = await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${internalSecret}`,
+        },
+        body: JSON.stringify({
+          fromEmail: senderEmail,
+          recipientCount: allRecipients.length,
+        }),
+        signal: quotaController.signal,
+        cache: 'no-store',
+      });
+      const quotaData = await quotaRes.json().catch(() => ({}));
+      if (!quotaRes.ok || quotaData.ok === false) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              quotaData.smtpMessage ||
+              quotaData.error ||
+              'Outbound email quota exceeded or email service paused.',
           },
-          body: JSON.stringify({
-            fromEmail: senderEmail,
-            recipientCount: allRecipients.length,
-          }),
-          cache: 'no-store',
-        });
-        const quotaData = await quotaRes.json().catch(() => ({}));
-        if (!quotaRes.ok || quotaData.ok === false) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error:
-                quotaData.smtpMessage ||
-                quotaData.error ||
-                'Outbound email quota exceeded or email service paused.',
-            },
-            { status: quotaRes.status >= 400 && quotaRes.status < 600 ? quotaRes.status : 429 }
-          );
-        }
-      } catch (quotaErr) {
-        console.warn('[POST /api/mail/emails] Quota check warning:', quotaErr);
+          { status: quotaRes.status >= 400 && quotaRes.status < 600 ? quotaRes.status : 429 }
+        );
       }
+    } catch (quotaErr) {
+      console.warn('[POST /api/mail/emails] Quota check error:', quotaErr);
+      return NextResponse.json(
+        { ok: false, error: 'Outbound quota verification unavailable. Please try again.' },
+        { status: 503 }
+      );
+    } finally {
+      clearTimeout(quotaTimer);
     }
 
     const inReplyTo = Array.isArray(body.inReplyTo)

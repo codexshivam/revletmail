@@ -1425,6 +1425,7 @@ export function FloatingComposeModal() {
                 onClick={handleDiscardDraft}
                 className="h-8 w-8 text-zinc-400 hover:text-red-600 hover:bg-red-50"
                 title="Discard draft"
+                aria-label="Discard draft"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </Button>
