@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   MailUserSession,
   SESSION_COOKIE_NAME,
+  STEPUP_COOKIE_NAME,
   verifySessionToken,
+  verifyStepUpToken,
 } from '@/lib/session';
 
 export type AuthResult =
@@ -34,19 +36,43 @@ export function requireSession(req: NextRequest): AuthResult {
   return { ok: true, session };
 }
 
-export function requireOrgAdmin(req: NextRequest): AuthResult {
+export function requireRole(req: NextRequest, allowedRoles: string[]): AuthResult {
   const auth = requireSession(req);
   if (!auth.ok) return auth;
 
-  if (auth.session.role !== 'ORG_ADMIN') {
+  const role = auth.session.role || 'MEMBER';
+  if (role !== 'ORG_ADMIN' && !allowedRoles.includes(role)) {
     return {
       ok: false,
       response: NextResponse.json(
-        { ok: false, error: 'Forbidden: ORG_ADMIN role required.' },
+        { ok: false, error: `Forbidden: Requires one of [${allowedRoles.join(', ')}].` },
         { status: 403 }
       ),
     };
   }
 
   return auth;
+}
+
+export function requireOrgAdmin(req: NextRequest): AuthResult {
+  return requireRole(req, ['ORG_ADMIN']);
+}
+
+export function requireStepUpMfa(req: NextRequest, session: MailUserSession): NextResponse | null {
+  const headerToken = req.headers.get('x-revlet-stepup') || '';
+  const cookieToken = req.cookies.get(STEPUP_COOKIE_NAME)?.value || '';
+  if (
+    verifyStepUpToken(headerToken, session.userId) ||
+    verifyStepUpToken(cookieToken, session.userId)
+  ) {
+    return null;
+  }
+  return NextResponse.json(
+    {
+      ok: false,
+      code: 'MFA_STEP_UP_REQUIRED',
+      error: 'Step-Up MFA verification is required for this action.',
+    },
+    { status: 403 }
+  );
 }
