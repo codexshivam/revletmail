@@ -162,6 +162,12 @@ export function SandboxedEmailBody({
         color: #2563eb;
         text-decoration: underline;
       }
+      .email-header a,
+      .email-header a:link,
+      .email-header a:visited {
+        color: #ffffff !important;
+        text-decoration: none !important;
+      }
       img {
         max-width: 100%;
         height: auto;

@@ -152,7 +152,7 @@ export function CommandPalette({
             <span>Starred</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('snoozed')} className="cursor-pointer">
-            <Clock className="mr-2 h-4 w-4 text-indigo-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
+            <Clock className="mr-2 h-4 w-4 text-zinc-900 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Snoozed</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('sent')} className="cursor-pointer">

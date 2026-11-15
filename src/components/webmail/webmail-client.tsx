@@ -1791,6 +1791,12 @@ export function JmapWebmailClient({
       color: #2563eb;
       text-decoration: underline;
     }
+    .body-content .email-header a,
+    .body-content .email-header a:link,
+    .body-content .email-header a:visited {
+      color: #ffffff !important;
+      text-decoration: none !important;
+    }
     .body-content ul, .body-content ol {
       padding-left: 24px;
     }
@@ -2858,7 +2864,7 @@ export function JmapWebmailClient({
                           type="button"
                           className="px-2 py-0.5 rounded text-[11px] hover:bg-zinc-200/70 text-zinc-700 font-medium flex items-center gap-1"
                         >
-                          <Clock className="w-3 h-3 text-indigo-600" />
+                          <Clock className="w-3 h-3 text-zinc-900" />
                           <span>{activeFolder === 'snoozed' ? 'Reschedule' : 'Snooze'}</span>
                         </button>
                       </DropdownMenuTrigger>
@@ -2891,12 +2897,12 @@ export function JmapWebmailClient({
                             type="datetime-local"
                             value={customSnoozeInput}
                             onChange={(e) => setCustomSnoozeInput(e.target.value)}
-                            className="w-full rounded border border-zinc-200 px-2 py-1 text-[11px] text-zinc-800 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            className="w-full rounded border border-zinc-200 px-2 py-1 text-[11px] text-zinc-800 bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900"
                           />
                           <button
                             type="button"
                             onClick={() => handleSnoozeSelected(new Date(customSnoozeInput))}
-                            className="w-full rounded bg-indigo-600 hover:bg-indigo-700 text-white py-1 text-[11px] font-semibold transition-colors"
+                            className="w-full rounded bg-zinc-950 hover:bg-zinc-800 text-white py-1 text-[11px] font-semibold transition-colors"
                           >
                             Snooze
                           </button>
@@ -3294,8 +3300,8 @@ export function JmapWebmailClient({
                           ].find((addr) => groupEmailSet.has(addr));
                           if (sentGroup) {
                             return (
-                              <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-indigo-600">
-                                <Users className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                              <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-900">
+                                <Users className="w-2.5 h-2.5 text-zinc-900 shrink-0" />
                                 <span>{sentGroup}</span>
                               </div>
                             );
@@ -3307,8 +3313,8 @@ export function JmapWebmailClient({
                         const match = resolveEmailAliasOrGroup(email);
                         if (match?.kind === 'group') {
                           return (
-                            <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-indigo-600">
-                              <Users className="w-2.5 h-2.5 text-indigo-600 shrink-0" />
+                            <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-900">
+                              <Users className="w-2.5 h-2.5 text-zinc-900 shrink-0" />
                               <span>{match.address}</span>
                             </div>
                           );
@@ -3644,12 +3650,12 @@ export function JmapWebmailClient({
                                 type="datetime-local"
                                 value={customSnoozeInput}
                                 onChange={(e) => setCustomSnoozeInput(e.target.value)}
-                                className="w-full rounded border border-zinc-200 px-2 py-1 text-[11px] text-zinc-800 bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                className="w-full rounded border border-zinc-200 px-2 py-1 text-[11px] text-zinc-800 bg-white focus:outline-none focus:ring-1 focus:ring-zinc-900"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleThreadSnooze(new Date(customSnoozeInput))}
-                                className="w-full rounded bg-indigo-600 hover:bg-indigo-700 text-white py-1 text-[11px] font-semibold transition-colors"
+                                className="w-full rounded bg-zinc-950 hover:bg-zinc-800 text-white py-1 text-[11px] font-semibold transition-colors"
                               >
                                 Snooze
                               </button>
@@ -4152,10 +4158,10 @@ export function JmapWebmailClient({
                                     if (!match) return null;
                                     return match.kind === 'group' ? (
                                       <span
-                                        className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded"
+                                        className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-900 bg-zinc-100 border border-zinc-200 px-1.5 py-0.5 rounded"
                                         title={`Delivered via group ${match.address}`}
                                       >
-                                        <Users className="w-3 h-3 text-indigo-600 shrink-0" />
+                                        <Users className="w-3 h-3 text-zinc-900 shrink-0" />
                                         <span>{match.address}</span>
                                       </span>
                                     ) : (
