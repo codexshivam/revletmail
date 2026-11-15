@@ -23,7 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
-import { StalwartAdminService } from '@/services/stalwart-admin';
+import { StalwartAdminService } from '@/services/mail-directory-service';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import {
   Inbox,
@@ -89,7 +89,7 @@ const FloatingComposeModal = dynamic(
   { ssr: false }
 );
 const GmailSettingsModal = dynamic(
-  () => import('./gmail-settings-modal').then((m) => m.GmailSettingsModal),
+  () => import('./mail-settings-modal').then((m) => m.GmailSettingsModal),
   { ssr: false }
 );
 const CommandPalette = dynamic(
@@ -101,7 +101,7 @@ const ShortcutsHelpModal = dynamic(
   { ssr: false }
 );
 const SieveRuleBuilderModal = dynamic(
-  () => import('./sieve-rule-builder-modal').then((m) => m.SieveRuleBuilderModal),
+  () => import('./filter-rule-builder-modal').then((m) => m.SieveRuleBuilderModal),
   { ssr: false }
 );
 const SecurityDetailsModal = dynamic(
