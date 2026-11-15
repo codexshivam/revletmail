@@ -38,7 +38,7 @@ export interface SiemAuditEvent {
 }
 
 const policyCache = new Map<string, GovernancePolicyBundle>();
-const POLICY_TTL_MS = 60_000;
+const POLICY_TTL_MS = 5_000;
 const siemRingBuffer: SiemAuditEvent[] = [];
 const MAX_SIEM_BUFFER = 500;
 
@@ -130,6 +130,7 @@ async function reportQuarantinedMessage(params: {
   recipients: string[];
   subject: string;
   snippet: string;
+  bodyText?: string;
   reason: 'SPAM' | 'DLP' | 'PHISHING' | 'ATTACHMENT_POLICY';
   matchedRule: string;
   score?: number;
@@ -197,7 +198,8 @@ export async function evaluateOutboundGovernance(input: {
   const policy = await fetchOrgGovernancePolicy(input.orgId);
   const combined = `${input.subject}\n${input.bodyText}\n${input.bodyHtml}`;
 
-  // 1. Transport: Attachment extension blocking
+  // 1. Transport: Attachment extension blocking & External recipient moderation
+  const senderDomain = (input.senderEmail.split('@')[1] || '').toLowerCase().trim();
   for (const tr of policy.transportRules) {
     if (!tr.enabled) continue;
     if (tr.ruleType === 'block_attachment_ext' && tr.configValue && input.attachments?.length) {
@@ -215,6 +217,7 @@ export async function evaluateOutboundGovernance(input: {
           recipients: input.recipients,
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
+          bodyText: input.bodyText,
           reason: 'ATTACHMENT_POLICY',
           matchedRule: `${tr.name} (${hit.name})`,
           score: 100,
@@ -223,6 +226,37 @@ export async function evaluateOutboundGovernance(input: {
           allowed: false,
           quarantined: true,
           blockReason: `Blocked by Transport Rule "${tr.name}": attachment "${hit.name}" is prohibited.`,
+          bodyText: input.bodyText,
+          bodyHtml: input.bodyHtml,
+        };
+      }
+    } else if (tr.ruleType === 'moderate_external' && senderDomain) {
+      const allowedExternalDomains = tr.configValue
+        ? tr.configValue
+            .split(',')
+            .map((s) => s.trim().toLowerCase().replace(/^@/, ''))
+            .filter(Boolean)
+        : [];
+      const externalRecipients = input.recipients.filter((r) => {
+        const rDom = (r.split('@')[1] || '').toLowerCase().trim();
+        return rDom && rDom !== senderDomain && !allowedExternalDomains.includes(rDom);
+      });
+      if (externalRecipients.length > 0) {
+        await reportQuarantinedMessage({
+          orgId: input.orgId,
+          sender: input.senderEmail,
+          recipients: input.recipients,
+          subject: input.subject,
+          snippet: input.bodyText.slice(0, 140),
+          bodyText: input.bodyText,
+          reason: 'DLP',
+          matchedRule: `${tr.name} (External Moderation)`,
+          score: 90,
+        });
+        return {
+          allowed: false,
+          quarantined: true,
+          blockReason: `Message held in quarantine for administrator moderation by rule "${tr.name}".`,
           bodyText: input.bodyText,
           bodyHtml: input.bodyHtml,
         };
@@ -241,6 +275,7 @@ export async function evaluateOutboundGovernance(input: {
           recipients: input.recipients,
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
+          bodyText: input.bodyText,
           reason: 'DLP',
           matchedRule: dlp.name,
           score: 98,
