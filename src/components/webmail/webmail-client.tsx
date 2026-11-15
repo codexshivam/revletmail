@@ -3011,45 +3011,6 @@ export function JmapWebmailClient({
           </div>
         </div>
 
-        {/* Vacation Responder Active Banner */}
-        {userSettings?.vacationResponder?.isEnabled && (
-          <div className="px-4 py-2 bg-amber-50/90 border-b border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
-              <span className="font-semibold">Vacation responder is on</span>
-              <span className="text-amber-800 truncate">
-                — {userSettings.vacationResponder.subject || 'Out of Office'}
-                {(userSettings.vacationResponder.fromDate || userSettings.vacationResponder.toDate) &&
-                  ` (${userSettings.vacationResponder.fromDate || 'Now'} to ${userSettings.vacationResponder.toDate || 'Indefinitely'})`}
-              </span>
-            </div>
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsSettingsModalOpen(true)}
-                className="font-medium text-amber-900 hover:underline"
-              >
-                Vacation settings
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void updateUserSettings({
-                    vacationResponder: {
-                      ...userSettings.vacationResponder,
-                      isEnabled: false,
-                    },
-                  });
-                  toast({ title: 'Vacation responder turned off' });
-                }}
-                className="font-semibold text-amber-950 hover:underline"
-              >
-                End now
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Master-Detail Split Pane */}
         <div className="flex-1 flex flex-row min-h-0 overflow-hidden">
           {/* Thread List Column */}
