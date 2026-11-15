@@ -35,14 +35,39 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Always enforce starred-message preservation and authoritative tenant records server-side
+    // Always enforce starred-message preservation and active Legal Holds from control plane
     const preserveStarred = true;
+    const heldOrgIds = new Set<string>();
+    const heldCustodianEmails = new Set<string>();
+    const controlPlaneUrl = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
+    const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+    if (internalSecret) {
+      try {
+        const holdsRes = await fetch(`${controlPlaneUrl}/api/mail/v1/governance?allHolds=1`, {
+          headers: { Authorization: `Bearer ${internalSecret}` },
+          cache: 'no-store',
+        });
+        if (holdsRes.ok) {
+          const holdsData = await holdsRes.json().catch(() => ({}));
+          if (Array.isArray(holdsData.heldOrgIds)) {
+            holdsData.heldOrgIds.forEach((id: string) => heldOrgIds.add(id));
+          }
+          if (Array.isArray(holdsData.heldCustodianEmails)) {
+            holdsData.heldCustodianEmails.forEach((e: string) => heldCustodianEmails.add(e.toLowerCase()));
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
 
     const { report } = EphemeralPurgeEngine.executeNightlyPurge(
       INITIAL_ORGANIZATIONS,
       INITIAL_MAILBOXES,
       INITIAL_JMAP_EMAILS,
-      preserveStarred
+      preserveStarred,
+      Date.now(),
+      { heldOrgIds, heldCustodianEmails }
     );
 
     const sampleJmapBatchPayload = EphemeralPurgeEngine.buildJmapPurgePayload(
