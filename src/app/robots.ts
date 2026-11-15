@@ -4,11 +4,25 @@ import { SITE_URL } from '@/lib/seo';
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
-      // Search engines and AI crawlers may index public login and brand metadata only.
-      // Authenticated mailbox routes and internal APIs are disallowed.
+      {
+        userAgent: [
+          'Googlebot',
+          'Googlebot-Image',
+          'Google-Extended',
+          'Bingbot',
+          'Applebot',
+          'GPTBot',
+          'OAI-SearchBot',
+          'ChatGPT-User',
+          'ClaudeBot',
+          'PerplexityBot',
+        ],
+        allow: '/',
+        disallow: ['/mail/', '/api/'],
+      },
       {
         userAgent: '*',
-        allow: ['/login', '/opengraph-image', '/twitter-image', '/login/opengraph-image', '/llms.txt', '/llms-full.txt'],
+        allow: '/',
         disallow: ['/mail/', '/api/'],
       },
     ],

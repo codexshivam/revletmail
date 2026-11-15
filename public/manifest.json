@@ -1,7 +1,7 @@
 {
-  "name": "Revlet Mail",
+  "name": "RevletMail",
   "short_name": "RevletMail",
-  "description": "Multi-tenant custom domain webmail powered by Stalwart JMAP and AWS SES relay.",
+  "description": "Fast, ad-free custom domain business email on mail.revlet.me — powered by Revlet.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

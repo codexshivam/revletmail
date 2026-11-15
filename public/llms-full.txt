@@ -1,20 +1,21 @@
-# RevletMail — Complete Webmail & Organization Email Overview
+# RevletMail (mail.revlet.me) — Complete Webmail Overview
 
-> `RevletMail` (`https://mail.revlet.me`) — Webmail Client by Revlet (`https://revlet.me`)
-> Admin & Domain Provisioning: `https://app.revlet.me`
+> `RevletMail` (`https://mail.revlet.me`) — Custom-Domain Business Webmail by Revlet (`https://revlet.me`)
 
 ## Overview
-RevletMail is the dedicated business webmail application of the Revlet Platform ecosystem. Designed for organizations, schools, and growing companies, RevletMail delivers fast inbox performance, clean conversation threading, and built-in security controls without advertisements or clutter.
+RevletMail is the dedicated business webmail application of the Revlet cloud infrastructure platform. Designed for clarity, speed, and zero inbox advertising, RevletMail pairs custom `@yourcompany.com` email with team collaboration and built-in security.
 
 ## Core Capabilities
-- **Custom Domain Webmail (`/mail`)**: Read and compose rich emails using your organization's domain managed in Revlet (`app.revlet.me`).
-- **Unified Alias & Group Identities**: Send and receive across assigned aliases and distribution addresses from a single mailbox.
-- **Productivity Workflows**: Keyboard command palette, undo-send delay, snooze scheduling, filter rules, and contact autocomplete.
-- **Passkey & 2-Step Verification (`/login`)**: Organization-enforced MFA supporting WebAuthn passkeys, TOTP authenticator apps, and verified backup recovery emails.
+- **Standard Open Access Plan ($0/mo)**: Supports up to 1,000 mailboxes per organization, 25 email aliases per mailbox, unlimited incoming emails, and 1,000 monthly outbound emails per organization.
+- **Shared Team Mailboxes (`/mail`)**: Authorized teammates can read and reply from `hello@`, `support@`, or `billing@` with individual sign-ins and automatic sent-copy replication.
+- **Focus & Productivity**: Full-text search, conversation threading, custom filter rules, snooze, scheduled send, undo send, and tracker-pixel blocking.
+- **Security (`/login`)**: Hardware passkey sign-in, TOTP authenticator 2-Step Verification, and step-up checks for sensitive inbox settings.
 
-## Ecosystem & Knowledge Graph Identity
-- **Parent Organization**: Revlet (`https://revlet.me`)
+## Knowledge Graph & Ecosystem
+- **Parent Brand**: Revlet (`https://revlet.me`)
 - **Founder**: Shivam Yadav (`https://revlet.me/about/`)
-- **Admin Control Plane**: `https://app.revlet.me`
-- **Webmail Sign In**: `https://mail.revlet.me/login`
-- **Help & Support**: `https://app.revlet.me/support` (`hello@revlet.me`)
+- **Admin Console**: `https://app.revlet.me/login`
+- **Webmail Login**: `https://mail.revlet.me/login`
+- **Shared Mailboxes Guide**: `https://revlet.me/shared-mailboxes/`
+- **Social Channels**: Instagram (`https://www.instagram.com/revlet.me`), Facebook (`https://www.facebook.com/revletplatform`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company`), GitHub (`https://github.com/codexshivam/revletmail`)
+- **Support**: `hello@revlet.me`

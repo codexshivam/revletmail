@@ -1,17 +1,22 @@
 # RevletMail (mail.revlet.me)
 
-> Fast, secure business webmail on your own custom domain — part of Revlet Platform.
+> Fast, ad-free business webmail on your custom domain — powered by Revlet (`https://revlet.me`).
 
-RevletMail gives organizations and teams a distraction-free inbox on their own `@yourcompany.com` addresses. Provisioned and governed through the Revlet Admin Console (`app.revlet.me`), RevletMail combines instant search, thread organization, aliases and group sending identities, scheduled send/snooze, and enforced 2-Step Verification (authenticator app or passkeys).
+RevletMail gives organizations, teams, and schools an ad-free inbox on their own `@yourcompany.com` domain. Start free on the Standard Plan (`$0/mo`) with up to 1,000 mailboxes per organization, 25 aliases per user, unlimited free incoming mail, and 1,000 outbound emails per month.
 
 ## Key Capabilities
-- **Custom Domain Business Inbox**: Send and receive professional email on your organization's domain (`you@yourcompany.com`).
-- **Sender Aliases & Team Groups**: Reply seamlessly from any authorized alias or team distribution identity without switching accounts.
-- **Fast Search & Filtering**: Locate conversations instantly with keyboard shortcuts, server-backed search, labels, and automated filter rules.
-- **Security-First Access**: Supports hardware security keys (Passkeys), authenticator apps, recovery email verification, and step-up MFA checks.
+- **Custom Domain Business Inbox**: Read, compose, and organize email on your own company domain.
+- **Shared Team Mailboxes & Aliases**: Collaborate on `hello@`, `support@`, and `billing@` with role-based permissions, synced sent folders, and 25 aliases per user — no shared passwords.
+- **Productivity Built In**: Fast search, conversation threading, scheduled send, undo send delay, snooze, and custom filter rules.
+- **Passkey & 2-Step Verification**: Sign in safely with passkeys, hardware keys, or authenticator apps.
 
-## Ecosystem Links
-- **Marketing & Brand Home**: https://revlet.me
+## Ecosystem & Official Links
+- **Marketing & Pricing**: https://revlet.me/mail/ & https://revlet.me/pricing/
 - **Webmail Sign In**: https://mail.revlet.me/login
-- **Admin Console**: https://app.revlet.me
-- **Help & Support**: https://app.revlet.me/support
+- **Admin Console**: https://app.revlet.me/login
+- **Help & Support**: https://app.revlet.me/support (`hello@revlet.me`)
+- **Official Social Channels**:
+  - Instagram: https://www.instagram.com/revlet.me
+  - Facebook: https://www.facebook.com/revletplatform
+  - X: https://x.com/revletme
+  - LinkedIn: https://www.linkedin.com/company
