@@ -404,10 +404,29 @@ export async function POST(req: NextRequest) {
     const code = String(crypto.randomInt(100000, 999999));
     rec.secondaryOtpHash = crypto.createHash('sha256').update(`${session.userId}:${code}`).digest('hex');
     rec.secondaryOtpExpiresAt = Date.now() + 600_000;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
+
+    const { url, secret } = getMfaControlPlane();
+    if (secret) {
+      await fetch(`${url}/api/mail/v1/mfa`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${secret}`,
+        },
+        body: JSON.stringify({
+          action: 'send_email_otp',
+          orgId: session.orgId,
+          email: session.email,
+          targetEmail,
+          code,
+        }),
+      }).catch(() => {});
+    }
+
     return NextResponse.json({
       ok: true,
       sentTo: targetEmail,
-      devNotice: 'Verification code generated',
     });
   }
 
