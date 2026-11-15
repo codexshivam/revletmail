@@ -607,7 +607,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         const data = await res.json();
         if (data.ok && data.user) {
           const user: MailUserSession = data.user;
-          setCurrentUser(user);
+          setCurrentUser((prev) =>
+            prev && JSON.stringify(prev) === JSON.stringify(user) ? prev : user
+          );
 
           const userOrg: Organization = {
             id: user.orgId,
@@ -1087,7 +1089,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         (a, b) =>
           new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
       );
-  }, [emails, activeMailbox, activeMailboxAliases, activeMailboxGroups, isUnifiedInbox]);
+  }, [emails, activeMailbox, activeMailboxAliases, activeMailboxGroups, sharedMailboxes, isUnifiedInbox]);
 
   const appendStalwartLog = useCallback((log: StalwartSyncLog) => {
     setStalwartSyncLogs((prev) => [log, ...prev.slice(0, 49)]);
@@ -2454,7 +2456,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const primaryIdentity =
         sortedJmapIdentities.find((i) => i.isPrimary) || sortedJmapIdentities[0];
       const chosenIdentity =
-        sortedJmapIdentities.find((i) => i.id === defaultFromIdentityId) ||
+        sortedJmapIdentities.find(
+          (i) =>
+            i.id === defaultFromIdentityId ||
+            (defaultFromIdentityId &&
+              i.email.toLowerCase() === defaultFromIdentityId.toLowerCase())
+        ) ||
         primaryIdentity;
 
       const rawSig =
