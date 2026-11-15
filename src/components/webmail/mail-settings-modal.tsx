@@ -123,21 +123,6 @@ export function GmailSettingsModal({
   const [desktopNotifications, setDesktopNotifications] = useState(
     userSettings?.desktopNotifications ?? false
   );
-  const [vacationEnabled, setVacationEnabled] = useState(
-    userSettings?.vacationResponder?.isEnabled ?? false
-  );
-  const [vacationSubject, setVacationSubject] = useState(
-    userSettings?.vacationResponder?.subject ?? 'Out of Office'
-  );
-  const [vacationBody, setVacationBody] = useState(
-    userSettings?.vacationResponder?.body ?? ''
-  );
-  const [vacationFromDate, setVacationFromDate] = useState(
-    userSettings?.vacationResponder?.fromDate ?? ''
-  );
-  const [vacationToDate, setVacationToDate] = useState(
-    userSettings?.vacationResponder?.toDate ?? ''
-  );
 
   // Identity & Signature State
   const [selectedIdentityId, setSelectedIdentityId] = useState<string>('');
@@ -303,11 +288,6 @@ export function GmailSettingsModal({
       setNewestOnTop(userSettings.newestOnTop ?? false);
       setDesktopNotifications(userSettings.desktopNotifications ?? false);
       setBlockedSenders(userSettings.blockedSenders || []);
-      setVacationEnabled(userSettings.vacationResponder?.isEnabled ?? false);
-      setVacationSubject(userSettings.vacationResponder?.subject ?? 'Out of Office');
-      setVacationBody(userSettings.vacationResponder?.body ?? '');
-      setVacationFromDate(userSettings.vacationResponder?.fromDate ?? '');
-      setVacationToDate(userSettings.vacationResponder?.toDate ?? '');
     }
     try {
       const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
@@ -395,13 +375,6 @@ export function GmailSettingsModal({
           newestOnTop,
           desktopNotifications,
           blockedSenders,
-          vacationResponder: {
-            isEnabled: vacationEnabled,
-            subject: vacationSubject.trim() || 'Out of Office',
-            body: vacationBody,
-            fromDate: vacationFromDate || undefined,
-            toDate: vacationToDate || undefined,
-          },
         },
         true
       );
@@ -824,81 +797,6 @@ export function GmailSettingsModal({
                     />
                     <span className="font-medium text-slate-800">New mail desktop notifications</span>
                   </label>
-                </div>
-              </div>
-
-              {/* Vacation Responder */}
-              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                <div>
-                  <div className="font-semibold text-slate-900">Vacation responder:</div>
-                  <div className="text-[11px] text-slate-500">Auto-reply while you are out of office</div>
-                </div>
-                <div className="sm:col-span-2 space-y-3">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={vacationEnabled}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setVacationEnabled(checked);
-                        void updateUserSettings({
-                          vacationResponder: {
-                            isEnabled: checked,
-                            subject: vacationSubject.trim() || 'Out of Office',
-                            body: vacationBody,
-                            fromDate: vacationFromDate || undefined,
-                            toDate: vacationToDate || undefined,
-                          },
-                        });
-                      }}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                    />
-                    <span className="font-medium text-slate-800">Vacation responder on</span>
-                  </label>
-                  {vacationEnabled && (
-                    <div className="space-y-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200/80">
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <Label className="text-[11px] font-medium text-slate-600">First day (optional)</Label>
-                          <Input
-                            type="date"
-                            value={vacationFromDate}
-                            onChange={(e) => setVacationFromDate(e.target.value)}
-                            className="h-8 text-xs bg-white mt-0.5"
-                          />
-                        </div>
-                        <div>
-                          <Label className="text-[11px] font-medium text-slate-600">Last day (optional)</Label>
-                          <Input
-                            type="date"
-                            value={vacationToDate}
-                            onChange={(e) => setVacationToDate(e.target.value)}
-                            className="h-8 text-xs bg-white mt-0.5"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <Label className="text-[11px] font-medium text-slate-600">Subject</Label>
-                        <Input
-                          type="text"
-                          value={vacationSubject}
-                          onChange={(e) => setVacationSubject(e.target.value)}
-                          placeholder="Out of Office"
-                          className="h-8 text-xs bg-white mt-0.5"
-                        />
-                      </div>
-                      <div>
-                        <Label className="text-[11px] font-medium text-slate-600">Message</Label>
-                        <Textarea
-                          value={vacationBody}
-                          onChange={(e) => setVacationBody(e.target.value)}
-                          placeholder="I am currently away from the office with limited access to email..."
-                          rows={3}
-                          className="text-xs bg-white mt-0.5"
-                        />
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>
