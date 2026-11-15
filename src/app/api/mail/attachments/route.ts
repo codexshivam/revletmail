@@ -5,6 +5,7 @@ import {
   getJmapSessionMetadata,
   getStalwartConfig,
   resolveStalwartAccountId,
+  stalwartFetch,
 } from '@/lib/mail-server-client';
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
     const buffer = Buffer.from(await file.arrayBuffer());
     const contentType = file.type || 'application/octet-stream';
 
-    const res = await fetch(uploadUrl, {
+    const res = await stalwartFetch(uploadUrl, {
       method: 'POST',
       headers: {
         Authorization: authHeader,
@@ -141,10 +142,9 @@ export async function GET(req: NextRequest) {
       { accountId, blobId, name, type }
     );
 
-    const res = await fetch(downloadUrl, {
+    const res = await stalwartFetch(downloadUrl, {
       method: 'GET',
       headers: { Authorization: authHeader },
-      cache: 'no-store',
     });
 
     if (!res.ok) {
