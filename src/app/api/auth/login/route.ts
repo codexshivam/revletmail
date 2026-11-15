@@ -66,6 +66,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const mfaEnabled = Boolean(data.mfa?.enabled);
+    const enrolledMethods: string[] = Array.isArray(data.mfa?.methods) ? data.mfa.methods : [];
+    const enforceMfa = Boolean(data.organization?.enforceMfa);
+    const mfaPending = mfaEnabled || enforceMfa;
+
     const sessionPayload: Omit<MailUserSession, 'exp'> = {
       userId: data.mailbox.id,
       email: data.mailbox.primaryEmail,
@@ -80,6 +85,10 @@ export async function POST(req: NextRequest) {
       sharedMailboxes: Array.isArray(data.mailbox.sharedMailboxes) ? data.mailbox.sharedMailboxes : [],
       orgUnitPath: data.mailbox.orgUnitPath || '/',
       isCatchAllTarget: Boolean(data.mailbox.isCatchAllTarget),
+      mfaPending,
+      mfaVerified: !mfaPending,
+      enforceMfa,
+      enrolledMethods,
       identities: Array.isArray(data.mailbox.identities) ? data.mailbox.identities : [],
     };
 
@@ -91,11 +100,14 @@ export async function POST(req: NextRequest) {
       actorEmail: sessionPayload.email,
       action: 'MAIL_USER_LOGIN',
       target: sessionPayload.email,
-      metadata: { role: sessionPayload.role },
+      metadata: { role: sessionPayload.role, mfaPending },
     }).catch(() => {});
 
     const response = NextResponse.json({
       ok: true,
+      mfaRequired: mfaPending,
+      mfaEnforceSetup: enforceMfa && !mfaEnabled,
+      enrolledMethods,
       user: sessionPayload,
     });
 
