@@ -5,6 +5,7 @@ import {
   getJmapSessionMetadata,
   getStalwartConfig,
   resolveStalwartAccountId,
+  stalwartFetch,
 } from '@/lib/mail-server-client';
 
 export async function GET(req: NextRequest) {
@@ -44,10 +45,9 @@ export async function GET(req: NextRequest) {
       { accountId, blobId, name: filename, type: 'message/rfc822' }
     );
 
-    const res = await fetch(downloadUrl, {
+    const res = await stalwartFetch(downloadUrl, {
       method: 'GET',
       headers: { Authorization: authHeader },
-      cache: 'no-store',
     });
 
     if (!res.ok) {
