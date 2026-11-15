@@ -155,6 +155,8 @@ export interface JmapAttachment {
   name: string;
   type: string;
   size: number; // bytes
+  cid?: string;
+  disposition?: 'attachment' | 'inline';
   r2Sha256?: string; // Content-addressable SHA-256 hash in Cloudflare R2
 }
 
@@ -197,13 +199,37 @@ export interface VisualSieveRule {
   is_active: boolean;
 }
 
+export interface UserMailSettings {
+  pageSize: number;
+  undoSendSeconds: number;
+  defaultReplyMode: 'reply' | 'reply_all';
+  keyboardShortcuts: boolean;
+  conversationView: boolean;
+  newestOnTop: boolean;
+  readingPaneLayout: 'right' | 'bottom' | 'off';
+  theme: 'light' | 'dark';
+  desktopNotifications: boolean;
+  trustedSenders: string[];
+  blockedSenders: string[];
+  vacationResponder: {
+    isEnabled: boolean;
+    subject: string;
+    body: string;
+    fromDate?: string;
+    toDate?: string;
+  };
+}
+
 // JMAP Email Message Object
 export interface JmapEmail {
   id: string;
+  blobId?: string;
   threadId: string;
   mailboxId: string; // Owner mailbox ID
   orgId: string;
   folder: JmapFolderRole;
+  category?: 'primary' | 'updates' | 'promotions';
+  listUnsubscribe?: string;
   from: JmapEmailAddress;
   to: JmapEmailAddress[];
   cc?: JmapEmailAddress[];

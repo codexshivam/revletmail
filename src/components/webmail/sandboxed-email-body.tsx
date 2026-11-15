@@ -3,12 +3,18 @@
 import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { inspectRemoteImages } from '@/lib/email-parsers';
 import { Button } from '@/components/ui/button';
-import { ShieldAlert, Image as ImageIcon, MoreHorizontal } from 'lucide-react';
+import { ShieldAlert, Image as ImageIcon, MoreHorizontal, CheckCircle2 } from 'lucide-react';
+import { JmapAttachment } from '@/types/schema';
 
 interface SandboxedEmailBodyProps {
   html: string;
   text?: string;
   compact?: boolean;
+  attachments?: JmapAttachment[];
+  senderEmail?: string;
+  isTrustedSender?: boolean;
+  onTrustSender?: (email: string) => void;
+  darkMode?: boolean;
 }
 
 function escapeHtml(value: string): string {
@@ -76,11 +82,26 @@ function splitQuotedContent(
   return { mainHtml: trimmedHtml, quotedHtml: '' };
 }
 
-export function SandboxedEmailBody({ html, text, compact = false }: SandboxedEmailBodyProps) {
-  const [allowRemoteImages, setAllowRemoteImages] = useState(false);
+export function SandboxedEmailBody({
+  html,
+  text,
+  compact = false,
+  attachments = [],
+  senderEmail,
+  isTrustedSender = false,
+  onTrustSender,
+  darkMode = false,
+}: SandboxedEmailBodyProps) {
+  const [allowRemoteImages, setAllowRemoteImages] = useState(isTrustedSender);
   const [showTrimmedContent, setShowTrimmedContent] = useState(false);
   const [iframeHeight, setIframeHeight] = useState<number>(compact ? 120 : 200);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    if (isTrustedSender) {
+      setAllowRemoteImages(true);
+    }
+  }, [isTrustedSender]);
 
   const { mainHtml, quotedHtml } = useMemo(
     () => splitQuotedContent(html, text),
@@ -88,10 +109,24 @@ export function SandboxedEmailBody({ html, text, compact = false }: SandboxedEma
   );
 
   const combinedSourceHtml = useMemo(() => {
-    if (!quotedHtml) return mainHtml;
-    if (!showTrimmedContent) return mainHtml;
-    return `${mainHtml}<div style="margin-top: 14px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">${quotedHtml}</div>`;
-  }, [mainHtml, quotedHtml, showTrimmedContent]);
+    let raw = quotedHtml && showTrimmedContent
+      ? `${mainHtml}<div style="margin-top: 14px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">${quotedHtml}</div>`
+      : mainHtml;
+
+    // Resolve cid: inline MIME images to authenticated blob download URLs
+    if (raw && attachments.length > 0 && /cid:/i.test(raw)) {
+      raw = raw.replace(/src=(["'])cid:([^"']+)\1/gi, (full, quote, cidRaw) => {
+        const cleanCid = cidRaw.replace(/^<|>$/g, '').toLowerCase();
+        const match = attachments.find(
+          (att) => att.cid && att.cid.replace(/^<|>$/g, '').toLowerCase() === cleanCid
+        );
+        if (!match) return full;
+        const url = `/api/mail/attachments?blobId=${encodeURIComponent(match.blobId)}&name=${encodeURIComponent(match.name)}&type=${encodeURIComponent(match.type)}&inline=1`;
+        return `src=${quote}${url}${quote}`;
+      });
+    }
+    return raw;
+  }, [mainHtml, quotedHtml, showTrimmedContent, attachments]);
 
   const { hasRemoteImages, blockedHtml } = useMemo(() => {
     return inspectRemoteImages(combinedSourceHtml);
@@ -115,7 +150,7 @@ export function SandboxedEmailBody({ html, text, compact = false }: SandboxedEma
       html, body {
         margin: 0;
         padding: 0;
-        background: #ffffff;
+        background: ${darkMode ? '#0f172a' : '#ffffff'};
         overflow-x: hidden;
       }
       body {
@@ -123,12 +158,12 @@ export function SandboxedEmailBody({ html, text, compact = false }: SandboxedEma
         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
         line-height: 1.6;
-        color: #0f172a;
+        color: ${darkMode ? '#e2e8f0' : '#0f172a'};
         word-break: break-word;
         overflow-wrap: break-word;
       }
       a {
-        color: #2563eb;
+        color: ${darkMode ? '#60a5fa' : '#2563eb'};
         text-decoration: underline;
       }
       img {
@@ -167,7 +202,7 @@ export function SandboxedEmailBody({ html, text, compact = false }: SandboxedEma
           doc.body.scrollHeight || 0,
           64
         );
-        setIframeHeight(Math.min(nextHeight + 8, 2400));
+        setIframeHeight(Math.min(nextHeight + 8, 8000));
       }
     } catch {
       // Fallback if cross-origin
@@ -182,22 +217,38 @@ export function SandboxedEmailBody({ html, text, compact = false }: SandboxedEma
   return (
     <div className="w-full flex flex-col space-y-2.5">
       {hasRemoteImages && !allowRemoteImages && (
-        <div className="flex items-center justify-between px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 text-xs">
           <div className="flex items-center space-x-2">
             <ShieldAlert className="w-4 h-4 text-blue-600 shrink-0" />
             <span>
               Remote images are blocked to protect your privacy and prevent tracking pixels.
             </span>
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setAllowRemoteImages(true)}
-            className="h-7 text-xs bg-white hover:bg-slate-100 border-slate-300 text-slate-900 ml-3 shrink-0"
-          >
-            <ImageIcon className="w-3.5 h-3.5 mr-1 text-blue-600" />
-            Load images
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setAllowRemoteImages(true)}
+              className="h-7 text-xs bg-white hover:bg-slate-100 border-slate-300 text-slate-900"
+            >
+              <ImageIcon className="w-3.5 h-3.5 mr-1 text-blue-600" />
+              Load images
+            </Button>
+            {senderEmail && onTrustSender && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setAllowRemoteImages(true);
+                  onTrustSender(senderEmail);
+                }}
+                className="h-7 text-xs bg-white hover:bg-slate-100 border-slate-300 text-slate-900"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                Always trust sender
+              </Button>
+            )}
+          </div>
         </div>
       )}
 

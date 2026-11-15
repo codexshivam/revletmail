@@ -102,6 +102,17 @@ export async function POST(req: NextRequest) {
             bodyText
           )}</div>`;
 
+    const draftAttachments = Array.isArray(body.attachments)
+      ? body.attachments
+          .filter((a: any) => a && typeof a.blobId === 'string' && a.blobId.trim())
+          .map((a: any) => ({
+            blobId: a.blobId.trim(),
+            type: typeof a.type === 'string' && a.type ? a.type : 'application/octet-stream',
+            name: typeof a.name === 'string' && a.name ? a.name : 'attachment',
+            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
+          }))
+      : [];
+
     const draftData = {
       mailboxIds: { [draftsMailboxId]: true },
       keywords: { $seen: true, $draft: true },
@@ -116,6 +127,7 @@ export async function POST(req: NextRequest) {
       },
       textBody: [{ partId: 'text', type: 'text/plain' }],
       htmlBody: [{ partId: 'html', type: 'text/html' }],
+      ...(draftAttachments.length > 0 ? { attachments: draftAttachments } : {}),
     };
 
     if (body.draftId && typeof body.draftId === 'string' && body.draftId.trim()) {

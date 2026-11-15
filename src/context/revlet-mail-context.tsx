@@ -17,9 +17,7 @@ import {
   PurgeExecutionReport,
   RetentionPolicy,
   StalwartSyncLog,
-  StalwartContact,
-  StalwartCalendar,
-  StalwartCalendarEvent,
+  UserMailSettings,
 } from '@/types/schema';
 import {
   INITIAL_DELIVERY_LOGS,
@@ -31,9 +29,6 @@ import {
   INITIAL_ORGANIZATIONS,
   INITIAL_PURGE_REPORTS,
   INITIAL_STALWART_SYNC_LOGS,
-  INITIAL_CONTACTS,
-  INITIAL_CALENDARS,
-  INITIAL_CALENDAR_EVENTS,
 } from '@/lib/seed-data';
 import { StalwartAdminService } from '@/services/stalwart-admin';
 import { AwsSesDnsService } from '@/services/aws-ses-dns';
@@ -52,6 +47,7 @@ interface ComposePrefill {
   bcc: string[];
   subject: string;
   bodyText: string;
+  bodyHtml?: string;
   quotedText?: string;
   replyToMessageId?: string;
   replyThreadId?: string | null;
@@ -157,6 +153,13 @@ interface RevletMailContextValue {
   emails: JmapEmail[];
   activeMailboxEmails: JmapEmail[];
   isEmailsLoading: boolean;
+  emailTotal: number;
+  hasMoreEmails: boolean;
+  isLoadingMore: boolean;
+  loadMoreEmails: () => Promise<void>;
+  serverSearchEmails: (query: string) => Promise<void>;
+  userSettings: UserMailSettings;
+  updateUserSettings: (updates: Partial<UserMailSettings>, persistServer?: boolean) => Promise<void>;
   refreshMailbox: () => Promise<void>;
   isUnifiedInbox: boolean;
   setIsUnifiedInbox: (val: boolean) => void;
@@ -178,12 +181,14 @@ interface RevletMailContextValue {
     bcc?: string[];
     subject: string;
     bodyText: string;
+    bodyHtml?: string;
     quotedText?: string;
     inReplyTo?: string[];
     references?: string[];
     threadId?: string | null;
     attachments?: JmapAttachment[];
     draftId?: string | null;
+    requestReadReceipt?: boolean;
   }) => Promise<{ ok: boolean; smtpMessage: string }>;
   simulateInboundEmail: (input: {
     fromName: string;
@@ -206,38 +211,13 @@ interface RevletMailContextValue {
     bcc?: string[];
     subject: string;
     bodyText: string;
+    bodyHtml?: string;
+    attachments?: JmapAttachment[];
     fromIdentityId?: string;
   }) => Promise<{ ok: boolean; draftId?: string }>;
   discardDraft: (draftId: string) => Promise<{ ok: boolean }>;
   closeCompose: () => void;
   updateComposeState: (updates: Partial<ComposePrefill>) => void;
-
-  // Stalwart Contacts (JSContact / CardDAV)
-  contacts: StalwartContact[];
-  addContact: (
-    contact: Omit<StalwartContact, 'id' | 'createdAt' | 'updatedAt'>
-  ) => StalwartContact;
-  updateContact: (id: string, updates: Partial<StalwartContact>) => void;
-  deleteContact: (id: string) => void;
-  autoCollectContact: (email: string, name?: string) => void;
-
-  // Stalwart Calendars & Events (JSCalendar / CalDAV)
-  calendars: StalwartCalendar[];
-  toggleCalendarVisibility: (calId: string) => void;
-  calendarEvents: StalwartCalendarEvent[];
-  createCalendarEvent: (
-    event: Omit<StalwartCalendarEvent, 'id' | 'uid' | 'createdAt' | 'updatedAt'>
-  ) => StalwartCalendarEvent;
-  updateCalendarEvent: (
-    id: string,
-    updates: Partial<StalwartCalendarEvent>
-  ) => void;
-  deleteCalendarEvent: (id: string) => void;
-  rsvpCalendarEvent: (
-    eventId: string,
-    userEmail: string,
-    status: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE'
-  ) => void;
 
   // 21-Day Ephemeral Purge & AWS SES Health Logs
   stalwartSyncLogs: StalwartSyncLog[];
@@ -266,9 +246,24 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [groupAliases, setGroupAliases] = useState<GroupAlias[]>(INITIAL_GROUP_ALIASES);
   const [emails, setEmails] = useState<JmapEmail[]>(INITIAL_JMAP_EMAILS);
   const [isEmailsLoading, setIsEmailsLoading] = useState(true);
-  const [contacts, setContacts] = useState<StalwartContact[]>(INITIAL_CONTACTS);
-  const [calendars, setCalendars] = useState<StalwartCalendar[]>(INITIAL_CALENDARS);
-  const [calendarEvents, setCalendarEvents] = useState<StalwartCalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
+  const [emailTotal, setEmailTotal] = useState(0);
+  const [hasMoreEmails, setHasMoreEmails] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [userSettings, setUserSettings] = useState<UserMailSettings>({
+    pageSize: 50,
+    undoSendSeconds: 10,
+    defaultReplyMode: 'reply',
+    keyboardShortcuts: true,
+    conversationView: true,
+    newestOnTop: false,
+    readingPaneLayout: 'right',
+    theme: 'light',
+    desktopNotifications: false,
+    trustedSenders: [],
+    blockedSenders: [],
+    vacationResponder: { isEnabled: false, subject: 'Out of Office', body: '' },
+  });
+  const knownEmailIdsRef = React.useRef<Set<string>>(new Set());
   const [isUnifiedInbox, setIsUnifiedInbox] = useState(false);
   const [stalwartSyncLogs, setStalwartSyncLogs] = useState<StalwartSyncLog[]>(
     INITIAL_STALWART_SYNC_LOGS
@@ -403,14 +398,121 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           });
 
         setEmails(mergedLive);
+        if (typeof data.total === 'number') setEmailTotal(data.total);
+        setHasMoreEmails(Boolean(data.hasMore));
+
+        // Cache recent emails for offline read mode
+        try {
+          localStorage.setItem('revletmail_offline_emails_v1', JSON.stringify(mergedLive.slice(0, 100)));
+        } catch {}
+
+        // Trigger Desktop Web Notification for newly arrived unread inbox mail
+        if (knownEmailIdsRef.current.size > 0 && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          const newUnread = mergedLive.filter(
+            (m) => m.folder === 'inbox' && m.isUnread && !knownEmailIdsRef.current.has(m.id)
+          );
+          if (newUnread.length > 0) {
+            const first = newUnread[0];
+            try {
+              new Notification(first.from.name || first.from.email, {
+                body: first.subject || '(No Subject)',
+                icon: '/favicon.svg',
+              });
+            } catch {}
+          }
+        }
+        mergedLive.forEach((m) => knownEmailIdsRef.current.add(m.id));
       }
     } catch (err) {
       console.warn('[RevletMailContext] Failed to fetch live emails:', err);
+      // Offline fallback from localStorage cache
+      try {
+        const cached = localStorage.getItem('revletmail_offline_emails_v1');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setEmails(parsed);
+          }
+        }
+      } catch {}
     } finally {
       isFetchingEmailsRef.current = false;
       setIsEmailsLoading(false);
     }
   }, []);
+
+  const loadMoreEmails = useCallback(async () => {
+    if (isLoadingMore || !hasMoreEmails) return;
+    setIsLoadingMore(true);
+    try {
+      const position = emails.length;
+      const res = await fetch(`/api/mail/emails?position=${position}&limit=100`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.emails)) {
+        setEmails((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          const extra = data.emails.filter((e: JmapEmail) => !seen.has(e.id));
+          return [...prev, ...extra];
+        });
+        if (typeof data.total === 'number') setEmailTotal(data.total);
+        setHasMoreEmails(Boolean(data.hasMore));
+      }
+    } catch (err) {
+      console.warn('[RevletMailContext] loadMoreEmails error:', err);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }, [emails.length, hasMoreEmails, isLoadingMore]);
+
+  const serverSearchEmails = useCallback(async (query: string) => {
+    const clean = query.trim();
+    if (!clean) {
+      await fetchLiveEmails();
+      return;
+    }
+    try {
+      const res = await fetch(`/api/mail/emails?q=${encodeURIComponent(clean)}&limit=100`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.emails)) {
+        setEmails((prev) => {
+          const byId = new Map(prev.map((e) => [e.id, e]));
+          for (const item of data.emails as JmapEmail[]) {
+            byId.set(item.id, item);
+          }
+          return Array.from(byId.values()).sort(
+            (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+          );
+        });
+      }
+    } catch (err) {
+      console.warn('[RevletMailContext] serverSearchEmails error:', err);
+    }
+  }, [fetchLiveEmails]);
+
+  const updateUserSettings = useCallback(
+    async (updates: Partial<UserMailSettings>, persistServer = true) => {
+      setUserSettings((prev) => {
+        const next: UserMailSettings = {
+          ...prev,
+          ...updates,
+          vacationResponder: updates.vacationResponder
+            ? { ...prev.vacationResponder, ...updates.vacationResponder }
+            : prev.vacationResponder,
+        };
+        if (persistServer && currentUser) {
+          fetch('/api/mail/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settings: next }),
+          }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [currentUser]
+  );
 
   const syncAuthAndDirectory = useCallback(async () => {
     try {
@@ -547,15 +649,34 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
   }, [fetchLiveEmails, syncAuthAndDirectory]);
 
-  // Poll for live incoming emails and directory updates
+  // Real-time SSE push via /api/mail/events + fallback sync
   useEffect(() => {
     if (!currentUser) return;
     fetchLiveEmails();
+
+    // Load server-synced settings
+    fetch('/api/mail/settings', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.ok && data.settings) {
+          setUserSettings(data.settings);
+        }
+      })
+      .catch(() => {});
+
+    let eventSource: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      eventSource = new EventSource('/api/mail/events');
+      eventSource.addEventListener('mail-update', () => {
+        fetchLiveEmails();
+      });
+    }
+
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchLiveEmails();
       syncAuthAndDirectory();
-    }, 5000);
+    }, 30000);
     const syncNow = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchLiveEmails();
@@ -565,6 +686,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     window.addEventListener('online', syncNow);
     document.addEventListener('visibilitychange', syncNow);
     return () => {
+      if (eventSource) eventSource.close();
       clearInterval(interval);
       window.removeEventListener('focus', syncNow);
       window.removeEventListener('online', syncNow);
@@ -1666,137 +1788,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [emails, fetchLiveEmails, permanentlyDeleteEmails]
   );
 
-  // Stalwart Contacts (JSContact / CardDAV) Handlers
-  const addContact = useCallback(
-    (contact: Omit<StalwartContact, 'id' | 'createdAt' | 'updatedAt'>) => {
-      const now = new Date().toISOString();
-      const newContact: StalwartContact = {
-        ...contact,
-        id: `cnt-${Date.now().toString(36)}`,
-        createdAt: now,
-        updatedAt: now,
-      };
-      setContacts((prev) => [newContact, ...prev]);
-      return newContact;
-    },
-    []
-  );
-
-  const updateContact = useCallback((id: string, updates: Partial<StalwartContact>) => {
-    setContacts((prev) =>
-      prev.map((c) =>
-        c.id === id ? { ...c, ...updates, updatedAt: new Date().toISOString() } : c
-      )
-    );
-  }, []);
-
-  const deleteContact = useCallback((id: string) => {
-    setContacts((prev) => prev.filter((c) => c.id !== id));
-  }, []);
-
-  const autoCollectContact = useCallback((email: string, name?: string) => {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) return;
-    setContacts((prev) => {
-      const exists = prev.some((c) =>
-        c.emails.some((e) => e.value.toLowerCase() === cleanEmail)
-      );
-      if (exists) return prev;
-
-      const fallbackName =
-        name ||
-        cleanEmail
-          .split('@')[0]
-          .replace(/[._-]/g, ' ')
-          .replace(/\b\w/g, (l) => l.toUpperCase());
-
-      const newContact: StalwartContact = {
-        id: `cnt-collected-${Date.now().toString(36)}`,
-        name: { full: fallbackName },
-        emails: [{ type: 'other', value: cleanEmail, isPrimary: true }],
-        addressBook: 'collected',
-        notes: 'Automatically added to Collected Contacts via outbound reply.',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      return [...prev, newContact];
-    });
-  }, []);
-
-  // Stalwart Calendar & Event (JSCalendar / CalDAV) Handlers
-  const toggleCalendarVisibility = useCallback((calId: string) => {
-    setCalendars((prev) =>
-      prev.map((c) => (c.id === calId ? { ...c, isVisible: !c.isVisible } : c))
-    );
-  }, []);
-
-  const createCalendarEvent = useCallback(
-    (event: Omit<StalwartCalendarEvent, 'id' | 'uid' | 'createdAt' | 'updatedAt'>) => {
-      const now = new Date().toISOString();
-      const newEvent: StalwartCalendarEvent = {
-        ...event,
-        id: `evt-${Date.now().toString(36)}`,
-        uid: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        createdAt: now,
-        updatedAt: now,
-      };
-      setCalendarEvents((prev) => [...prev, newEvent]);
-      return newEvent;
-    },
-    []
-  );
-
-  const updateCalendarEvent = useCallback(
-    (id: string, updates: Partial<StalwartCalendarEvent>) => {
-      setCalendarEvents((prev) =>
-        prev.map((e) =>
-          e.id === id ? { ...e, ...updates, updatedAt: new Date().toISOString() } : e
-        )
-      );
-    },
-    []
-  );
-
-  const deleteCalendarEvent = useCallback((id: string) => {
-    setCalendarEvents((prev) => prev.filter((e) => e.id !== id));
-  }, []);
-
-  const rsvpCalendarEvent = useCallback(
-    (
-      eventId: string,
-      userEmail: string,
-      status: 'ACCEPTED' | 'DECLINED' | 'TENTATIVE'
-    ) => {
-      setCalendarEvents((prev) =>
-        prev.map((e) => {
-          if (e.id !== eventId) return e;
-          const updatedParts = e.participants.map((p) =>
-            p.email.toLowerCase() === userEmail.toLowerCase()
-              ? { ...p, status }
-              : p
-          );
-          const userInList = updatedParts.some(
-            (p) => p.email.toLowerCase() === userEmail.toLowerCase()
-          );
-          if (!userInList) {
-            updatedParts.push({
-              name: currentUser?.displayName || activeMailbox.display_name,
-              email: userEmail,
-              status,
-              role: 'req-participant',
-            });
-          }
-          return {
-            ...e,
-            participants: updatedParts,
-            updatedAt: new Date().toISOString(),
-          };
-        })
-      );
-    },
-    [currentUser, activeMailbox]
-  );
-
   // Outbound Email Submission via Quota & Alias Verification Proxy + Stalwart JMAP Submission
   const sendOutboundEmail = useCallback(
     async (input: {
@@ -1806,12 +1797,14 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       bcc?: string[];
       subject: string;
       bodyText: string;
+      bodyHtml?: string;
       quotedText?: string;
       inReplyTo?: string[];
       references?: string[];
       threadId?: string | null;
       attachments?: JmapAttachment[];
       draftId?: string | null;
+      requestReadReceipt?: boolean;
     }): Promise<{ ok: boolean; smtpMessage: string }> => {
       const selectedIdentity =
         sortedJmapIdentities.find((id) => id.id === input.fromIdentityId) ||
@@ -1867,7 +1860,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const quoteHtml = cleanQuotedText
         ? `<div class="gmail_extra" style="margin-top: 16px;"><blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 2px solid #cbd5e1; padding-left: 1ex; color: #475569; white-space: pre-wrap;">${escapeHtmlLocal(cleanQuotedText)}</blockquote></div>`
         : '';
-      const composedBodyHtml = `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0F172A; white-space: pre-wrap;">${escapeHtmlLocal(cleanBodyText)}</div>${sigHtml}${quoteHtml}`;
+      const composedBodyHtml = input.bodyHtml && input.bodyHtml.trim()
+        ? `${input.bodyHtml}${sigHtml}${quoteHtml}`
+        : `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0F172A; white-space: pre-wrap;">${escapeHtmlLocal(cleanBodyText)}</div>${sigHtml}${quoteHtml}`;
 
       let serverEmailId = `msg-sent-${Date.now()}`;
       let serverThreadId = input.threadId || `thr-sent-${Date.now()}`;
@@ -1892,6 +1887,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               bodyHtml: composedBodyHtml,
               inReplyTo: input.inReplyTo || [],
               references: input.references || [],
+              attachments: input.attachments || [],
+              requestReadReceipt: Boolean(input.requestReadReceipt),
               draftId: targetDraftId || undefined,
             }),
           });
@@ -1985,11 +1982,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         const filtered = prev.filter((e) => e.id !== newSentMessage.id);
         return [newSentMessage, ...filtered];
       });
-
-      // Auto-collect outbound recipients into Stalwart Contacts (Collected address book)
-      [...input.to, ...(input.cc || []), ...(input.bcc || [])].forEach((recip) =>
-        autoCollectContact(recip)
-      );
 
       if (currentUser) {
         fetchLiveEmails();
@@ -2531,6 +2523,8 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       bcc?: string[];
       subject: string;
       bodyText: string;
+      bodyHtml?: string;
+      attachments?: JmapAttachment[];
       fromIdentityId?: string;
     }): Promise<{ ok: boolean; draftId?: string }> => {
       const selectedId =
@@ -2550,6 +2544,8 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             bcc: draft.bcc || [],
             subject: draft.subject,
             bodyText: draft.bodyText,
+            bodyHtml: draft.bodyHtml,
+            attachments: draft.attachments || [],
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -2760,21 +2756,16 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       emails,
       activeMailboxEmails,
       isEmailsLoading,
+      emailTotal,
+      hasMoreEmails,
+      isLoadingMore,
+      loadMoreEmails,
+      serverSearchEmails,
+      userSettings,
+      updateUserSettings,
       refreshMailbox,
       isUnifiedInbox,
       setIsUnifiedInbox,
-      contacts,
-      addContact,
-      updateContact,
-      deleteContact,
-      autoCollectContact,
-      calendars,
-      toggleCalendarVisibility,
-      calendarEvents,
-      createCalendarEvent,
-      updateCalendarEvent,
-      deleteCalendarEvent,
-      rsvpCalendarEvent,
       toggleEmailStar,
       toggleEmailRead,
       moveEmailToFolder,
@@ -2838,21 +2829,16 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       emails,
       activeMailboxEmails,
       isEmailsLoading,
+      emailTotal,
+      hasMoreEmails,
+      isLoadingMore,
+      loadMoreEmails,
+      serverSearchEmails,
+      userSettings,
+      updateUserSettings,
       refreshMailbox,
       isUnifiedInbox,
       setIsUnifiedInbox,
-      contacts,
-      addContact,
-      updateContact,
-      deleteContact,
-      autoCollectContact,
-      calendars,
-      toggleCalendarVisibility,
-      calendarEvents,
-      createCalendarEvent,
-      updateCalendarEvent,
-      deleteCalendarEvent,
-      rsvpCalendarEvent,
       toggleEmailStar,
       toggleEmailRead,
       moveEmailToFolder,

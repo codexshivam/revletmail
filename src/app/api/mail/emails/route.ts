@@ -30,8 +30,13 @@ export async function GET(req: NextRequest) {
   try {
     const accountId = await resolveStalwartAccountId(session.email);
     if (!accountId) {
-      return NextResponse.json({ ok: true, emails: [] });
+      return NextResponse.json({ ok: true, emails: [], total: 0, position: 0, hasMore: false });
     }
+
+    const url = new URL(req.url);
+    const position = Math.max(0, Number.parseInt(url.searchParams.get('position') || '0', 10) || 0);
+    const limit = Math.min(250, Math.max(10, Number.parseInt(url.searchParams.get('limit') || '250', 10) || 250));
+    const q = (url.searchParams.get('q') || '').trim();
 
     // Single JMAP batch: Mailbox/get, Email/query (sorted desc), Email/get
     const responses = await callStalwartJmap([
@@ -40,8 +45,11 @@ export async function GET(req: NextRequest) {
         'Email/query',
         {
           accountId,
+          ...(q ? { filter: { text: q } } : {}),
           sort: [{ property: 'receivedAt', isAscending: false }],
-          limit: 250,
+          position,
+          limit,
+          calculateTotal: true,
         },
         'q',
       ],
@@ -58,9 +66,11 @@ export async function GET(req: NextRequest) {
     ]);
 
     const mbResponse = responses.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb');
+    const qResponse = responses.find((r: any) => r[0] === 'Email/query' && r[2] === 'q');
     const getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g');
 
     const mailboxes: any[] = mbResponse?.[1]?.list || [];
+    const totalCount: number = typeof qResponse?.[1]?.total === 'number' ? qResponse[1].total : 0;
     const rawEmails: any[] = getResponse?.[1]?.list || [];
 
     // Map mailboxId to JmapFolderRole
@@ -161,12 +171,43 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      const parsedAttachments = Array.isArray(e.attachments)
+        ? e.attachments
+            .filter((att: any) => att && att.blobId)
+            .map((att: any) => ({
+              blobId: String(att.blobId),
+              name: String(att.name || 'attachment'),
+              type: String(att.type || 'application/octet-stream'),
+              size: Number(att.size || 0),
+              ...(att.cid ? { cid: String(att.cid) } : {}),
+              disposition: att.disposition === 'inline' ? 'inline' : 'attachment',
+            }))
+        : [];
+
+      const rawHeaders = Array.isArray(e.headers) ? e.headers : [];
+      const listUnsubHeader = rawHeaders.find(
+        (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
+      );
+      const listUnsubscribe = listUnsubHeader?.value ? String(listUnsubHeader.value) : undefined;
+      const lowerSubj = String(e.subject || '').toLowerCase();
+      const lowerFrom = String(fromAddress.email || '').toLowerCase();
+      const category: JmapEmail['category'] = listUnsubscribe ||
+        /\b(sale|discount|offer|promo|newsletter|deal|unsubscribe)\b/.test(lowerSubj)
+        ? 'promotions'
+        : /\b(noreply|no-reply|notifications|billing|invoice|receipt|alerts)\b/.test(lowerFrom) ||
+          /\b(invoice|receipt|statement|verification|otp|security alert|password)\b/.test(lowerSubj)
+        ? 'updates'
+        : 'primary';
+
       return {
         id: e.id,
+        blobId: e.blobId ? String(e.blobId) : undefined,
         threadId: e.threadId || e.id,
         mailboxId: session.userId,
         orgId: session.orgId,
         folder,
+        category,
+        listUnsubscribe,
         from: fromAddress,
         to: toAddresses,
         cc: ccAddresses,
@@ -180,8 +221,8 @@ export async function GET(req: NextRequest) {
         receivedAt: e.receivedAt || new Date().toISOString(),
         isUnread: !e.keywords?.$seen,
         isFlagged: Boolean(e.keywords?.$flagged),
-        hasAttachment: Boolean(e.hasAttachment),
-        attachments: [],
+        hasAttachment: Boolean(e.hasAttachment || parsedAttachments.length > 0),
+        attachments: parsedAttachments,
         sizeBytes: e.size || 1024,
         calendarInvite: parseCalendarInvite(e.attachments, bodyText, bodyHtml),
         securityDetails: parseSecurityDetails(e.headers || e['header:Authentication-Results:asRaw']),
@@ -195,9 +236,13 @@ export async function GET(req: NextRequest) {
       };
     });
 
+    const effectiveTotal = totalCount > 0 ? totalCount : liveEmails.length;
     return NextResponse.json({
       ok: true,
       emails: liveEmails,
+      total: effectiveTotal,
+      position,
+      hasMore: position + liveEmails.length < totalCount,
     });
   } catch (err: any) {
     console.error('[GET /api/mail/emails] Error:', err);
@@ -645,6 +690,20 @@ export async function POST(req: NextRequest) {
           .map((v: string) => v.trim().replace(/^<|>$/g, ''))
       : [];
 
+    const validAttachments = Array.isArray(body.attachments)
+      ? body.attachments
+          .filter((a: any) => a && typeof a.blobId === 'string' && a.blobId.trim())
+          .map((a: any) => ({
+            blobId: a.blobId.trim(),
+            type: typeof a.type === 'string' && a.type ? a.type : 'application/octet-stream',
+            name: typeof a.name === 'string' && a.name ? a.name : 'attachment',
+            ...(a.cid ? { cid: String(a.cid) } : {}),
+            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
+          }))
+      : [];
+
+    const requestReadReceipt = Boolean(body.requestReadReceipt);
+
     // 3. Create the message in Sent Items and submit via JMAP EmailSubmission/set
     const submitResponses = await callStalwartJmap([
       [
@@ -661,6 +720,7 @@ export async function POST(req: NextRequest) {
               ...(bccObjs ? { bcc: bccObjs } : {}),
               ...(inReplyTo.length > 0 ? { inReplyTo } : {}),
               ...(references.length > 0 ? { references } : {}),
+              ...(requestReadReceipt ? { 'header:Disposition-Notification-To': senderEmail } : {}),
               subject: finalSubject,
               bodyValues: {
                 text: { value: finalText },
@@ -668,6 +728,7 @@ export async function POST(req: NextRequest) {
               },
               textBody: [{ partId: 'text', type: 'text/plain' }],
               htmlBody: [{ partId: 'html', type: 'text/html' }],
+              ...(validAttachments.length > 0 ? { attachments: validAttachments } : {}),
             },
           },
         },

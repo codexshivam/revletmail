@@ -143,10 +143,18 @@ export function JmapWebmailClient({
     updateComposeState,
     isEmailsLoading,
     refreshMailbox,
+    hasMoreEmails,
+    isLoadingMore,
+    loadMoreEmails,
+    serverSearchEmails,
+    userSettings,
+    updateUserSettings,
   } = useRevletMail();
   const { toast } = useToast();
 
   const [activeFolder, setActiveFolder] = useState<JmapFolderRole>('inbox');
+  const [activeInboxCategory, setActiveInboxCategory] = useState<'all' | 'primary' | 'updates' | 'promotions'>('all');
+  const [dragOverFolder, setDragOverFolder] = useState<JmapFolderRole | null>(null);
   const [selectedAliasFilter, setSelectedAliasFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
@@ -155,6 +163,39 @@ export function JmapWebmailClient({
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // URL Deep-Linking (?folder=, ?q=, ?id=)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const urlFolder = params.get('folder') as JmapFolderRole | null;
+    const urlQuery = params.get('q');
+    const urlId = params.get('id');
+    const validFolders: JmapFolderRole[] = ['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'archive', 'spam', 'trash'];
+    if (urlFolder && validFolders.includes(urlFolder)) {
+      setActiveFolder(urlFolder);
+    }
+    if (urlQuery) {
+      setSearchQuery(urlQuery);
+    }
+    if (urlId) {
+      setSelectedEmailId(urlId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (activeFolder !== 'inbox') params.set('folder', activeFolder);
+    else params.delete('folder');
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    else params.delete('q');
+    if (selectedEmailId) params.set('id', selectedEmailId);
+    else params.delete('id');
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+    window.history.replaceState(null, '', nextUrl);
+  }, [activeFolder, searchQuery, selectedEmailId]);
 
   // Profile modal password update state
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -630,7 +671,10 @@ export function JmapWebmailClient({
 
     return activeMailboxEmails.filter((email) => {
       // 1. Blocked sender check
-      if (Array.isArray(blockedSendersList) && blockedSendersList.includes(email.from.email.toLowerCase())) {
+      const isBlocked =
+        (Array.isArray(blockedSendersList) && blockedSendersList.includes(email.from.email.toLowerCase())) ||
+        (userSettings?.blockedSenders || []).includes(email.from.email.toLowerCase());
+      if (isBlocked) {
         if (activeFolder === 'inbox' && !searchScope) return false;
       }
 
@@ -645,6 +689,12 @@ export function JmapWebmailClient({
         if (!email.isFlagged || email.folder === 'trash') return false;
       } else if (email.folder !== activeFolder) {
         return false;
+      }
+
+      // Inbox Category tab filter
+      if (activeFolder === 'inbox' && !searchScope && activeInboxCategory !== 'all') {
+        const cat = email.category || 'primary';
+        if (cat !== activeInboxCategory) return false;
       }
 
       // Alias / Group View Filter
@@ -1093,11 +1143,14 @@ export function JmapWebmailClient({
   // Messages belonging to the same thread as the currently selected email
   const activeThreadEmails = useMemo(() => {
     if (!selectedEmail) return [];
-    if (!selectedEmail.threadId) return [selectedEmail];
-    return activeMailboxEmails
+    if (userSettings?.conversationView === false || !selectedEmail.threadId) {
+      return [selectedEmail];
+    }
+    const msgs = activeMailboxEmails
       .filter((e) => e.threadId === selectedEmail.threadId)
       .sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
-  }, [activeMailboxEmails, selectedEmail]);
+    return userSettings?.newestOnTop ? [...msgs].reverse() : msgs;
+  }, [activeMailboxEmails, selectedEmail, userSettings?.conversationView, userSettings?.newestOnTop]);
 
   // Check if current message is a reply to an earlier thread message or has Re: in subject
   const isCurrentEmailReply = useMemo(() => {
@@ -1730,8 +1783,23 @@ export function JmapWebmailClient({
     toast({ title: 'Message downloaded', description: `${safeSubject}.html` });
   };
 
-  const downloadMessageAsEml = (email: JmapEmail) => {
+  const downloadMessageAsEml = async (email: JmapEmail) => {
     const safeSubject = sanitizeFilename(email.subject);
+    if (email.blobId) {
+      try {
+        const res = await fetch(
+          `/api/mail/raw?blobId=${encodeURIComponent(email.blobId)}&download=1&name=${encodeURIComponent(safeSubject)}`
+        );
+        if (res.ok) {
+          const blob = await res.blob();
+          triggerBlobDownload(blob, `${safeSubject}.eml`);
+          toast({ title: 'Original message downloaded', description: `${safeSubject}.eml` });
+          return;
+        }
+      } catch {
+        // Fallback to synthesized EML below
+      }
+    }
     const boundary = `----=_RevletMail_${Date.now()}`;
     const toHeader = formatRecipientList(email.to, email.deliveredTo);
     const ccHeader = formatRecipientList(email.cc);
@@ -1961,6 +2029,28 @@ export function JmapWebmailClient({
               <button
                 key={folder.id}
                 type="button"
+                onDragOver={(e) => {
+                  if (folder.id === 'drafts') return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverFolder !== folder.id) setDragOverFolder(folder.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverFolder === folder.id) setDragOverFolder(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverFolder(null);
+                  const droppedId = e.dataTransfer.getData('text/plain');
+                  if (!droppedId) return;
+                  if (folder.id === 'starred') {
+                    toggleEmailStar(droppedId);
+                    toast({ title: 'Message starred' });
+                  } else if (folder.id !== 'drafts') {
+                    moveEmailToFolder(droppedId, folder.id);
+                    toast({ title: `Moved to ${folder.label}` });
+                  }
+                }}
                 onClick={() => {
                   setActiveFolder(folder.id);
                   setSelectedAliasFilter(null);
@@ -1969,7 +2059,9 @@ export function JmapWebmailClient({
                 }}
                 className={cn(
                   "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
-                  isActive
+                  dragOverFolder === folder.id
+                    ? "bg-blue-50 text-blue-700 border border-blue-300 font-semibold"
+                    : isActive
                     ? "bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs"
                     : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
                 )}
@@ -2795,15 +2887,51 @@ export function JmapWebmailClient({
         </div>
 
         {/* Master-Detail Split Pane */}
-        <div className="flex-1 flex min-h-0 overflow-hidden">
+        <div
+          className={cn(
+            'flex-1 flex min-h-0 overflow-hidden',
+            userSettings?.readingPaneLayout === 'bottom' ? 'flex-col' : 'flex-row'
+          )}
+        >
           {/* Thread List Column */}
           <div
             ref={listScrollRef}
             className={cn(
-              'w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80 flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30',
-              selectedEmailId && 'hidden md:flex'
+              'flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30',
+              userSettings?.readingPaneLayout === 'bottom'
+                ? 'w-full h-1/2 border-b border-zinc-200/80'
+                : userSettings?.readingPaneLayout === 'off'
+                ? 'w-full flex-1'
+                : 'w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80',
+              selectedEmailId && (userSettings?.readingPaneLayout === 'off' ? 'hidden' : 'hidden md:flex')
             )}
           >
+            {activeFolder === 'inbox' && !searchQuery.trim() && (
+              <div className="flex items-center gap-1 px-2.5 py-1.5 border-b border-zinc-200/70 bg-white shrink-0">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'primary', label: 'Primary' },
+                    { id: 'updates', label: 'Updates' },
+                    { id: 'promotions', label: 'Promotions' },
+                  ] as const
+                ).map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setActiveInboxCategory(cat.id)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors',
+                      activeInboxCategory === cat.id
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    )}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {isEmailsLoading || isRefreshing ? (
               <div className="divide-y divide-zinc-200/60">
                 {Array.from({ length: 8 }).map((_, i) => (
@@ -2846,6 +2974,11 @@ export function JmapWebmailClient({
                 return (
                   <div
                     key={email.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('text/plain', email.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                    }}
                     onClick={() => {
                       if (email.folder === 'drafts' || activeFolder === 'drafts') {
                         openComposeDraft(email);
@@ -3094,13 +3227,41 @@ export function JmapWebmailClient({
                 );
               })
             )}
+
+            {(hasMoreEmails || searchQuery.trim()) && (
+              <div className="p-3 border-t border-zinc-200/70 bg-white flex flex-col gap-2 shrink-0">
+                {searchQuery.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => serverSearchEmails(searchQuery.trim())}
+                    className="w-full py-1.5 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 transition-colors"
+                  >
+                    Search all server mail for &ldquo;{searchQuery.trim()}&rdquo;
+                  </button>
+                )}
+                {hasMoreEmails && (
+                  <button
+                    type="button"
+                    disabled={isLoadingMore}
+                    onClick={() => loadMoreEmails()}
+                    className="w-full py-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-[11px] font-semibold text-slate-800 transition-colors"
+                  >
+                    {isLoadingMore ? 'Loading older emails...' : 'Load older emails'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Reading Pane Column */}
           <div
             className={cn(
-              'flex-1 flex flex-col min-w-0 h-full overflow-y-auto bg-white',
-              !selectedEmailId && 'hidden md:flex'
+              'flex-1 flex flex-col min-w-0 h-full overflow-y-auto',
+              userSettings?.theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-white',
+              userSettings?.readingPaneLayout === 'bottom' && 'h-1/2',
+              userSettings?.readingPaneLayout === 'off'
+                ? selectedEmailId ? 'flex' : 'hidden'
+                : !selectedEmailId && 'hidden md:flex'
             )}
           >
             {selectedEmailId && !selectedEmail && (isEmailsLoading || isRefreshing) ? (
@@ -4113,12 +4274,67 @@ export function JmapWebmailClient({
                             </div>
                           )}
 
+                          {/* Spoofing / Authentication Warning Banner */}
+                          {threadMsg.securityDetails &&
+                            (threadMsg.securityDetails.spf === 'FAIL' ||
+                              threadMsg.securityDetails.dkim === 'FAIL' ||
+                              threadMsg.securityDetails.dmarc === 'FAIL') && (
+                              <div className="mb-2 px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-900 flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2">
+                                  <AlertOctagon className="w-4 h-4 text-red-600 shrink-0" />
+                                  <span>
+                                    Warning: Sender authentication failed (
+                                    {[
+                                      threadMsg.securityDetails.spf === 'FAIL' ? 'SPF' : null,
+                                      threadMsg.securityDetails.dkim === 'FAIL' ? 'DKIM' : null,
+                                      threadMsg.securityDetails.dmarc === 'FAIL' ? 'DMARC' : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(', ')}
+                                    ). Be careful with links or attachments.
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSecurityEmail(threadMsg);
+                                    setIsSecurityModalOpen(true);
+                                  }}
+                                  className="text-[11px] font-semibold underline shrink-0 hover:text-red-700"
+                                >
+                                  Details
+                                </button>
+                              </div>
+                            )}
+
                           {/* Sandboxed Email Body with Auto-Height & Trim Toggle */}
                           <div className="pt-1">
                             <SandboxedEmailBody
                               html={threadMsg.bodyHtml}
                               text={threadMsg.bodyText}
                               compact={arr.length > 1}
+                              attachments={threadMsg.attachments}
+                              senderEmail={threadMsg.from?.email}
+                              isTrustedSender={Boolean(
+                                threadMsg.from?.email &&
+                                  userSettings?.trustedSenders?.includes(
+                                    threadMsg.from.email.toLowerCase()
+                                  )
+                              )}
+                              onTrustSender={(addr) =>
+                                updateUserSettings(
+                                  {
+                                    trustedSenders: Array.from(
+                                      new Set([
+                                        ...(userSettings?.trustedSenders || []),
+                                        addr.toLowerCase(),
+                                      ])
+                                    ),
+                                  },
+                                  true
+                                )
+                              }
+                              darkMode={userSettings?.theme === 'dark'}
                             />
                           </div>
 
@@ -4129,34 +4345,38 @@ export function JmapWebmailClient({
                                 Attachments ({threadMsg.attachments.length})
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                {threadMsg.attachments.map((att) => (
-                                  <div
-                                    key={att.blobId}
-                                    className="p-2.5 rounded border border-zinc-200 bg-zinc-50/60 flex items-center justify-between gap-2"
-                                  >
-                                    <div className="min-w-0">
-                                      <p className="text-xs font-medium text-zinc-900 truncate">
-                                        {att.name}
-                                      </p>
-                                      <p className="text-[10px] font-mono text-zinc-400 tabular-nums">
-                                        {(att.size / 1024).toFixed(0)} KB
-                                      </p>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        toast({
-                                          title: "Downloading attachment",
-                                          description: att.name,
-                                        })
-                                      }
-                                      className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded text-zinc-700 hover:bg-zinc-50 flex items-center gap-1 shrink-0 transition-colors"
+                                {threadMsg.attachments.map((att) => {
+                                  const downloadHref = att.blobId
+                                    ? `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&type=${encodeURIComponent(att.type || 'application/octet-stream')}`
+                                    : undefined;
+                                  return (
+                                    <div
+                                      key={att.blobId || att.name}
+                                      className="p-2.5 rounded border border-zinc-200 bg-zinc-50/60 flex items-center justify-between gap-2"
                                     >
-                                      <Download className="w-2.5 h-2.5" />
-                                      <span>Download</span>
-                                    </button>
-                                  </div>
-                                ))}
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-medium text-zinc-900 truncate">
+                                          {att.name}
+                                        </p>
+                                        <p className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                                          {Math.max(1, Math.round(att.size / 1024))} KB
+                                        </p>
+                                      </div>
+                                      {downloadHref ? (
+                                        <a
+                                          href={downloadHref}
+                                          download={att.name}
+                                          className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded text-zinc-700 hover:bg-zinc-50 flex items-center gap-1 shrink-0 transition-colors"
+                                        >
+                                          <Download className="w-2.5 h-2.5" />
+                                          <span>Download</span>
+                                        </a>
+                                      ) : (
+                                        <span className="text-[10px] text-zinc-400">Unavailable</span>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
                           )}
@@ -4556,6 +4776,12 @@ export function JmapWebmailClient({
         }}
         aliases={activeMailboxAliases.map((a) => a.alias_email)}
         onSelectAlias={(alias) => setSelectedAliasFilter(alias)}
+        emails={activeMailboxEmails}
+        onSelectEmail={(em) => {
+          setActiveFolder(em.folder);
+          setSelectedAliasFilter(null);
+          setSelectedEmailId(em.id);
+        }}
       />
 
       {/* Shortcuts Help Modal (?) */}

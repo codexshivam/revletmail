@@ -49,6 +49,46 @@ export async function callStalwartJmap(
   }
 }
 
+export async function getJmapSessionMetadata() {
+  const { baseUrl, authHeader } = getStalwartConfig();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`${baseUrl}/.well-known/jmap`, {
+      method: 'GET',
+      headers: { Authorization: authHeader },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`JMAP session HTTP ${res.status}`);
+    }
+    return res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function buildJmapBlobUrl(
+  template: string | undefined,
+  fallbackPath: string,
+  params: { accountId: string; blobId?: string; name?: string; type?: string }
+): string {
+  const { baseUrl } = getStalwartConfig();
+  if (template) {
+    let url = template
+      .replace('{accountId}', encodeURIComponent(params.accountId))
+      .replace('{blobId}', encodeURIComponent(params.blobId || ''))
+      .replace('{name}', encodeURIComponent(params.name || 'file'))
+      .replace('{type}', encodeURIComponent(params.type || 'application/octet-stream'));
+    if (url.startsWith('/')) {
+      url = `${baseUrl}${url}`;
+    }
+    return url;
+  }
+  return `${baseUrl}${fallbackPath}`;
+}
+
 export function matchStalwartAccountByEmail(
   accList: any[],
   domList: any[],

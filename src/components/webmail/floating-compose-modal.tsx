@@ -40,7 +40,19 @@ import {
   UploadCloud,
   Settings,
   Loader2,
+  Bold,
+  Italic,
+  Underline,
+  Strikethrough,
+  List,
+  ListOrdered,
+  Link2,
+  Quote,
+  RemoveFormatting,
+  ImagePlus,
+  CheckCheck,
 } from 'lucide-react';
+import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import { JmapAttachment } from '@/types/schema';
 import { cn } from '@/lib/utils';
 
@@ -63,6 +75,10 @@ export function FloatingComposeModal() {
   const [isExpanded, setIsExpanded] = useState(false);
   const [showCcBcc, setShowCcBcc] = useState(false);
   const [recipientInput, setRecipientInput] = useState('');
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [requestReadReceipt, setRequestReadReceipt] = useState(false);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const inlineImageInputRef = useRef<HTMLInputElement | null>(null);
   const [ccInput, setCcInput] = useState('');
   const [bccInput, setBccInput] = useState('');
   const [attachments, setAttachments] = useState<JmapAttachment[]>([]);
@@ -145,10 +161,12 @@ export function FloatingComposeModal() {
     draftId: composeState.draftId,
     subject: composeState.subject,
     bodyText: composeState.bodyText,
+    bodyHtml: composeState.bodyHtml,
     to: composeState.to,
     cc: composeState.cc,
     bcc: composeState.bcc,
     fromIdentityId: composeState.fromIdentityId,
+    attachments,
   });
 
   useEffect(() => {
@@ -156,19 +174,23 @@ export function FloatingComposeModal() {
       draftId: composeState.draftId,
       subject: composeState.subject,
       bodyText: composeState.bodyText,
+      bodyHtml: composeState.bodyHtml,
       to: composeState.to,
       cc: composeState.cc,
       bcc: composeState.bcc,
       fromIdentityId: composeState.fromIdentityId,
+      attachments,
     };
   }, [
     composeState.draftId,
     composeState.subject,
     composeState.bodyText,
+    composeState.bodyHtml,
     composeState.to,
     composeState.cc,
     composeState.bcc,
     composeState.fromIdentityId,
+    attachments,
   ]);
 
   useEffect(() => {
@@ -212,6 +234,13 @@ export function FloatingComposeModal() {
         lastSavedSigRef.current = '';
         setDraftStatus('idle');
       }
+      if (editorRef.current) {
+        if (composeState.bodyHtml && composeState.bodyHtml.trim()) {
+          editorRef.current.innerHTML = sanitizeEmailHtml(composeState.bodyHtml);
+        } else {
+          editorRef.current.innerText = composeState.bodyText || '';
+        }
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composeState.isOpen, composeState.draftId, composeState.replyToMessageId]);
@@ -245,7 +274,9 @@ export function FloatingComposeModal() {
         combinedCc.length > 0 ||
         combinedBcc.length > 0 ||
         (cur.subject && cur.subject.trim()) ||
-        (fullBody && fullBody.trim());
+        (fullBody && fullBody.trim()) ||
+        (cur.bodyHtml && cur.bodyHtml.trim()) ||
+        (cur.attachments && cur.attachments.length > 0);
 
       if (!hasContent) return;
 
@@ -255,6 +286,8 @@ export function FloatingComposeModal() {
         bcc: combinedBcc,
         subject: cur.subject.trim(),
         body: fullBody.trim(),
+        bodyHtml: (cur.bodyHtml || '').trim(),
+        attachments: (cur.attachments || []).map((a) => a.blobId || a.name),
       });
       if (!isManual && lastSavedSigRef.current === currentSig) {
         return;
@@ -271,6 +304,8 @@ export function FloatingComposeModal() {
           bcc: combinedBcc,
           subject: cur.subject,
           bodyText: fullBody,
+          bodyHtml: cur.bodyHtml,
+          attachments: cur.attachments,
         });
 
         if (res.ok && res.draftId) {
@@ -509,35 +544,109 @@ export function FloatingComposeModal() {
       .replace(/\{\{my_name\}\}/g, myName)
       .replace(/\{\{date\}\}/g, today);
 
+    const nextText = (composeState.bodyText ? composeState.bodyText + '\n\n' : '') + populated;
     updateComposeState({
-      bodyText: (composeState.bodyText ? composeState.bodyText + '\n\n' : '') + populated,
+      bodyText: nextText,
     });
+    if (editorRef.current) {
+      editorRef.current.innerText = nextText;
+      updateComposeState({ bodyHtml: sanitizeEmailHtml(editorRef.current.innerHTML) });
+    }
     toast({
       title: 'Template applied',
       description: 'Dynamic variables populated.',
     });
   };
 
-  const handleFileUpload = (files: FileList | null) => {
+  const handleFileUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const newItems: JmapAttachment[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
-      newItems.push({
-        blobId: `blob-${Date.now().toString(36)}-${i}`,
-        name: f.name,
-        type: f.type || 'application/octet-stream',
-        size: f.size,
-      });
+    setIsUploadingAttachment(true);
+    const uploaded: JmapAttachment[] = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const formData = new FormData();
+        formData.append('file', f);
+        const res = await fetch('/api/mail/attachments', {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && data.attachment) {
+          uploaded.push(data.attachment);
+        } else {
+          toast({
+            title: 'Attachment upload failed',
+            description: data.error || `Could not upload ${f.name}.`,
+            variant: 'destructive',
+          });
+        }
+      }
+      if (uploaded.length > 0) {
+        setAttachments((prev) => [...prev, ...uploaded]);
+        toast({
+          title: 'Files attached',
+          description: `Uploaded ${uploaded.length} attachment(s).`,
+        });
+      }
+    } finally {
+      setIsUploadingAttachment(false);
     }
-    setAttachments((prev) => [...prev, ...newItems]);
-    toast({
-      title: 'Files attached',
-      description: `Added ${newItems.length} attachment(s).`,
+  };
+
+  const applyFormatCommand = (command: string, value?: string) => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    document.execCommand(command, false, value);
+    const html = sanitizeEmailHtml(el.innerHTML);
+    updateComposeState({
+      bodyHtml: html,
+      bodyText: el.innerText || '',
     });
   };
 
-  const handleScheduleSend = (presetLabel: string, scheduleDate: Date) => {
+  const handleInsertInlineImage = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    if (!file.type.startsWith('image/')) return;
+    setIsUploadingAttachment(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/mail/attachments', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok && data.attachment) {
+        const att: JmapAttachment = {
+          ...data.attachment,
+          cid: `inline-${Date.now().toString(36)}@revlet.me`,
+          disposition: 'inline',
+        };
+        setAttachments((prev) => [...prev, att]);
+        const previewUrl = `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&type=${encodeURIComponent(att.type)}&inline=1`;
+        const el = editorRef.current;
+        if (el) {
+          el.focus();
+          document.execCommand(
+            'insertHTML',
+            false,
+            `<img src="${previewUrl}" alt="${att.name.replace(/"/g, '&quot;')}" style="max-width:100%;height:auto;border-radius:6px;margin:6px 0;" />`
+          );
+          updateComposeState({
+            bodyHtml: sanitizeEmailHtml(el.innerHTML),
+            bodyText: el.innerText || '',
+          });
+        }
+      }
+    } finally {
+      setIsUploadingAttachment(false);
+    }
+  };
+
+  const handleScheduleSend = async (presetLabel: string, scheduleDate: Date) => {
     const extraTo = recipientInput
       .split(/[,;\s]+/)
       .map((s) => s.trim().toLowerCase())
@@ -553,16 +662,49 @@ export function FloatingComposeModal() {
       return;
     }
 
-    toast({
-      title: 'Scheduled Send confirmed',
-      description: `Dispatched for ${presetLabel} (${scheduleDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}) via Stalwart delayed release.`,
-    });
+    try {
+      const res = await fetch('/api/mail/scheduled', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromEmail: selectedIdentity.email,
+          fromName: selectedIdentity.name,
+          to: finalTo,
+          cc: composeState.cc,
+          bcc: composeState.bcc,
+          subject: composeState.subject || '(No Subject)',
+          bodyText: composeState.bodyText,
+          bodyHtml: composeState.bodyHtml || '',
+          sendAt: scheduleDate.toISOString(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        toast({
+          title: 'Failed to schedule email',
+          description: data.error || 'Could not queue scheduled message.',
+          variant: 'destructive',
+        });
+        return;
+      }
 
-    setRecipientInput('');
-    setCcInput('');
-    setBccInput('');
-    setAttachments([]);
-    closeCompose();
+      toast({
+        title: 'Scheduled Send confirmed',
+        description: `Queued for ${presetLabel} (${scheduleDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}).`,
+      });
+
+      setRecipientInput('');
+      setCcInput('');
+      setBccInput('');
+      setAttachments([]);
+      closeCompose();
+    } catch {
+      toast({
+        title: 'Network error',
+        description: 'Could not reach scheduled send queue.',
+        variant: 'destructive',
+      });
+    }
   };
 
   const handleAttachSampleFile = () => {
@@ -665,11 +807,13 @@ export function FloatingComposeModal() {
           bcc: finalBcc,
           subject: stashedSubject,
           bodyText: stashedBody,
+          bodyHtml: composeState.bodyHtml,
           quotedText: stashedQuotedText,
           inReplyTo: stashedInReplyTo,
           references: stashedReferences,
           threadId: stashedThreadId,
           attachments: stashedAttachments,
+          requestReadReceipt,
           draftId: stashedDraftId || undefined,
         });
 
@@ -1188,12 +1332,123 @@ export function FloatingComposeModal() {
               </div>
             )}
 
-            <Textarea
-              value={composeState.bodyText}
-              onChange={(e) => updateComposeState({ bodyText: e.target.value })}
-              placeholder="Write your message... (Press Cmd/Ctrl + Enter to send)"
-              className="flex-1 min-h-[160px] bg-white border-0 shadow-none focus-visible:ring-0 p-0 text-xs sm:text-sm text-zinc-800 resize-none leading-relaxed"
+            {/* Compact WYSIWYG Formatting Toolbar */}
+            <div className="flex items-center gap-0.5 flex-wrap pb-2 mb-2 border-b border-zinc-100">
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Bold" onClick={() => applyFormatCommand('bold')}>
+                <Bold className="w-3.5 h-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Italic" onClick={() => applyFormatCommand('italic')}>
+                <Italic className="w-3.5 h-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Underline" onClick={() => applyFormatCommand('underline')}>
+                <Underline className="w-3.5 h-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Strikethrough" onClick={() => applyFormatCommand('strikeThrough')}>
+                <Strikethrough className="w-3.5 h-3.5" />
+              </Button>
+              <div className="w-px h-4 bg-zinc-200 mx-1" />
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Bulleted list" onClick={() => applyFormatCommand('insertUnorderedList')}>
+                <List className="w-3.5 h-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Numbered list" onClick={() => applyFormatCommand('insertOrderedList')}>
+                <ListOrdered className="w-3.5 h-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Quote" onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
+                <Quote className="w-3.5 h-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900"
+                title="Insert link"
+                onClick={() => {
+                  const url = typeof window !== 'undefined' ? window.prompt('Enter URL (https://...):') : null;
+                  if (url && /^https?:\/\//i.test(url.trim())) {
+                    applyFormatCommand('createLink', url.trim());
+                  }
+                }}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900"
+                title="Insert inline image"
+                onClick={() => inlineImageInputRef.current?.click()}
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Clear formatting" onClick={() => applyFormatCommand('removeFormat')}>
+                <RemoveFormatting className="w-3.5 h-3.5" />
+              </Button>
+              <div className="ml-auto flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setRequestReadReceipt((v) => !v)}
+                  className={cn(
+                    'inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors',
+                    requestReadReceipt
+                      ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                      : 'text-zinc-500 hover:bg-zinc-100'
+                  )}
+                  title="Request Read Receipt (Disposition-Notification-To)"
+                >
+                  <CheckCheck className="w-3 h-3" />
+                  <span>Read receipt</span>
+                </button>
+              </div>
+              <input
+                type="file"
+                ref={inlineImageInputRef}
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                className="hidden"
+                onChange={(e) => handleInsertInlineImage(e.target.files)}
+              />
+            </div>
+
+            <div
+              ref={editorRef}
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-multiline="true"
+              aria-label="Message body"
+              data-placeholder="Write your message... (Press Cmd/Ctrl + Enter to send)"
+              onInput={(e) => {
+                const el = e.currentTarget;
+                updateComposeState({
+                  bodyHtml: sanitizeEmailHtml(el.innerHTML),
+                  bodyText: el.innerText || '',
+                });
+              }}
+              onPaste={(e) => {
+                const items = e.clipboardData?.items;
+                if (items) {
+                  for (let i = 0; i < items.length; i++) {
+                    if (items[i].type.startsWith('image/')) {
+                      const f = items[i].getAsFile();
+                      if (f) {
+                        e.preventDefault();
+                        const dt = new DataTransfer();
+                        dt.items.add(f);
+                        void handleInsertInlineImage(dt.files);
+                        return;
+                      }
+                    }
+                  }
+                }
+              }}
+              className="flex-1 min-h-[160px] bg-white outline-none text-xs sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
             />
+            {isUploadingAttachment && (
+              <div className="flex items-center gap-1.5 text-xs text-blue-600 pt-1">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Uploading attachment to Stalwart...</span>
+              </div>
+            )}
 
             {/* Gmail-style trimmed content toggle (•••) */}
             {quotedText && (

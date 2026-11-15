@@ -65,10 +65,21 @@ export function SieveRuleBuilderModal({
     }
   };
 
-  // Load real rules from localStorage on mount and when opened
+  // Load real rules from server & localStorage on mount and when opened
   useEffect(() => {
     if (isOpen) {
       loadRulesFromStorage();
+      fetch('/api/mail/settings')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.ok && Array.isArray(data.sieveRules) && data.sieveRules.length > 0) {
+            setRules(data.sieveRules);
+            try {
+              localStorage.setItem('revletmail_sieve_rules', JSON.stringify(data.sieveRules));
+            } catch {}
+          }
+        })
+        .catch(() => {});
     }
   }, [isOpen]);
 
@@ -96,6 +107,11 @@ export function SieveRuleBuilderModal({
     } catch {
       // ignore
     }
+    fetch('/api/mail/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sieveRules: newRules }),
+    }).catch(() => {});
   };
 
   const resetForm = () => {

@@ -51,16 +51,44 @@ export function GmailSettingsModal({
   const {
     sortedJmapIdentities,
     updateIdentityProfile,
+    userSettings,
+    updateUserSettings,
   } = useRevletMail();
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
 
   // General Settings State
-  const [pageSize, setPageSize] = useState('25');
-  const [undoSendSeconds, setUndoSendSeconds] = useState('10');
-  const [defaultReplyBehavior, setDefaultReplyBehavior] = useState<'reply' | 'reply_all'>('reply');
-  const [keyboardShortcuts, setKeyboardShortcuts] = useState(true);
+  const [pageSize, setPageSize] = useState(String(userSettings?.pageSize || 50));
+  const [undoSendSeconds, setUndoSendSeconds] = useState(String(userSettings?.undoSendSeconds ?? 10));
+  const [defaultReplyBehavior, setDefaultReplyBehavior] = useState<'reply' | 'reply_all'>(
+    userSettings?.defaultReplyMode || 'reply'
+  );
+  const [keyboardShortcuts, setKeyboardShortcuts] = useState(userSettings?.keyboardShortcuts ?? true);
+  const [conversationView, setConversationView] = useState(userSettings?.conversationView ?? true);
+  const [newestOnTop, setNewestOnTop] = useState(userSettings?.newestOnTop ?? false);
+  const [readingPaneLayout, setReadingPaneLayout] = useState<'right' | 'bottom' | 'off'>(
+    userSettings?.readingPaneLayout || 'right'
+  );
+  const [theme, setTheme] = useState<'light' | 'dark'>(userSettings?.theme || 'light');
+  const [desktopNotifications, setDesktopNotifications] = useState(
+    userSettings?.desktopNotifications ?? false
+  );
+  const [vacationEnabled, setVacationEnabled] = useState(
+    userSettings?.vacationResponder?.isEnabled ?? false
+  );
+  const [vacationSubject, setVacationSubject] = useState(
+    userSettings?.vacationResponder?.subject ?? 'Out of Office'
+  );
+  const [vacationBody, setVacationBody] = useState(
+    userSettings?.vacationResponder?.body ?? ''
+  );
+  const [vacationFromDate, setVacationFromDate] = useState(
+    userSettings?.vacationResponder?.fromDate ?? ''
+  );
+  const [vacationToDate, setVacationToDate] = useState(
+    userSettings?.vacationResponder?.toDate ?? ''
+  );
 
   // Identity & Signature State
   const [selectedIdentityId, setSelectedIdentityId] = useState<string>('');
@@ -208,7 +236,7 @@ export function GmailSettingsModal({
     setIdentityDrafts({});
   }, [isOpen, sortedJmapIdentities]);
 
-  // Load persisted user preferences from localStorage whenever modal opens
+  // Load persisted user preferences from userSettings & localStorage whenever modal opens
   useEffect(() => {
     if (!isOpen) return;
     loadSnippets();
@@ -217,21 +245,42 @@ export function GmailSettingsModal({
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
+    if (userSettings) {
+      setPageSize(String(userSettings.pageSize || 50));
+      setUndoSendSeconds(String(userSettings.undoSendSeconds ?? 10));
+      setDefaultReplyBehavior(userSettings.defaultReplyMode || 'reply');
+      setKeyboardShortcuts(userSettings.keyboardShortcuts ?? true);
+      setConversationView(userSettings.conversationView ?? true);
+      setNewestOnTop(userSettings.newestOnTop ?? false);
+      setReadingPaneLayout(userSettings.readingPaneLayout || 'right');
+      setTheme(userSettings.theme || 'light');
+      setDesktopNotifications(userSettings.desktopNotifications ?? false);
+      setBlockedSenders(userSettings.blockedSenders || []);
+      setVacationEnabled(userSettings.vacationResponder?.isEnabled ?? false);
+      setVacationSubject(userSettings.vacationResponder?.subject ?? 'Out of Office');
+      setVacationBody(userSettings.vacationResponder?.body ?? '');
+      setVacationFromDate(userSettings.vacationResponder?.fromDate ?? '');
+      setVacationToDate(userSettings.vacationResponder?.toDate ?? '');
+    }
     try {
       const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
-      if (savedPageSize) setPageSize(savedPageSize);
+      if (savedPageSize && !userSettings) setPageSize(savedPageSize);
 
       const savedUndo = localStorage.getItem('revlet_setting_undosend');
-      if (savedUndo) setUndoSendSeconds(savedUndo);
+      if (savedUndo && !userSettings) setUndoSendSeconds(savedUndo);
 
       const savedReply = localStorage.getItem('revlet_setting_default_reply');
-      if (savedReply === 'reply' || savedReply === 'reply_all') setDefaultReplyBehavior(savedReply);
+      if ((savedReply === 'reply' || savedReply === 'reply_all') && !userSettings) {
+        setDefaultReplyBehavior(savedReply);
+      }
 
       const savedShortcuts = localStorage.getItem('revlet_setting_shortcuts');
-      if (savedShortcuts !== null) setKeyboardShortcuts(savedShortcuts === 'true');
+      if (savedShortcuts !== null && !userSettings) {
+        setKeyboardShortcuts(savedShortcuts === 'true');
+      }
 
       const savedBlocked = localStorage.getItem('revlet_blocked_senders');
-      if (savedBlocked) {
+      if (savedBlocked && (!userSettings || userSettings.blockedSenders.length === 0)) {
         try {
           const parsed = JSON.parse(savedBlocked);
           if (Array.isArray(parsed)) setBlockedSenders(parsed);
@@ -242,7 +291,7 @@ export function GmailSettingsModal({
     } catch {
       // ignore
     }
-  }, [isOpen]);
+  }, [isOpen, userSettings]);
 
   const handleIdentityChange = (nextId: string) => {
     // 1. Stash current working edits for selectedIdentityId
@@ -282,12 +331,35 @@ export function GmailSettingsModal({
   const handleSaveAll = async () => {
     setIsSaving(true);
     try {
-      // 1. Save general preferences to localStorage
+      // 1. Save general preferences to localStorage and server
       localStorage.setItem('revlet_setting_pagesize', pageSize);
       localStorage.setItem('revlet_setting_undosend', undoSendSeconds);
       localStorage.setItem('revlet_setting_default_reply', defaultReplyBehavior);
       localStorage.setItem('revlet_setting_shortcuts', String(keyboardShortcuts));
       localStorage.setItem('revlet_blocked_senders', JSON.stringify(blockedSenders));
+
+      await updateUserSettings(
+        {
+          pageSize: Number(pageSize) || 50,
+          undoSendSeconds: Number(undoSendSeconds) || 10,
+          defaultReplyMode: defaultReplyBehavior,
+          keyboardShortcuts,
+          conversationView,
+          newestOnTop,
+          readingPaneLayout,
+          theme,
+          desktopNotifications,
+          blockedSenders,
+          vacationResponder: {
+            isEnabled: vacationEnabled,
+            subject: vacationSubject.trim() || 'Out of Office',
+            body: vacationBody,
+            fromDate: vacationFromDate || undefined,
+            toDate: vacationToDate || undefined,
+          },
+        },
+        true
+      );
 
       // 2. Save identity signatures to localStorage & sync via updateIdentityProfile
       const allDrafts = {
@@ -560,6 +632,179 @@ export function GmailSettingsModal({
                     />
                     <span className="font-medium text-slate-800">Reply all</span>
                   </label>
+                </div>
+              </div>
+
+              {/* Reading Pane Layout */}
+              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                <div>
+                  <div className="font-semibold text-slate-900">Reading pane:</div>
+                  <div className="text-[11px] text-slate-500">Choose where the message preview appears</div>
+                </div>
+                <div className="sm:col-span-2 flex items-center gap-5">
+                  {(['right', 'bottom', 'off'] as const).map((layout) => (
+                    <label key={layout} className="flex items-center gap-2 cursor-pointer capitalize">
+                      <input
+                        type="radio"
+                        name="readingPaneLayout"
+                        value={layout}
+                        checked={readingPaneLayout === layout}
+                        onChange={() => setReadingPaneLayout(layout)}
+                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                      <span className="font-medium text-slate-800">
+                        {layout === 'right' ? 'Right of inbox' : layout === 'bottom' ? 'Below inbox' : 'No split (full view)'}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Conversation View & Sort */}
+              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                <div>
+                  <div className="font-semibold text-slate-900">Conversation view:</div>
+                  <div className="text-[11px] text-slate-500">Group related replies into threads</div>
+                </div>
+                <div className="sm:col-span-2 space-y-2.5">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={conversationView}
+                      onChange={(e) => setConversationView(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                    <span className="font-medium text-slate-800">Group emails into conversations</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newestOnTop}
+                      onChange={(e) => setNewestOnTop(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                    <span className="font-medium text-slate-800">Show newest messages on top inside threads</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Theme */}
+              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                <div>
+                  <div className="font-semibold text-slate-900">Appearance theme:</div>
+                  <div className="text-[11px] text-slate-500">Webmail interface & reader surface</div>
+                </div>
+                <div className="sm:col-span-2 flex items-center gap-5">
+                  {(['light', 'dark'] as const).map((t) => (
+                    <label key={t} className="flex items-center gap-2 cursor-pointer capitalize">
+                      <input
+                        type="radio"
+                        name="themeMode"
+                        value={t}
+                        checked={theme === t}
+                        onChange={() => setTheme(t)}
+                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                      <span className="font-medium text-slate-800">{t === 'light' ? 'Light' : 'Dark'}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Desktop Notifications */}
+              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                <div>
+                  <div className="font-semibold text-slate-900">Desktop notifications:</div>
+                  <div className="text-[11px] text-slate-500">Browser alerts for new incoming mail</div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={desktopNotifications}
+                      onChange={async (e) => {
+                        const checked = e.target.checked;
+                        if (checked && typeof window !== 'undefined' && 'Notification' in window) {
+                          const perm = await Notification.requestPermission();
+                          if (perm !== 'granted') {
+                            toast({
+                              title: 'Notification permission denied',
+                              description: 'Allow notifications in your browser settings to enable desktop alerts.',
+                              variant: 'destructive',
+                            });
+                            setDesktopNotifications(false);
+                            return;
+                          }
+                        }
+                        setDesktopNotifications(checked);
+                      }}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                    <span className="font-medium text-slate-800">New mail desktop notifications</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Vacation Responder */}
+              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                <div>
+                  <div className="font-semibold text-slate-900">Vacation responder:</div>
+                  <div className="text-[11px] text-slate-500">Auto-reply while you are out of office</div>
+                </div>
+                <div className="sm:col-span-2 space-y-3">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={vacationEnabled}
+                      onChange={(e) => setVacationEnabled(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                    <span className="font-medium text-slate-800">Vacation responder on</span>
+                  </label>
+                  {vacationEnabled && (
+                    <div className="space-y-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <Label className="text-[11px] font-medium text-slate-600">First day (optional)</Label>
+                          <Input
+                            type="date"
+                            value={vacationFromDate}
+                            onChange={(e) => setVacationFromDate(e.target.value)}
+                            className="h-8 text-xs bg-white mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px] font-medium text-slate-600">Last day (optional)</Label>
+                          <Input
+                            type="date"
+                            value={vacationToDate}
+                            onChange={(e) => setVacationToDate(e.target.value)}
+                            className="h-8 text-xs bg-white mt-0.5"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <Label className="text-[11px] font-medium text-slate-600">Subject</Label>
+                        <Input
+                          type="text"
+                          value={vacationSubject}
+                          onChange={(e) => setVacationSubject(e.target.value)}
+                          placeholder="Out of Office"
+                          className="h-8 text-xs bg-white mt-0.5"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-[11px] font-medium text-slate-600">Message</Label>
+                        <Textarea
+                          value={vacationBody}
+                          onChange={(e) => setVacationBody(e.target.value)}
+                          placeholder="I am currently away from the office with limited access to email..."
+                          rows={3}
+                          className="text-xs bg-white mt-0.5"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

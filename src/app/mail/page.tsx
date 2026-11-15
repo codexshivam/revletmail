@@ -10,12 +10,8 @@ export default function WebmailRoutePage() {
   const { currentUser, isAuthLoading } = useRevletMail();
 
   useEffect(() => {
-    if (!isAuthLoading) {
-      if (!currentUser) {
-        router.replace('/login');
-      } else {
-        router.replace('/');
-      }
+    if (!isAuthLoading && !currentUser) {
+      router.replace('/login');
     }
   }, [currentUser, isAuthLoading, router]);
 

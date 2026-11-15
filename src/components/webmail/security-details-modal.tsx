@@ -22,11 +22,11 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
   if (!email) return null;
 
   const security = email.securityDetails || {
-    spf: 'PASS',
-    dkim: 'PASS',
-    dmarc: 'PASS',
-    tlsVersion: 'TLSv1.3',
-    cipher: 'TLS_AES_256_GCM_SHA384',
+    spf: 'NONE',
+    dkim: 'NONE',
+    dmarc: 'NONE',
+    tlsVersion: 'Not reported',
+    cipher: 'Not reported',
     authenticatedAs: email.from.email,
   };
 

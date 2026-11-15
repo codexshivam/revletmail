@@ -19,13 +19,11 @@ const PUBLIC_PATHS = [
   '/sw.js',
   '/favicon.ico',
   '/favicon.svg',
-  '/meet',
   '/api/auth/login',
   '/api/auth/logout',
   '/api/auth/me',
   '/api/webhooks',
   '/api/health',
-  '/api/meet',
 ];
 
 function hexToBytes(hex: string): Uint8Array | null {
@@ -152,11 +150,6 @@ export async function middleware(request: NextRequest) {
     const res = NextResponse.redirect(loginUrl);
     if (sessionCookie) res.cookies.delete('revlet_mail_session');
     return res;
-  }
-
-  // Enforce ORG_ADMIN role for /admin UI route
-  if ((pathname === '/admin' || pathname.startsWith('/admin/')) && verified?.role !== 'ORG_ADMIN') {
-    return NextResponse.redirect(new URL('/', request.url));
   }
 
   return NextResponse.next();

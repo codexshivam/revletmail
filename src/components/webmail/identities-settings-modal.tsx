@@ -108,6 +108,18 @@ export function IdentitiesSettingsModal({
       displayName,
       signatureHtml,
     });
+    fetch('/api/mail/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identityOverrides: {
+          [currentIdentity.email.toLowerCase()]: {
+            displayName: displayName.trim(),
+            signatureHtml: signatureHtml.trim(),
+          },
+        },
+      }),
+    }).catch(() => {});
     setInitialDisplayName(displayName);
     setInitialSignatureHtml(signatureHtml);
     toast({
