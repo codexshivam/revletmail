@@ -66,10 +66,14 @@ export class EphemeralPurgeEngine {
     mailboxes: Mailbox[],
     emails: JmapEmail[],
     preserveStarred = true,
-    referenceNowMs = Date.now()
+    referenceNowMs = Date.now(),
+    legalHold?: {
+      heldOrgIds?: Set<string>;
+      heldCustodianEmails?: Set<string>;
+    }
   ): {
     remainingEmails: JmapEmail[];
-    report: PurgeExecutionReport;
+    report: PurgeExecutionReport & { legal_hold_preserved: number };
   } {
     const cutoffMs =
       referenceNowMs - EphemeralPurgeEngine.RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -84,6 +88,7 @@ export class EphemeralPurgeEngine {
     let messagesPurged = 0;
     let bytesReclaimedR2 = 0;
     let starredPreserved = 0;
+    let legalHoldPreserved = 0;
 
     const batchLogMap = new Map<
       string,
@@ -94,6 +99,21 @@ export class EphemeralPurgeEngine {
 
     for (const email of emails) {
       if (!ephemeralOrgIds.has(email.orgId)) {
+        remainingEmails.push(email);
+        continue;
+      }
+
+      // Freeze mailboxes/orgs under Litigation / Legal Hold
+      const mb = mailboxes.find((m) => m.id === email.mailboxId);
+      const mbEmailLower = (mb?.primary_email || '').toLowerCase();
+      const isHeld =
+        Boolean(legalHold?.heldOrgIds?.has(email.orgId)) ||
+        (mbEmailLower && Boolean(legalHold?.heldCustodianEmails?.has(mbEmailLower))) ||
+        Boolean(legalHold?.heldCustodianEmails?.has((email.from?.email || '').toLowerCase())) ||
+        Boolean(legalHold?.heldCustodianEmails?.has((email.deliveredTo || '').toLowerCase()));
+
+      if (isHeld) {
+        legalHoldPreserved += 1;
         remainingEmails.push(email);
         continue;
       }
@@ -116,7 +136,6 @@ export class EphemeralPurgeEngine {
       messagesPurged += 1;
       bytesReclaimedR2 += email.sizeBytes;
 
-      const mb = mailboxes.find((m) => m.id === email.mailboxId);
       const org = organizations.find((o) => o.id === email.orgId);
       const key = email.mailboxId;
       const existing = batchLogMap.get(key) || {
@@ -128,7 +147,7 @@ export class EphemeralPurgeEngine {
       batchLogMap.set(key, existing);
     }
 
-    const report: PurgeExecutionReport = {
+    const report = {
       id: `purge-${Date.now()}`,
       executed_at: new Date(referenceNowMs).toISOString(),
       cutoff_iso: cutoffIso,
@@ -137,6 +156,7 @@ export class EphemeralPurgeEngine {
       messages_purged: messagesPurged,
       bytes_reclaimed_r2: bytesReclaimedR2,
       starred_preserved: starredPreserved,
+      legal_hold_preserved: legalHoldPreserved,
       jmap_batch_log: Array.from(batchLogMap.values()),
     };
 
