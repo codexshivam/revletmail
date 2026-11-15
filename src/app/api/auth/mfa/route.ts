@@ -148,14 +148,26 @@ function upgradeSessionIfPending(
     identities: session.identities,
   };
   const nextToken = createSessionToken(upgraded);
+  const isHttps =
+    process.env.NODE_ENV === 'production' &&
+    process.env.NEXT_PUBLIC_APP_URL?.startsWith('https://');
   res.cookies.set({
     name: SESSION_COOKIE_NAME,
     value: nextToken,
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: Boolean(isHttps),
     sameSite: 'lax',
     path: '/',
     maxAge: SESSION_COOKIE_MAX_AGE,
+  });
+  res.cookies.set({
+    name: 'revletmail_mfa_trusted',
+    value: nextToken,
+    httpOnly: true,
+    secure: Boolean(isHttps),
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 30 * 24 * 3600,
   });
   return res;
 }
