@@ -96,10 +96,8 @@ export function SandboxedEmailBody({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
-    if (isTrustedSender) {
-      setAllowRemoteImages(true);
-    }
-  }, [isTrustedSender]);
+    setAllowRemoteImages(Boolean(isTrustedSender));
+  }, [isTrustedSender, senderEmail, html]);
 
   const { mainHtml, quotedHtml } = useMemo(
     () => splitQuotedContent(html, text),
@@ -195,12 +193,23 @@ export function SandboxedEmailBody({
     try {
       const doc = iframe.contentDocument;
       if (doc && doc.body) {
-        const nextHeight = Math.max(
-          doc.documentElement?.scrollHeight || 0,
-          doc.body.scrollHeight || 0,
-          64
-        );
-        setIframeHeight(Math.min(nextHeight + 8, 8000));
+        const measure = () => {
+          if (!doc.body) return;
+          const nextHeight = Math.max(
+            doc.documentElement?.scrollHeight || 0,
+            doc.body.scrollHeight || 0,
+            64
+          );
+          setIframeHeight(Math.min(nextHeight + 8, 8000));
+        };
+        measure();
+        const imgs = doc.querySelectorAll('img');
+        imgs.forEach((img) => {
+          if (!img.complete) {
+            img.addEventListener('load', measure, { once: true });
+            img.addEventListener('error', measure, { once: true });
+          }
+        });
       }
     } catch {
       // Fallback if cross-origin
