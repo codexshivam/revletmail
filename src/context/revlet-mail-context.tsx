@@ -580,6 +580,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             `revletmail_user_settings_${currentUser.email.toLowerCase()}`,
             JSON.stringify(next)
           );
+          localStorage.setItem(
+            'revlet_trusted_senders',
+            JSON.stringify(next.trustedSenders || [])
+          );
         } catch {}
       }
 
@@ -738,16 +742,26 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
     // Hydrate cached settings immediately, then load authoritative server-synced settings
     const settingsStorageKey = `revletmail_user_settings_${currentUser.email.toLowerCase()}`;
-    let cachedDesktopNotifications: boolean | undefined;
+    let cachedSettingsObj: Partial<UserMailSettings> | null = null;
     try {
       const cachedSettingsRaw = localStorage.getItem(settingsStorageKey);
+      const legacyTrustedRaw = localStorage.getItem('revlet_trusted_senders');
+      const legacyTrusted: string[] = legacyTrustedRaw ? JSON.parse(legacyTrustedRaw) : [];
       if (cachedSettingsRaw) {
         const parsed = JSON.parse(cachedSettingsRaw);
         if (parsed && typeof parsed === 'object') {
-          if (typeof parsed.desktopNotifications === 'boolean') {
-            cachedDesktopNotifications = parsed.desktopNotifications;
-          }
-          const mergedCached = { ...userSettingsRef.current, ...parsed };
+          cachedSettingsObj = parsed;
+          const mergedTrusted = Array.from(
+            new Set([
+              ...(Array.isArray(parsed.trustedSenders) ? parsed.trustedSenders : []),
+              ...(Array.isArray(legacyTrusted) ? legacyTrusted : []),
+            ].map((s) => String(s).toLowerCase().trim()).filter(Boolean))
+          );
+          const mergedCached = {
+            ...userSettingsRef.current,
+            ...parsed,
+            trustedSenders: mergedTrusted,
+          };
           userSettingsRef.current = mergedCached;
           setUserSettings(mergedCached);
         }
@@ -758,12 +772,31 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.ok && data.settings) {
-          const nextSettings = {
-            ...data.settings,
-            // Preserve local notification opt-in if browser permission is granted and server returned cold-start default
+          let localTrusted: string[] = [];
+          try {
+            const rawT = localStorage.getItem('revlet_trusted_senders');
+            if (rawT) localTrusted = JSON.parse(rawT);
+          } catch {}
+          const mergedTrusted = Array.from(
+            new Set([
+              ...(Array.isArray(data.settings.trustedSenders) ? data.settings.trustedSenders : []),
+              ...(Array.isArray(cachedSettingsObj?.trustedSenders) ? cachedSettingsObj!.trustedSenders! : []),
+              ...(Array.isArray(localTrusted) ? localTrusted : []),
+            ].map((s) => String(s).toLowerCase().trim()).filter(Boolean))
+          );
+
+          // If server returned unpersisted cold-start defaults, preserve cached local settings
+          const baseSettings =
+            data.persisted === false && cachedSettingsObj
+              ? { ...data.settings, ...cachedSettingsObj }
+              : data.settings;
+
+          const nextSettings: UserMailSettings = {
+            ...baseSettings,
+            trustedSenders: mergedTrusted,
             desktopNotifications:
-              data.settings.desktopNotifications ||
-              (cachedDesktopNotifications === true &&
+              Boolean(baseSettings.desktopNotifications) ||
+              (cachedSettingsObj?.desktopNotifications === true &&
                 typeof window !== 'undefined' &&
                 'Notification' in window &&
                 Notification.permission === 'granted'),
@@ -772,6 +805,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           setUserSettings(nextSettings);
           try {
             localStorage.setItem(settingsStorageKey, JSON.stringify(nextSettings));
+            localStorage.setItem('revlet_trusted_senders', JSON.stringify(mergedTrusted));
           } catch {}
         }
       })
