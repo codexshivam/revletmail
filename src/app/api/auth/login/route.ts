@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   createSessionToken,
+  verifySessionToken,
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
   MailUserSession,
@@ -69,7 +70,14 @@ export async function POST(req: NextRequest) {
     const mfaEnabled = Boolean(data.mfa?.enabled);
     const enrolledMethods: string[] = Array.isArray(data.mfa?.methods) ? data.mfa.methods : [];
     const enforceMfa = Boolean(data.organization?.enforceMfa);
-    const mfaPending = mfaEnabled || enforceMfa;
+    const trustedCookie = req.cookies.get('revletmail_mfa_trusted')?.value;
+    const trustedSession = trustedCookie ? verifySessionToken(trustedCookie) : null;
+    const isTrustedDevice = Boolean(
+      trustedSession &&
+        trustedSession.mfaVerified &&
+        trustedSession.email?.toLowerCase() === String(data.mailbox.primaryEmail || '').toLowerCase()
+    );
+    const mfaPending = mfaEnabled && !isTrustedDevice;
 
     const sessionPayload: Omit<MailUserSession, 'exp'> = {
       userId: data.mailbox.id,
@@ -111,11 +119,15 @@ export async function POST(req: NextRequest) {
       user: sessionPayload,
     });
 
+    const isHttps =
+      req.nextUrl.protocol === 'https:' ||
+      req.headers.get('x-forwarded-proto') === 'https';
+
     response.cookies.set({
       name: SESSION_COOKIE_NAME,
       value: token,
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: isHttps,
       sameSite: 'lax',
       path: '/',
       maxAge: SESSION_COOKIE_MAX_AGE,
