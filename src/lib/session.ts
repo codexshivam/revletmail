@@ -1,16 +1,24 @@
 import crypto from 'crypto';
 
+export interface SharedMailboxAccess {
+  id: string;
+  displayName: string;
+  email: string;
+  accessLevel: 'FULL_ACCESS' | 'SEND_AS' | 'READ_ONLY';
+}
+
 export interface MailUserSession {
   userId: string;
   email: string;
   displayName: string;
   firstName?: string;
   lastName?: string;
-  role?: 'ORG_ADMIN' | 'TEACHER' | 'STUDENT' | 'STAFF' | 'MEMBER' | string;
+  role?: 'ORG_ADMIN' | 'SECURITY_ADMIN' | 'COMPLIANCE_ADMIN' | 'HELP_DESK_ADMIN' | 'MEMBER' | string;
   orgId: string;
   orgDomain: string;
   orgName: string;
   aliases: string[];
+  sharedMailboxes?: SharedMailboxAccess[];
   orgUnitPath: string;
   isCatchAllTarget: boolean;
   identities: Array<{
@@ -23,6 +31,35 @@ export interface MailUserSession {
   jti?: string;
   iat?: number;
   exp: number;
+}
+
+export const STEPUP_COOKIE_NAME = 'revlet_mail_stepup';
+
+export function createStepUpToken(userId: string, method: string, ttlSeconds = 600): string {
+  const payload = JSON.stringify({
+    uid: userId,
+    method,
+    exp: Date.now() + ttlSeconds * 1000,
+  });
+  const encoded = Buffer.from(payload, 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getMasterKey()).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyStepUpToken(token: string | undefined | null, expectedUserId: string): boolean {
+  if (!token || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  try {
+    const expectedSig = crypto.createHmac('sha256', getMasterKey()).update(parts[0]).digest('base64url');
+    const a = Buffer.from(parts[1], 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    const decoded = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    return decoded?.uid === expectedUserId && typeof decoded.exp === 'number' && decoded.exp > Date.now();
+  } catch {
+    return false;
+  }
 }
 
 export const SESSION_COOKIE_NAME = 'revlet_mail_session';
