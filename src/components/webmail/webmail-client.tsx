@@ -909,7 +909,12 @@ export function JmapWebmailClient({
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          Boolean(
+            target.closest(
+              'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]'
+            )
+          ))
       ) {
         return;
       }
@@ -918,6 +923,14 @@ export function JmapWebmailClient({
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // Ignore all single-key shortcuts when any modal/dialog is open
+      if (
+        target?.closest('[role="dialog"], [aria-modal="true"]') ||
+        document.querySelector('[role="dialog"], [aria-modal="true"]')
+      ) {
         return;
       }
 
@@ -930,9 +943,11 @@ export function JmapWebmailClient({
       }
 
       // Check if user disabled keyboard shortcuts in settings
-      const shortcutsEnabled = typeof window !== 'undefined'
-        ? localStorage.getItem('revlet_setting_shortcuts') !== 'false'
-        : true;
+      const shortcutsEnabled =
+        userSettings?.keyboardShortcuts !== false &&
+        (typeof window !== 'undefined'
+          ? localStorage.getItem('revlet_setting_shortcuts') !== 'false'
+          : true);
       if (!shortcutsEnabled) return;
 
       // Do NOT trigger single-key shortcuts when modifier keys are held (preserves Cmd+C copy, etc.)
