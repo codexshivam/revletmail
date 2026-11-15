@@ -10,7 +10,7 @@ import {
   CommandItem,
   CommandSeparator,
 } from '@/components/ui/command';
-import { JmapEmail, JmapFolderRole } from '@/types/schema';
+import { JmapFolderRole } from '@/types/schema';
 import {
   Inbox,
   Star,
@@ -27,7 +27,6 @@ import {
   RefreshCw,
   AtSign,
   Settings,
-  Mail,
 } from 'lucide-react';
 
 interface CommandPaletteProps {
@@ -42,8 +41,6 @@ interface CommandPaletteProps {
   onEmptyTrash: () => void;
   aliases: string[];
   onSelectAlias: (alias: string | null) => void;
-  emails?: JmapEmail[];
-  onSelectEmail?: (email: JmapEmail) => void;
 }
 
 export function CommandPalette({
@@ -58,8 +55,6 @@ export function CommandPalette({
   onEmptyTrash,
   aliases,
   onSelectAlias,
-  emails = [],
-  onSelectEmail,
 }: CommandPaletteProps) {
   const handleFolderSelect = (folder: JmapFolderRole) => {
     onSelectFolder(folder);
@@ -98,38 +93,9 @@ export function CommandPalette({
 
   return (
     <CommandDialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <CommandInput placeholder="Type a command, search emails, or jump to folder (Cmd+K)..." />
+      <CommandInput placeholder="Type a command or jump to folder (Cmd+K)..." />
       <CommandList>
         <CommandEmpty>No results found.</CommandEmpty>
-
-        {emails.length > 0 && onSelectEmail && (
-          <>
-            <CommandGroup heading="Messages">
-              {emails.slice(0, 30).map((em) => (
-                <CommandItem
-                  key={em.id}
-                  value={`${em.subject || '(No subject)'} ${em.from?.name || ''} ${em.from?.email || ''} ${em.snippet || ''}`}
-                  onSelect={() => {
-                    onSelectEmail(em);
-                    onClose();
-                  }}
-                  className="cursor-pointer"
-                >
-                  <Mail className="mr-2 h-4 w-4 shrink-0 text-blue-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <span className="truncate font-medium text-xs">
-                      {em.subject || '(No subject)'}
-                    </span>
-                    <span className="truncate text-[10px] text-zinc-400 group-data-[selected=true]:text-blue-100">
-                      {em.from?.name || em.from?.email} — {em.snippet}
-                    </span>
-                  </div>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-            <CommandSeparator />
-          </>
-        )}
 
         {/* Quick Actions */}
         <CommandGroup heading="Actions">
