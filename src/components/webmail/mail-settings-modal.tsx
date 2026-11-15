@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
+import QRCode from 'qrcode';
 import {
   Dialog,
   DialogContent,
@@ -66,7 +67,18 @@ export function GmailSettingsModal({
   const [mfaTotpEnabled, setMfaTotpEnabled] = useState(false);
   const [mfaTotpSecret, setMfaTotpSecret] = useState<string | null>(null);
   const [mfaTotpUri, setMfaTotpUri] = useState<string | null>(null);
+  const [mfaTotpQr, setMfaTotpQr] = useState<string | null>(null);
   const [mfaTotpCode, setMfaTotpCode] = useState('');
+
+  useEffect(() => {
+    if (!mfaTotpUri) {
+      setMfaTotpQr(null);
+      return;
+    }
+    QRCode.toDataURL(mfaTotpUri, { width: 176, margin: 1 })
+      .then(setMfaTotpQr)
+      .catch(() => setMfaTotpQr(null));
+  }, [mfaTotpUri]);
   const [mfaPasskeys, setMfaPasskeys] = useState<Array<{ id: string; label: string }>>([]);
   const [mfaSecondaryEmail, setMfaSecondaryEmail] = useState('');
   const [mfaSecondaryVerified, setMfaSecondaryVerified] = useState(false);
@@ -723,47 +735,6 @@ export function GmailSettingsModal({
                     />
                     <span className="font-medium text-slate-800">New mail desktop notifications</span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (typeof window === 'undefined' || !('Notification' in window)) {
-                        toast({
-                          title: 'Notifications unsupported',
-                          description: 'This browser does not support Web Notifications.',
-                          variant: 'destructive',
-                        });
-                        return;
-                      }
-                      const perm =
-                        Notification.permission === 'granted'
-                          ? 'granted'
-                          : await Notification.requestPermission();
-                      if (perm !== 'granted') {
-                        toast({
-                          title: 'Permission required',
-                          description: 'Allow browser notifications in site settings to test alerts.',
-                          variant: 'destructive',
-                        });
-                        return;
-                      }
-                      const n = new Notification('Revlet Mail Test Notification', {
-                        body: 'Desktop notifications are enabled and working properly.',
-                        tag: 'revlet-mail-test',
-                        icon: '/favicon.ico',
-                      });
-                      n.onclick = () => {
-                        window.focus();
-                        n.close();
-                      };
-                      toast({
-                        title: 'Test notification sent',
-                        description: 'Check your OS notification center if Do Not Disturb is active.',
-                      });
-                    }}
-                    className="h-7 px-2.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 transition-colors"
-                  >
-                    Send Test Notification
-                  </button>
                 </div>
               </div>
 
@@ -1325,13 +1296,23 @@ export function GmailSettingsModal({
                   </Button>
                 )}
                 {mfaTotpSecret && (
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
-                    <div className="p-2 rounded bg-slate-50 border font-mono text-xs select-all break-all">
-                      {mfaTotpSecret}
+                  <div className="space-y-3 pt-3 border-t border-slate-100">
+                    <p className="text-xs text-slate-600">
+                      Scan this QR code with Google Authenticator, 1Password, or Authy, or enter the key manually:
+                    </p>
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                      {mfaTotpQr && (
+                        <div className="p-2 rounded-lg bg-white border border-slate-200 shrink-0">
+                          <img src={mfaTotpQr} alt="Authenticator QR Code" className="w-36 h-36" />
+                        </div>
+                      )}
+                      <div className="space-y-1.5 flex-1 min-w-0">
+                        <div className="text-[11px] font-medium text-slate-600">Setup Key</div>
+                        <div className="p-2 rounded bg-slate-50 border font-mono text-xs select-all break-all">
+                          {mfaTotpSecret}
+                        </div>
+                      </div>
                     </div>
-                    {mfaTotpUri && (
-                      <div className="text-[10px] font-mono text-slate-400 break-all">{mfaTotpUri}</div>
-                    )}
                     <div className="flex items-center gap-2">
                       <Input
                         value={mfaTotpCode}
