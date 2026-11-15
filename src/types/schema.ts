@@ -211,13 +211,6 @@ export interface UserMailSettings {
   desktopNotifications: boolean;
   trustedSenders: string[];
   blockedSenders: string[];
-  vacationResponder: {
-    isEnabled: boolean;
-    subject: string;
-    body: string;
-    fromDate?: string;
-    toDate?: string;
-  };
 }
 
 // JMAP Email Message Object
