@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/banner.svg" width="100%" alt="Revlet Mail — Enterprise JMAP Webmail & Communications Workspace" />
+<img src="public/readme-hero.png" width="100%" alt="RevletMail — Custom Domain Based Email" />
 
 </div>
 
