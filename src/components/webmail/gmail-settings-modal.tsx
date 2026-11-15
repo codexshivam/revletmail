@@ -31,7 +31,12 @@ import {
   ChevronLeft,
   FileText,
   Edit3,
+  Smartphone,
+  KeyRound,
+  Mail,
+  Download,
 } from 'lucide-react';
+import { StepUpMfaModal } from './step-up-mfa-modal';
 import { cn } from '@/lib/utils';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 
@@ -41,7 +46,7 @@ interface GmailSettingsModalProps {
   onOpenRules?: () => void;
 }
 
-type SettingsTab = 'general' | 'accounts' | 'snippets' | 'password' | 'filters';
+type SettingsTab = 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'mfa';
 
 export function GmailSettingsModal({
   isOpen,
@@ -49,12 +54,43 @@ export function GmailSettingsModal({
   onOpenRules,
 }: GmailSettingsModalProps) {
   const {
+    currentUser,
     sortedJmapIdentities,
     updateIdentityProfile,
     userSettings,
     updateUserSettings,
   } = useRevletMail();
   const { toast } = useToast();
+
+  // Security & MFA state
+  const [mfaTotpEnabled, setMfaTotpEnabled] = useState(false);
+  const [mfaTotpSecret, setMfaTotpSecret] = useState<string | null>(null);
+  const [mfaTotpUri, setMfaTotpUri] = useState<string | null>(null);
+  const [mfaTotpCode, setMfaTotpCode] = useState('');
+  const [mfaPasskeys, setMfaPasskeys] = useState<Array<{ id: string; label: string }>>([]);
+  const [mfaSecondaryEmail, setMfaSecondaryEmail] = useState('');
+  const [mfaSecondaryVerified, setMfaSecondaryVerified] = useState(false);
+  const [mfaEmailSent, setMfaEmailSent] = useState(false);
+  const [mfaEmailCode, setMfaEmailCode] = useState('');
+  const [isStepUpOpen, setIsStepUpOpen] = useState(false);
+
+  const loadMfa = () => {
+    fetch('/api/auth/mfa')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.ok && d.mfa) {
+          setMfaTotpEnabled(Boolean(d.mfa.totpEnabled));
+          setMfaPasskeys(Array.isArray(d.mfa.passkeys) ? d.mfa.passkeys : []);
+          setMfaSecondaryEmail(d.mfa.secondaryEmail || '');
+          setMfaSecondaryVerified(Boolean(d.mfa.secondaryEmailVerified));
+        }
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    if (isOpen) loadMfa();
+  }, [isOpen]);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
 
@@ -67,10 +103,6 @@ export function GmailSettingsModal({
   const [keyboardShortcuts, setKeyboardShortcuts] = useState(userSettings?.keyboardShortcuts ?? true);
   const [conversationView, setConversationView] = useState(userSettings?.conversationView ?? true);
   const [newestOnTop, setNewestOnTop] = useState(userSettings?.newestOnTop ?? false);
-  const [readingPaneLayout, setReadingPaneLayout] = useState<'right' | 'bottom' | 'off'>(
-    userSettings?.readingPaneLayout || 'right'
-  );
-  const [theme, setTheme] = useState<'light' | 'dark'>(userSettings?.theme || 'light');
   const [desktopNotifications, setDesktopNotifications] = useState(
     userSettings?.desktopNotifications ?? false
   );
@@ -252,8 +284,6 @@ export function GmailSettingsModal({
       setKeyboardShortcuts(userSettings.keyboardShortcuts ?? true);
       setConversationView(userSettings.conversationView ?? true);
       setNewestOnTop(userSettings.newestOnTop ?? false);
-      setReadingPaneLayout(userSettings.readingPaneLayout || 'right');
-      setTheme(userSettings.theme || 'light');
       setDesktopNotifications(userSettings.desktopNotifications ?? false);
       setBlockedSenders(userSettings.blockedSenders || []);
       setVacationEnabled(userSettings.vacationResponder?.isEnabled ?? false);
@@ -346,8 +376,6 @@ export function GmailSettingsModal({
           keyboardShortcuts,
           conversationView,
           newestOnTop,
-          readingPaneLayout,
-          theme,
           desktopNotifications,
           blockedSenders,
           vacationResponder: {
@@ -537,6 +565,7 @@ export function GmailSettingsModal({
             { id: 'snippets', label: 'Snippets & Templates', icon: FileText },
             { id: 'password', label: 'Password', icon: Lock },
             { id: 'filters', label: 'Filters & Blocked', icon: Shield },
+            { id: 'mfa', label: 'Security & MFA', icon: KeyRound },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -635,31 +664,6 @@ export function GmailSettingsModal({
                 </div>
               </div>
 
-              {/* Reading Pane Layout */}
-              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                <div>
-                  <div className="font-semibold text-slate-900">Reading pane:</div>
-                  <div className="text-[11px] text-slate-500">Choose where the message preview appears</div>
-                </div>
-                <div className="sm:col-span-2 flex items-center gap-5">
-                  {(['right', 'bottom', 'off'] as const).map((layout) => (
-                    <label key={layout} className="flex items-center gap-2 cursor-pointer capitalize">
-                      <input
-                        type="radio"
-                        name="readingPaneLayout"
-                        value={layout}
-                        checked={readingPaneLayout === layout}
-                        onChange={() => setReadingPaneLayout(layout)}
-                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
-                      />
-                      <span className="font-medium text-slate-800">
-                        {layout === 'right' ? 'Right of inbox' : layout === 'bottom' ? 'Below inbox' : 'No split (full view)'}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
               {/* Conversation View & Sort */}
               <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                 <div>
@@ -688,36 +692,13 @@ export function GmailSettingsModal({
                 </div>
               </div>
 
-              {/* Theme */}
-              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                <div>
-                  <div className="font-semibold text-slate-900">Appearance theme:</div>
-                  <div className="text-[11px] text-slate-500">Webmail interface & reader surface</div>
-                </div>
-                <div className="sm:col-span-2 flex items-center gap-5">
-                  {(['light', 'dark'] as const).map((t) => (
-                    <label key={t} className="flex items-center gap-2 cursor-pointer capitalize">
-                      <input
-                        type="radio"
-                        name="themeMode"
-                        value={t}
-                        checked={theme === t}
-                        onChange={() => setTheme(t)}
-                        className="text-blue-600 focus:ring-blue-500 cursor-pointer"
-                      />
-                      <span className="font-medium text-slate-800">{t === 'light' ? 'Light' : 'Dark'}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
               {/* Desktop Notifications */}
               <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
                 <div>
                   <div className="font-semibold text-slate-900">Desktop notifications:</div>
                   <div className="text-[11px] text-slate-500">Browser alerts for new incoming mail</div>
                 </div>
-                <div className="sm:col-span-2">
+                <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -742,6 +723,47 @@ export function GmailSettingsModal({
                     />
                     <span className="font-medium text-slate-800">New mail desktop notifications</span>
                   </label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (typeof window === 'undefined' || !('Notification' in window)) {
+                        toast({
+                          title: 'Notifications unsupported',
+                          description: 'This browser does not support Web Notifications.',
+                          variant: 'destructive',
+                        });
+                        return;
+                      }
+                      const perm =
+                        Notification.permission === 'granted'
+                          ? 'granted'
+                          : await Notification.requestPermission();
+                      if (perm !== 'granted') {
+                        toast({
+                          title: 'Permission required',
+                          description: 'Allow browser notifications in site settings to test alerts.',
+                          variant: 'destructive',
+                        });
+                        return;
+                      }
+                      const n = new Notification('Revlet Mail Test Notification', {
+                        body: 'Desktop notifications are enabled and working properly.',
+                        tag: 'revlet-mail-test',
+                        icon: '/favicon.ico',
+                      });
+                      n.onclick = () => {
+                        window.focus();
+                        n.close();
+                      };
+                      toast({
+                        title: 'Test notification sent',
+                        description: 'Check your OS notification center if Do Not Disturb is active.',
+                      });
+                    }}
+                    className="h-7 px-2.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 transition-colors"
+                  >
+                    Send Test Notification
+                  </button>
                 </div>
               </div>
 
@@ -1256,7 +1278,289 @@ export function GmailSettingsModal({
               </div>
             </div>
           )}
+
+          {/* 6. SECURITY & MFA TAB */}
+          {activeTab === 'mfa' && (
+            <div className="space-y-5 max-w-2xl">
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between">
+                <div>
+                  <div className="font-semibold text-slate-900 text-xs">RBAC Role</div>
+                  <div className="text-[11px] text-slate-500">Assigned organization access level</div>
+                </div>
+                <span className="px-2.5 py-1 rounded-md bg-white border border-slate-200 font-mono text-[11px] font-semibold text-slate-800">
+                  {currentUser?.role || 'MEMBER'}
+                </span>
+              </div>
+
+              {/* Authenticator App */}
+              <div className="p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-slate-700" />
+                    <span className="font-semibold text-xs text-slate-900">Authenticator App (TOTP)</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-600">
+                    {mfaTotpEnabled ? 'Enrolled' : 'Not enrolled'}
+                  </span>
+                </div>
+                {!mfaTotpEnabled && !mfaTotpSecret && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const res = await fetch('/api/auth/mfa', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'totp_setup' }),
+                      });
+                      const d = await res.json();
+                      if (d.ok) {
+                        setMfaTotpSecret(d.secret);
+                        setMfaTotpUri(d.otpauthUri);
+                      }
+                    }}
+                  >
+                    Setup Authenticator App
+                  </Button>
+                )}
+                {mfaTotpSecret && (
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <div className="p-2 rounded bg-slate-50 border font-mono text-xs select-all break-all">
+                      {mfaTotpSecret}
+                    </div>
+                    {mfaTotpUri && (
+                      <div className="text-[10px] font-mono text-slate-400 break-all">{mfaTotpUri}</div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={mfaTotpCode}
+                        onChange={(e) => setMfaTotpCode(e.target.value)}
+                        placeholder="6-digit code"
+                        maxLength={6}
+                        className="h-8 w-36 font-mono text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={async () => {
+                          const res = await fetch('/api/auth/mfa', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'totp_enable', code: mfaTotpCode }),
+                          });
+                          const d = await res.json();
+                          if (d.ok) {
+                            setMfaTotpSecret(null);
+                            setMfaTotpUri(null);
+                            setMfaTotpCode('');
+                            toast({ title: 'Authenticator App Enabled' });
+                            loadMfa();
+                          } else {
+                            toast({ title: d.error || 'Invalid code', variant: 'destructive' });
+                          }
+                        }}
+                      >
+                        Verify &amp; Enable
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Passkeys */}
+              <div className="p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-slate-700" />
+                    <span className="font-semibold text-xs text-slate-900">Passkeys (WebAuthn)</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-600">{mfaPasskeys.length} registered</span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    if (typeof window === 'undefined' || !window.PublicKeyCredential) {
+                      toast({ title: 'WebAuthn unsupported', variant: 'destructive' });
+                      return;
+                    }
+                    try {
+                      const optRes = await fetch('/api/auth/mfa', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'passkey_register_options' }),
+                      });
+                      const opt = await optRes.json();
+                      if (!opt.ok) throw new Error(opt.error);
+                      const toBuf = (s: string) => {
+                        const b = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+                        const a = new Uint8Array(b.length);
+                        for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+                        return a.buffer;
+                      };
+                      const toB64u = (buf: ArrayBuffer) => {
+                        const bytes = new Uint8Array(buf);
+                        let str = '';
+                        for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+                        return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                      };
+                      const cred = (await navigator.credentials.create({
+                        publicKey: {
+                          challenge: toBuf(opt.challenge),
+                          rp: opt.rp,
+                          user: { id: toBuf(opt.user.id), name: opt.user.name, displayName: opt.user.displayName },
+                          pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
+                          timeout: 60000,
+                        },
+                      })) as PublicKeyCredential | null;
+                      if (!cred) return;
+                      const resp = cred.response as AuthenticatorAttestationResponse;
+                      const ver = await fetch('/api/auth/mfa', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'passkey_register_verify',
+                          credentialId: toB64u(cred.rawId),
+                          clientDataJSON: toB64u(resp.clientDataJSON),
+                          label: 'Browser Passkey',
+                        }),
+                      });
+                      const vd = await ver.json();
+                      if (!vd.ok) throw new Error(vd.error);
+                      toast({ title: 'Passkey registered' });
+                      loadMfa();
+                    } catch (e: any) {
+                      toast({ title: e?.message || 'Passkey registration failed', variant: 'destructive' });
+                    }
+                  }}
+                >
+                  Register Passkey
+                </Button>
+              </div>
+
+              {/* Secondary Email */}
+              <div className="p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-slate-700" />
+                    <span className="font-semibold text-xs text-slate-900">Secondary Recovery Email</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-600">
+                    {mfaSecondaryVerified ? 'Verified' : 'Not verified'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="email"
+                    value={mfaSecondaryEmail}
+                    onChange={(e) => setMfaSecondaryEmail(e.target.value)}
+                    placeholder="backup@domain.com"
+                    className="h-8 text-xs max-w-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const res = await fetch('/api/auth/mfa', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'secondary_email_send', secondaryEmail: mfaSecondaryEmail }),
+                      });
+                      const d = await res.json();
+                      if (d.ok) {
+                        setMfaEmailSent(true);
+                        toast({ title: 'Verification code sent' });
+                      } else {
+                        toast({ title: d.error || 'Failed', variant: 'destructive' });
+                      }
+                    }}
+                  >
+                    Send Code
+                  </Button>
+                </div>
+                {mfaEmailSent && (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={mfaEmailCode}
+                      onChange={(e) => setMfaEmailCode(e.target.value)}
+                      placeholder="6-digit code"
+                      maxLength={6}
+                      className="h-8 w-36 font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={async () => {
+                        const res = await fetch('/api/auth/mfa', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ action: 'secondary_email_verify', code: mfaEmailCode }),
+                        });
+                        const d = await res.json();
+                        if (d.ok) {
+                          setMfaEmailSent(false);
+                          setMfaEmailCode('');
+                          toast({ title: 'Secondary email verified' });
+                          loadMfa();
+                        } else {
+                          toast({ title: d.error || 'Invalid code', variant: 'destructive' });
+                        }
+                      }}
+                    >
+                      Verify Email
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {/* SIEM Audit Export (for Admin / Security / Compliance roles) */}
+              {['ORG_ADMIN', 'SECURITY_ADMIN', 'COMPLIANCE_ADMIN'].includes(currentUser?.role || '') && (
+                <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <div className="font-semibold text-xs text-slate-900">SIEM Audit Log Export</div>
+                    <div className="text-[11px] text-slate-500">Download NDJSON security logs (requires Step-Up MFA)</div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      const res = await fetch('/api/mail/audit/export?format=ndjson');
+                      if (res.status === 403) {
+                        setIsStepUpOpen(true);
+                        return;
+                      }
+                      if (res.ok) {
+                        const text = await res.text();
+                        const blob = new Blob([text], { type: 'application/x-ndjson' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `revletmail-siem.ndjson`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }
+                    }}
+                  >
+                    <Download className="w-3.5 h-3.5 mr-1.5" /> Export SIEM
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
+
+        <StepUpMfaModal
+          isOpen={isStepUpOpen}
+          onClose={() => setIsStepUpOpen(false)}
+          actionLabel="Verify your identity to export SIEM audit logs."
+          onVerified={() => {
+            toast({ title: 'Step-Up MFA verified — click Export SIEM again' });
+          }}
+        />
 
         {/* Footer */}
         <div className="px-4 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
