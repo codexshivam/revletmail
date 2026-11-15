@@ -1,0 +1,15 @@
+{
+  "hosting": {
+    "site": "revletmail",
+    "public": "public",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ]
+  },
+  "apphosting": {
+    "backendId": "revletmail",
+    "rootDir": "./"
+  }
+}
