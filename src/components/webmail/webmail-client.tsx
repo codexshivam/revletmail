@@ -75,6 +75,7 @@ import {
   EyeOff,
   AlertCircle,
   Check,
+  CheckCheck,
   Loader2,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -157,7 +158,6 @@ export function JmapWebmailClient({
   const [dragOverFolder, setDragOverFolder] = useState<JmapFolderRole | null>(null);
   const [selectedAliasFilter, setSelectedAliasFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [isServerSearching, setIsServerSearching] = useState(false);
   const lastServerSearchRef = React.useRef('');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
@@ -171,15 +171,10 @@ export function JmapWebmailClient({
     const trimmed = searchQuery.trim();
     if (!trimmed && !lastServerSearchRef.current) return;
 
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(() => {
       if (trimmed === lastServerSearchRef.current) return;
       lastServerSearchRef.current = trimmed;
-      setIsServerSearching(true);
-      try {
-        await serverSearchEmails(trimmed);
-      } finally {
-        setIsServerSearching(false);
-      }
+      serverSearchEmails(trimmed);
     }, 350);
 
     return () => clearTimeout(timer);
@@ -284,6 +279,70 @@ export function JmapWebmailClient({
   const [isSendingQuickReply, setIsSendingQuickReply] = useState(false);
   const [expandedThreadIds, setExpandedThreadIds] = useState<Set<string>>(new Set());
   const [showRecipientsDetails, setShowRecipientsDetails] = useState(false);
+
+  const [mdnHandledIds, setMdnHandledIds] = useState<Set<string>>(() => {
+    if (typeof window === 'undefined') return new Set();
+    try {
+      const raw = localStorage.getItem('revlet_mdn_handled_ids');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.filter((x) => typeof x === 'string'));
+      }
+    } catch {
+      // ignore
+    }
+    return new Set();
+  });
+  const [mdnSendingId, setMdnSendingId] = useState<string | null>(null);
+
+  const handleReadReceiptAction = async (msg: JmapEmail, send: boolean) => {
+    if (mdnSendingId) return;
+    setMdnSendingId(msg.id);
+    try {
+      const res = await fetch('/api/mail/emails', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          emailId: msg.id,
+          action: send ? 'send_read_receipt' : 'dismiss_read_receipt',
+          ...(send
+            ? {
+                recipientEmail: msg.dispositionNotificationTo || msg.from.email,
+                subject: msg.subject,
+              }
+            : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Failed to process read receipt');
+      }
+      setMdnHandledIds((prev) => {
+        const next = new Set(prev);
+        next.add(msg.id);
+        try {
+          localStorage.setItem('revlet_mdn_handled_ids', JSON.stringify(Array.from(next)));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      toast({
+        title: send ? 'Read receipt sent' : 'Read receipt dismissed',
+        description: send
+          ? `Notified ${msg.dispositionNotificationTo || msg.from.email} that you read this message.`
+          : undefined,
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Read receipt failed',
+        description: sanitizeUserError(err, 'Could not update read receipt.'),
+        variant: 'destructive',
+      });
+    } finally {
+      setMdnSendingId(null);
+    }
+  };
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
@@ -657,7 +716,7 @@ export function JmapWebmailClient({
     const inToken = tokens.find((t) => t.startsWith('in:'));
     const searchScope = inToken ? stripQuotes(inToken.slice(3)) : null;
 
-    return activeMailboxEmails.filter((email) => {
+    const matching = activeMailboxEmails.filter((email) => {
       // 1. Blocked sender check
       const isBlocked =
         (Array.isArray(blockedSendersList) && blockedSendersList.includes(email.from.email.toLowerCase())) ||
@@ -782,7 +841,19 @@ export function JmapWebmailClient({
 
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, searchQuery, settingsVersion, currentUser?.email, activeMailbox?.primary_email]);
+
+    if (userSettings?.conversationView === false) {
+      return matching;
+    }
+
+    const seenThreads = new Set<string>();
+    return matching.filter((email) => {
+      const key = email.threadId || email.id;
+      if (seenThreads.has(key)) return false;
+      seenThreads.add(key);
+      return true;
+    });
+  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, searchQuery, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
 
   // Keep selected email in sync
   const selectedEmail: JmapEmail | null = useMemo(() => {
@@ -3220,36 +3291,16 @@ export function JmapWebmailClient({
               })
             )}
 
-            {(hasMoreEmails || searchQuery.trim()) && (
+            {hasMoreEmails && (
               <div className="p-3 border-t border-zinc-200/70 bg-white flex flex-col gap-2 shrink-0">
-                {searchQuery.trim() && (
-                  <button
-                    type="button"
-                    disabled={isServerSearching}
-                    onClick={() => {
-                      lastServerSearchRef.current = searchQuery.trim();
-                      setIsServerSearching(true);
-                      Promise.resolve(serverSearchEmails(searchQuery.trim())).finally(() =>
-                        setIsServerSearching(false)
-                      );
-                    }}
-                    className="w-full py-1.5 px-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 text-[11px] font-medium text-slate-700 transition-colors"
-                  >
-                    {isServerSearching
-                      ? `Searching server for "${searchQuery.trim()}"...`
-                      : `Re-run server search for "${searchQuery.trim()}"`}
-                  </button>
-                )}
-                {hasMoreEmails && (
-                  <button
-                    type="button"
-                    disabled={isLoadingMore}
-                    onClick={() => loadMoreEmails()}
-                    className="w-full py-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-[11px] font-semibold text-slate-800 transition-colors"
-                  >
-                    {isLoadingMore ? 'Loading older emails...' : 'Load older emails'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={isLoadingMore}
+                  onClick={() => loadMoreEmails()}
+                  className="w-full py-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-[11px] font-semibold text-slate-800 transition-colors"
+                >
+                  {isLoadingMore ? 'Loading older emails...' : 'Load older emails'}
+                </button>
               </div>
             )}
           </div>
@@ -4105,6 +4156,15 @@ export function JmapWebmailClient({
                               className="flex items-center gap-1.5 shrink-0"
                               onClick={(e) => e.stopPropagation()}
                             >
+                              {threadMsg.folder === "sent" && threadMsg.dispositionNotificationTo && (
+                                <span
+                                  title={`Read receipt requested for ${threadMsg.dispositionNotificationTo}`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-medium"
+                                >
+                                  <CheckCheck className="w-3 h-3 text-blue-600" />
+                                  <span>Read receipt requested</span>
+                                </span>
+                              )}
                               <span className="font-mono text-slate-500 text-[11px] mr-1">
                                 {formatFullDate(threadMsg.receivedAt)}
                               </span>
@@ -4301,6 +4361,45 @@ export function JmapWebmailClient({
                                 >
                                   Details
                                 </button>
+                              </div>
+                            )}
+
+                          {threadMsg.dispositionNotificationTo &&
+                            threadMsg.folder !== "sent" &&
+                            !threadMsg.readReceiptSent &&
+                            !mdnHandledIds.has(threadMsg.id) && (
+                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-blue-50/80 border border-blue-200/80 text-xs text-slate-700">
+                                <div className="flex items-center gap-2">
+                                  <CheckCheck className="w-4 h-4 text-blue-600 shrink-0" />
+                                  <span>
+                                    The sender requested a read receipt for this message.
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={mdnSendingId === threadMsg.id}
+                                    onClick={() => handleReadReceiptAction(threadMsg, false)}
+                                    className="h-7 px-2.5 text-xs text-slate-600 hover:text-slate-900 hover:bg-blue-100/60"
+                                  >
+                                    No thanks
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={mdnSendingId === threadMsg.id}
+                                    onClick={() => handleReadReceiptAction(threadMsg, true)}
+                                    className="h-7 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                                  >
+                                    {mdnSendingId === threadMsg.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      "Send receipt"
+                                    )}
+                                  </Button>
+                                </div>
                               </div>
                             )}
 
