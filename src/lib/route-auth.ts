@@ -11,7 +11,7 @@ export type AuthResult =
   | { ok: true; session: MailUserSession }
   | { ok: false; response: NextResponse };
 
-export function requireSession(req: NextRequest): AuthResult {
+export function requireSessionAllowPendingMfa(req: NextRequest): AuthResult {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!token) {
     return {
@@ -34,6 +34,27 @@ export function requireSession(req: NextRequest): AuthResult {
   }
 
   return { ok: true, session };
+}
+
+export function requireSession(req: NextRequest): AuthResult {
+  const auth = requireSessionAllowPendingMfa(req);
+  if (!auth.ok) return auth;
+
+  if (auth.session.mfaPending && !auth.session.mfaVerified) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          ok: false,
+          code: 'MFA_REQUIRED',
+          error: 'Multi-factor authentication verification is required.',
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return auth;
 }
 
 export function requireRole(req: NextRequest, allowedRoles: string[]): AuthResult {
