@@ -270,6 +270,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     vacationResponder: { isEnabled: false, subject: 'Out of Office', body: '' },
   });
   const knownEmailIdsRef = React.useRef<Set<string>>(new Set());
+  const hasInitializedEmailsRef = React.useRef(false);
   const userSettingsRef = React.useRef<UserMailSettings>(userSettings);
   useEffect(() => {
     userSettingsRef.current = userSettings;
@@ -418,7 +419,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
         // Trigger Desktop Web Notification for newly arrived unread inbox mail when enabled
         if (
-          knownEmailIdsRef.current.size > 0 &&
+          hasInitializedEmailsRef.current &&
           userSettingsRef.current.desktopNotifications &&
           typeof window !== 'undefined' &&
           'Notification' in window &&
@@ -429,27 +430,50 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           );
           if (newUnread.length > 0) {
             const first = newUnread[0];
-            try {
-              const senderLabel = first.from.name || first.from.email || 'New Email';
-              const bodyText =
-                newUnread.length > 1
-                  ? `${first.subject || '(No Subject)'} (+${newUnread.length - 1} more)`
-                  : first.subject || '(No Subject)';
-              const notification = new Notification(senderLabel, {
-                body: bodyText,
-                tag: `revlet-mail-${first.id}`,
-                icon: '/favicon.ico',
-              });
-              notification.onclick = () => {
-                try {
-                  window.focus();
-                  notification.close();
-                } catch {}
-              };
-            } catch {}
+            const senderLabel = first.from.name || first.from.email || 'New Email';
+            const bodyText =
+              newUnread.length > 1
+                ? `${first.subject || '(No Subject)'} (+${newUnread.length - 1} more)`
+                : first.subject || '(No Subject)';
+            const notifOptions: NotificationOptions = {
+              body: bodyText,
+              tag: `revlet-mail-${first.id}`,
+              icon: '/favicon-192x192.png',
+              badge: '/favicon-48x48.png',
+              data: { url: '/mail' },
+            };
+
+            const showFallbackNotification = () => {
+              try {
+                const notification = new Notification(senderLabel, notifOptions);
+                notification.onclick = () => {
+                  try {
+                    window.focus();
+                    notification.close();
+                  } catch {}
+                };
+              } catch {}
+            };
+
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker
+                .getRegistration()
+                .then((reg) => {
+                  if (reg && typeof reg.showNotification === 'function') {
+                    return reg.showNotification(senderLabel, notifOptions);
+                  }
+                  showFallbackNotification();
+                })
+                .catch(() => {
+                  showFallbackNotification();
+                });
+            } else {
+              showFallbackNotification();
+            }
           }
         }
         mergedLive.forEach((m) => knownEmailIdsRef.current.add(m.id));
+        hasInitializedEmailsRef.current = true;
       }
     } catch (err) {
       console.warn('[RevletMailContext] Failed to fetch live emails:', err);
@@ -714,11 +738,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
     // Hydrate cached settings immediately, then load authoritative server-synced settings
     const settingsStorageKey = `revletmail_user_settings_${currentUser.email.toLowerCase()}`;
+    let cachedDesktopNotifications: boolean | undefined;
     try {
       const cachedSettingsRaw = localStorage.getItem(settingsStorageKey);
       if (cachedSettingsRaw) {
         const parsed = JSON.parse(cachedSettingsRaw);
         if (parsed && typeof parsed === 'object') {
+          if (typeof parsed.desktopNotifications === 'boolean') {
+            cachedDesktopNotifications = parsed.desktopNotifications;
+          }
           const mergedCached = { ...userSettingsRef.current, ...parsed };
           userSettingsRef.current = mergedCached;
           setUserSettings(mergedCached);
@@ -730,28 +758,60 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.ok && data.settings) {
-          userSettingsRef.current = data.settings;
-          setUserSettings(data.settings);
+          const nextSettings = {
+            ...data.settings,
+            // Preserve local notification opt-in if browser permission is granted and server returned cold-start default
+            desktopNotifications:
+              data.settings.desktopNotifications ||
+              (cachedDesktopNotifications === true &&
+                typeof window !== 'undefined' &&
+                'Notification' in window &&
+                Notification.permission === 'granted'),
+          };
+          userSettingsRef.current = nextSettings;
+          setUserSettings(nextSettings);
           try {
-            localStorage.setItem(settingsStorageKey, JSON.stringify(data.settings));
+            localStorage.setItem(settingsStorageKey, JSON.stringify(nextSettings));
           } catch {}
         }
       })
       .catch(() => {});
 
+    let isUnmounted = false;
     let eventSource: EventSource | null = null;
-    if (typeof EventSource !== 'undefined') {
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connectSse = () => {
+      if (isUnmounted || typeof EventSource === 'undefined') return;
+      if (eventSource) {
+        eventSource.close();
+      }
       eventSource = new EventSource('/api/mail/events');
       eventSource.addEventListener('mail-update', () => {
         fetchLiveEmails();
       });
-    }
+      eventSource.onerror = () => {
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        if (!isUnmounted && !reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connectSse();
+          }, 5000);
+        }
+      };
+    };
+    connectSse();
 
     const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+      // Keep fetching emails even in background tabs so desktop notifications fire reliably
       fetchLiveEmails();
-      syncAuthAndDirectory();
-    }, 30000);
+      if (typeof document === 'undefined' || !document.hidden) {
+        syncAuthAndDirectory();
+      }
+    }, 15000);
     const syncNow = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchLiveEmails();
@@ -761,6 +821,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     window.addEventListener('online', syncNow);
     document.addEventListener('visibilitychange', syncNow);
     return () => {
+      isUnmounted = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
       clearInterval(interval);
       window.removeEventListener('focus', syncNow);
