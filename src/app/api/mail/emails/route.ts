@@ -270,6 +270,13 @@ function buildJmapSearchFilter(
         (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
       );
       const listUnsubscribe = listUnsubHeader?.value ? String(listUnsubHeader.value) : undefined;
+      const mdnHeader = rawHeaders.find(
+        (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'disposition-notification-to'
+      );
+      const mdnRaw = mdnHeader?.value ? String(mdnHeader.value).trim() : '';
+      const mdnMatch = mdnRaw.match(/<([^>]+)>/) || mdnRaw.match(/([^\s<>]+@[^\s<>]+)/);
+      const dispositionNotificationTo = mdnMatch ? mdnMatch[1].trim() : undefined;
+      const readReceiptSent = Boolean(e.keywords?.$mdnsent);
       const lowerSubj = String(e.subject || '').toLowerCase();
       const lowerFrom = String(fromAddress.email || '').toLowerCase();
       const category: JmapEmail['category'] = listUnsubscribe ||
@@ -289,6 +296,8 @@ function buildJmapSearchFilter(
         folder,
         category,
         listUnsubscribe,
+        ...(dispositionNotificationTo ? { dispositionNotificationTo } : {}),
+        ...(readReceiptSent ? { readReceiptSent } : {}),
         from: fromAddress,
         to: toAddresses,
         cc: ccAddresses,
@@ -383,11 +392,94 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === 'send_read_receipt') {
+      const recipientEmail = typeof body.recipientEmail === 'string' ? body.recipientEmail.trim() : '';
+      if (!recipientEmail || !recipientEmail.includes('@')) {
+        return NextResponse.json({ ok: false, error: 'Missing or invalid recipientEmail' }, { status: 400 });
+      }
+      const originalSubject = typeof body.subject === 'string' && body.subject.trim()
+        ? body.subject.trim()
+        : '(no subject)';
+
+      const metaResponses = await callStalwartJmap([
+        ['Mailbox/get', { accountId }, 'm0'],
+        ['Identity/get', { accountId }, 'i0'],
+      ]);
+      const mailboxList: any[] = metaResponses.find((r: any) => r[2] === 'm0')?.[1]?.list || [];
+      const identityList: any[] = metaResponses.find((r: any) => r[2] === 'i0')?.[1]?.list || [];
+      const sentMailbox = mailboxList.find((m: any) => m.role === 'sent') || mailboxList[0];
+      const identity = identityList[0];
+
+      if (!sentMailbox?.id || !identity?.id) {
+        return NextResponse.json({ ok: false, error: 'Sent mailbox or sender identity unavailable' }, { status: 500 });
+      }
+
+      const senderEmail = identity.email || session.email;
+      const senderName = identity.name || senderEmail;
+      const readTime = new Date().toUTCString();
+      const mdnSubject = `Read: ${originalSubject}`;
+      const mdnText = [
+        `Your message "${originalSubject}" was displayed to ${senderName} <${senderEmail}> on ${readTime}.`,
+        '',
+        'This is an automated read receipt sent via RevletMail.',
+      ].join('\n');
+
+      await callStalwartJmap([
+        [
+          'Email/set',
+          {
+            accountId,
+            create: {
+              mdn1: {
+                mailboxIds: { [sentMailbox.id]: true },
+                keywords: { $seen: true },
+                from: [{ name: senderName, email: senderEmail }],
+                to: [{ email: recipientEmail }],
+                subject: mdnSubject,
+                bodyValues: {
+                  text: { value: mdnText },
+                },
+                textBody: [{ partId: 'text', type: 'text/plain' }],
+              },
+            },
+            update: {
+              [emailIds[0]]: {
+                'keywords/$mdnsent': true,
+              },
+            },
+          },
+          'c1',
+        ],
+        [
+          'EmailSubmission/set',
+          {
+            accountId,
+            create: {
+              sub1: {
+                emailId: '#mdn1',
+                identityId: identity.id,
+                envelope: {
+                  mailFrom: { email: senderEmail, parameters: null },
+                  rcptTo: [{ email: recipientEmail, parameters: null }],
+                },
+              },
+            },
+          },
+          's1',
+        ],
+      ]);
+
+      return NextResponse.json({ ok: true });
+    }
+
     const updatePatch: Record<string, unknown> = {};
 
     if (action === 'read') {
       updatePatch['keywords/$seen'] = true;
     } else if (action === 'unread') {
+      updatePatch['keywords/$seen'] = null;
+    } else if (action === 'dismiss_read_receipt') {
+      updatePatch['keywords/$mdnsent'] = true;
       updatePatch['keywords/$seen'] = null;
     } else if (action === 'star') {
       updatePatch['keywords/$flagged'] = true;
