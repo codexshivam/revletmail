@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -15,22 +15,6 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ShieldCheck, Smartphone, KeyRound, Mail, Loader2, AlertCircle } from 'lucide-react';
 
-function bufferToBase64Url(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  let str = '';
-  for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
-  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlToBuffer(b64u: string): ArrayBuffer {
-  const pad = '='.repeat((4 - (b64u.length % 4)) % 4);
-  const b64 = (b64u + pad).replace(/-/g, '+').replace(/_/g, '/');
-  const bin = atob(b64);
-  const arr = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return arr.buffer;
-}
-
 interface StepUpMfaModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -38,21 +22,52 @@ interface StepUpMfaModalProps {
   onVerified: (stepUpToken: string) => void;
 }
 
+function sanitizeMfaError(input: unknown, fallback = 'Verification failed. Please try again.'): string {
+  const raw = typeof input === 'string' ? input : (input as any)?.message || '';
+  if (!raw) return fallback;
+  if (/webauthn|fido2|totp|firebase|firestore|stalwart|jmap|notallowederror|abort|securityerror/i.test(raw)) {
+    if (/cancel|notallowederror|abort/i.test(raw)) {
+      return 'Verification was cancelled or timed out.';
+    }
+    return fallback;
+  }
+  return raw;
+}
+
+function toBuf(b64u: string): ArrayBuffer {
+  const b64 = (b64u + '='.repeat((4 - (b64u.length % 4)) % 4))
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+function toB64u(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let str = '';
+  for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 export function StepUpMfaModal({
   isOpen,
   onClose,
-  actionLabel = 'Verify your identity to proceed with this security action.',
+  actionLabel = 'Verify your identity to continue.',
   onVerified,
 }: StepUpMfaModalProps) {
   const [tab, setTab] = useState<'totp' | 'passkey' | 'email'>('totp');
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [passkeyCount, setPasskeyCount] = useState(0);
+  const [secondaryEmail, setSecondaryEmail] = useState('');
+  const [secondaryVerified, setSecondaryVerified] = useState(false);
+
   const [totpCode, setTotpCode] = useState('');
   const [emailCode, setEmailCode] = useState('');
   const [emailSent, setEmailSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [totpEnabled, setTotpEnabled] = useState(false);
-  const [passkeyCount, setPasskeyCount] = useState(0);
-  const [secondaryVerified, setSecondaryVerified] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -66,7 +81,11 @@ export function StepUpMfaModal({
         if (d?.ok && d.mfa) {
           setTotpEnabled(Boolean(d.mfa.totpEnabled));
           setPasskeyCount(Array.isArray(d.mfa.passkeys) ? d.mfa.passkeys.length : 0);
+          setSecondaryEmail(d.mfa.secondaryEmail || '');
           setSecondaryVerified(Boolean(d.mfa.secondaryEmailVerified));
+          if (d.mfa.totpEnabled) setTab('totp');
+          else if ((d.mfa.passkeys || []).length > 0) setTab('passkey');
+          else if (d.mfa.secondaryEmailVerified) setTab('email');
         }
       })
       .catch(() => {});
@@ -79,14 +98,14 @@ export function StepUpMfaModal({
       const res = await fetch('/api/auth/mfa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'step_up_verify', method: 'totp', code: totpCode.trim() }),
+        body: JSON.stringify({ action: 'step_up_verify', method: 'totp', code: totpCode }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Verification failed');
-      onVerified(data.stepUpToken);
+      const d = await res.json();
+      if (!res.ok || !d.ok) throw new Error(d.error || 'Verification failed');
+      onVerified(d.stepUpToken);
       onClose();
     } catch (e: any) {
-      setError(e?.message || 'Verification failed');
+      setError(sanitizeMfaError(e, 'Invalid code'));
     } finally {
       setSubmitting(false);
     }
@@ -106,22 +125,22 @@ export function StepUpMfaModal({
         body: JSON.stringify({ action: 'passkey_assert_options' }),
       });
       const opt = await optRes.json();
-      if (!optRes.ok || !opt.ok) throw new Error(opt.error || 'Could not start passkey');
+      if (!optRes.ok || !opt.ok) throw new Error(opt.error || 'Passkey verification failed');
 
-      const assertion = (await navigator.credentials.get({
+      const cred = (await navigator.credentials.get({
         publicKey: {
-          challenge: base64UrlToBuffer(opt.challenge),
+          challenge: toBuf(opt.challenge),
           allowCredentials: (opt.allowCredentials || []).map((c: any) => ({
-            id: base64UrlToBuffer(c.id),
+            id: toBuf(c.id),
             type: 'public-key',
           })),
-          userVerification: 'preferred',
           timeout: 60000,
+          userVerification: 'preferred',
         },
       })) as PublicKeyCredential | null;
 
-      if (!assertion) throw new Error('Passkey prompt cancelled.');
-      const response = assertion.response as AuthenticatorAssertionResponse;
+      if (!cred) throw new Error('Passkey verification cancelled');
+      const resp = cred.response as AuthenticatorAssertionResponse;
 
       const verRes = await fetch('/api/auth/mfa', {
         method: 'POST',
@@ -129,8 +148,8 @@ export function StepUpMfaModal({
         body: JSON.stringify({
           action: 'step_up_verify',
           method: 'passkey',
-          credentialId: bufferToBase64Url(assertion.rawId),
-          clientDataJSON: bufferToBase64Url(response.clientDataJSON),
+          credentialId: toB64u(cred.rawId),
+          clientDataJSON: toB64u(resp.clientDataJSON),
         }),
       });
       const ver = await verRes.json();
@@ -138,7 +157,7 @@ export function StepUpMfaModal({
       onVerified(ver.stepUpToken);
       onClose();
     } catch (e: any) {
-      setError(e?.message || 'Passkey verification failed');
+      setError(sanitizeMfaError(e, 'Passkey verification failed'));
     } finally {
       setSubmitting(false);
     }
@@ -153,11 +172,11 @@ export function StepUpMfaModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'secondary_email_send' }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to send code');
+      const d = await res.json();
+      if (!res.ok || !d.ok) throw new Error(d.error || 'Could not send email code');
       setEmailSent(true);
     } catch (e: any) {
-      setError(e?.message || 'Failed to send code');
+      setError(sanitizeMfaError(e, 'Could not send email code'));
     } finally {
       setSubmitting(false);
     }
@@ -170,14 +189,14 @@ export function StepUpMfaModal({
       const res = await fetch('/api/auth/mfa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'step_up_verify', method: 'secondary_email', code: emailCode.trim() }),
+        body: JSON.stringify({ action: 'step_up_verify', method: 'secondary_email', code: emailCode }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Invalid code');
-      onVerified(data.stepUpToken);
+      const d = await res.json();
+      if (!res.ok || !d.ok) throw new Error(d.error || 'Invalid email code');
+      onVerified(d.stepUpToken);
       onClose();
     } catch (e: any) {
-      setError(e?.message || 'Invalid code');
+      setError(sanitizeMfaError(e, 'Invalid email code'));
     } finally {
       setSubmitting(false);
     }
@@ -189,7 +208,7 @@ export function StepUpMfaModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <ShieldCheck className="w-5 h-5 text-blue-600" />
-            Step-Up MFA Verification
+            Verification Required
           </DialogTitle>
           <DialogDescription className="text-xs">{actionLabel}</DialogDescription>
         </DialogHeader>
