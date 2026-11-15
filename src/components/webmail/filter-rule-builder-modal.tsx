@@ -357,7 +357,7 @@ export function SieveRuleBuilderModal({
                 <div>
                   <Label className="text-xs font-semibold text-slate-800">Value</Label>
                   <Input
-                    placeholder="e.g. invoice or @stripe.com"
+                    placeholder="e.g. invoice or @example.com"
                     value={conditionValue}
                     onChange={(e) => setConditionValue(e.target.value)}
                     className="h-8 text-xs bg-white mt-1"
