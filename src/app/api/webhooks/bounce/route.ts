@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { AwsSesDnsService } from '@/services/aws-ses-dns';
+import { AwsSesDnsService } from '@/services/mail-dns-service';
 import { INITIAL_ORGANIZATIONS } from '@/lib/seed-data';
 
 /**
