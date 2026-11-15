@@ -267,7 +267,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     desktopNotifications: false,
     trustedSenders: [],
     blockedSenders: [],
-    vacationResponder: { isEnabled: false, subject: 'Out of Office', body: '' },
   });
   const knownEmailIdsRef = React.useRef<Set<string>>(new Set());
   const hasInitializedEmailsRef = React.useRef(false);
@@ -567,9 +566,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               )
             )
           : prev.blockedSenders,
-        vacationResponder: updates.vacationResponder
-          ? { ...prev.vacationResponder, ...updates.vacationResponder }
-          : prev.vacationResponder,
       };
       userSettingsRef.current = next;
       setUserSettings(next);
