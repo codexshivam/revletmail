@@ -16,8 +16,8 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
           className="flex items-center gap-2 hover:opacity-85 transition-opacity"
         >
           <img src="/favicon.svg" alt="" className="w-6 h-6 shrink-0" />
-          <span className="font-semibold text-base tracking-tight text-slate-900">
-            Revlet <span className="font-normal text-blue-600">Mail</span>
+          <span className="font-semibold text-base tracking-tight text-zinc-950">
+            Revlet<span className="font-normal text-zinc-500">Mail</span>
           </span>
         </Link>
 

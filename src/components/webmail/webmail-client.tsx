@@ -2055,7 +2055,7 @@ export function JmapWebmailClient({
           <div className="inline-flex items-center gap-2.5">
             <img src="/favicon.svg" alt="" className="w-6 h-6 shrink-0" />
             <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
-              Revlet<span className="font-semibold text-blue-600">Mail</span>
+              Revlet<span className="font-medium text-zinc-500">Mail</span>
             </span>
           </div>
           {isMobileDrawer && (
@@ -2434,7 +2434,7 @@ export function JmapWebmailClient({
             <div className="hidden xs:inline-flex items-center gap-2">
               <img src="/favicon.svg" alt="" className="w-5 h-5 shrink-0" />
               <span className="font-bold text-[16px] tracking-tight text-slate-950 font-headline">
-                Revlet<span className="font-semibold text-blue-600">Mail</span>
+                Revlet<span className="font-medium text-zinc-500">Mail</span>
               </span>
             </div>
           </div>

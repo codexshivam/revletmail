@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none" role="img" aria-label="RevletMail OpenGraph Banner">
+  <defs>
+    <radialGradient id="bn-glow" cx="24%" cy="50%" r="85%">
+      <stop offset="0%" stop-color="#27272A" stop-opacity="0.55"/>
+      <stop offset="45%" stop-color="#18181B" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#09090B" stop-opacity="1"/>
+    </radialGradient>
+    
+    <linearGradient id="rmb-left" x1="128" y1="320" x2="512" y2="832" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E4E4E7"/>
+      <stop offset="50%" stop-color="#A1A1AA"/>
+      <stop offset="100%" stop-color="#71717A"/>
+    </linearGradient>
+
+    <linearGradient id="rmb-right" x1="420" y1="832" x2="896" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A1A1AA"/>
+      <stop offset="45%" stop-color="#D4D4D8"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+
+    <linearGradient id="rmb-crest" x1="128" y1="192" x2="896" y2="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#E4E4E7"/>
+      <stop offset="100%" stop-color="#D4D4D8"/>
+    </linearGradient>
+
+    <linearGradient id="rmb-fold" x1="430" y1="580" x2="560" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="rmb-rim" x1="140" y1="192" x2="880" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  
+  </defs>
+  <rect width="1200" height="630" fill="#09090B"/>
+  <rect width="1200" height="630" fill="url(#bn-glow)"/>
+  <g stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1">
+    <line x1="0" y1="157" x2="1200" y2="157"/>
+    <line x1="0" y1="315" x2="1200" y2="315"/>
+    <line x1="0" y1="473" x2="1200" y2="473"/>
+    <line x1="300" y1="0" x2="300" y2="630"/>
+    <line x1="600" y1="0" x2="600" y2="630"/>
+    <line x1="900" y1="0" x2="900" y2="630"/>
+  </g>
+  <g transform="translate(108, 175) scale(0.273)">
+    
+    <clipPath id="rmb-body-clip">
+      <path d="
+        M 128 398
+        C 128 366, 166 350, 192 370
+        L 452 586
+        Q 512 634 572 586
+        L 832 370
+        C 858 350, 896 366, 896 398
+        L 896 744
+        A 88 88 0 0 1 808 832
+        L 216 832
+        A 88 88 0 0 1 128 744
+        Z
+      "/>
+    </clipPath>
+
+    <g clip-path="url(#rmb-body-clip)">
+      <rect x="128" y="340" width="768" height="492" fill="url(#rmb-left)"/>
+      <path d="M 250 832 L 512 560 L 570 610 L 350 832 Z" fill="url(#rmb-fold)"/>
+      <path d="M 296 832 L 512 612 L 896 348 L 896 832 Z" fill="url(#rmb-right)"/>
+    </g>
+
+    <path d="
+      M 142 248
+      C 166 196, 232 178, 282 218
+      L 480 380
+      Q 512 406 544 380
+      L 742 218
+      C 792 178, 858 196, 882 248
+      C 898 282, 886 324, 856 348
+      L 568 562
+      Q 512 608 456 562
+      L 168 348
+      C 138 324, 126 282, 142 248
+      Z
+    " fill="url(#rmb-crest)"/>
+
+    <path d="
+      M 148 242
+      C 172 196, 234 182, 282 220
+      L 480 382
+      Q 512 408 544 382
+      L 742 220
+      C 790 182, 852 196, 876 242
+      C 848 208, 792 198, 742 236
+      L 544 398
+      Q 512 424 480 398
+      L 282 236
+      C 232 198, 176 208, 148 242
+      Z
+    " fill="url(#rmb-rim)"/>
+  
+  </g>
+  <text x="424" y="346" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Avenir Next', 'Helvetica Neue', Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="-3" fill="#FFFFFF">Revlet<tspan fill="#A1A1AA" font-weight="500" dx="4">Mail</tspan></text>
+  <text x="428" y="408" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Avenir Next', 'Helvetica Neue', Arial, sans-serif" font-size="26" font-weight="500" letter-spacing="-0.2" fill="#A1A1AA">Sovereign Enterprise Mail &amp; Zero-Trust Messaging</text>
+  <text x="428" y="458" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="600" letter-spacing="1.2" fill="#71717A">mail.revlet.me</text>
+</svg>

@@ -1,41 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="3560" height="1024" viewBox="0 0 3560 1024" fill="none" role="img" aria-label="RevletMail Logo">
+<svg xmlns="http://www.w3.org/2000/svg" width="3260" height="1024" viewBox="0 0 3260 1024" fill="none" role="img" aria-label="RevletMail Logo">
   <title>RevletMail</title>
   <defs>
-    <!-- Left Envelope Wing: Electric Indigo to Royal Blue -->
     <linearGradient id="rml-left" x1="128" y1="320" x2="512" y2="832" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4F46E5"/>
-      <stop offset="50%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#1D4ED8"/>
+      <stop offset="0%" stop-color="#E4E4E7"/>
+      <stop offset="50%" stop-color="#A1A1AA"/>
+      <stop offset="100%" stop-color="#71717A"/>
     </linearGradient>
 
-    <!-- Right Ascent Wing: Royal Blue to Electric Sky Cyan -->
     <linearGradient id="rml-right" x1="420" y1="832" x2="896" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3730A3"/>
-      <stop offset="45%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#38BDF8"/>
+      <stop offset="0%" stop-color="#A1A1AA"/>
+      <stop offset="45%" stop-color="#D4D4D8"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
     </linearGradient>
 
-    <!-- Upper Signal Crest (Winged Chevron Flap): Royal Cobalt to Sky Cyan -->
     <linearGradient id="rml-crest" x1="128" y1="192" x2="896" y2="560" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="50%" stop-color="#3B82F6"/>
-      <stop offset="100%" stop-color="#06B6D4"/>
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#E4E4E7"/>
+      <stop offset="100%" stop-color="#D4D4D8"/>
     </linearGradient>
 
-    <!-- Center Overlap Shadow on Right Wing -->
     <linearGradient id="rml-fold" x1="430" y1="580" x2="560" y2="740" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#060B26" stop-opacity="0.42"/>
-      <stop offset="100%" stop-color="#060B26" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
     </linearGradient>
 
-    <!-- Specular Rim Light on Upper Crest -->
     <linearGradient id="rml-rim" x1="140" y1="192" x2="880" y2="440" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65"/>
-      <stop offset="55%" stop-color="#BAE6FD" stop-opacity="0.32"/>
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.35"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <g transform="translate(20, 0)">
+  <g transform="translate(24, 0)">
     
     <clipPath id="rml-body-clip">
       <path d="
@@ -53,31 +48,12 @@
       "/>
     </clipPath>
 
-    <!-- 1 & 2. Lower Sculpted Envelope Body (Left Wing + Right Ascent Wing) -->
     <g clip-path="url(#rml-body-clip)">
-      <!-- Left Envelope Wing -->
       <rect x="128" y="340" width="768" height="492" fill="url(#rml-left)"/>
-
-      <!-- Diagonal Origami Fold Shadow cast by Right Ascent Wing -->
-      <path d="
-        M 250 832
-        L 512 560
-        L 570 610
-        L 350 832
-        Z
-      " fill="url(#rml-fold)"/>
-
-      <!-- Right Ascent Wing overlapping from bottom-left to top-right -->
-      <path d="
-        M 296 832
-        L 512 612
-        L 896 348
-        L 896 832
-        Z
-      " fill="url(#rml-right)"/>
+      <path d="M 250 832 L 512 560 L 570 610 L 350 832 Z" fill="url(#rml-fold)"/>
+      <path d="M 296 832 L 512 612 L 896 348 L 896 832 Z" fill="url(#rml-right)"/>
     </g>
 
-    <!-- 3. Upper Signal Crest (Winged Envelope Flap separated by precision negative-space channel) -->
     <path d="
       M 142 248
       C 166 196, 232 178, 282 218
@@ -93,7 +69,6 @@
       Z
     " fill="url(#rml-crest)"/>
 
-    <!-- Specular Rim Highlight on Upper Crest -->
     <path d="
       M 148 242
       C 172 196, 234 182, 282 220
@@ -110,5 +85,5 @@
     " fill="url(#rml-rim)"/>
   
   </g>
-  <text x="970" y="675" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="472" font-weight="800" letter-spacing="-14" fill="#FFFFFF">Revlet<tspan fill="#38BDF8" font-weight="600" dx="6">Mail</tspan></text>
+  <text x="1055" y="670" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Avenir Next', 'Helvetica Neue', Arial, sans-serif" font-size="438" font-weight="700" letter-spacing="-10" fill="#FFFFFF">Revlet<tspan fill="#A1A1AA" font-weight="500" dx="8">Mail</tspan></text>
 </svg>
