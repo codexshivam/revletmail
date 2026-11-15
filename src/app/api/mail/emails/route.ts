@@ -326,6 +326,117 @@ function buildJmapSearchFilter(
       };
     });
 
+    // Best-effort Vacation Responder auto-reply for newly arrived unread inbox messages
+    if (position === 0) {
+      const recentCutoff = Date.now() - 24 * 60 * 60 * 1000;
+      const candidateRaw = rawEmails.filter((e: any) => {
+        const mapped = liveEmails.find((le) => le.id === e.id);
+        if (!mapped || mapped.folder !== 'inbox' || !mapped.isUnread) return false;
+        if (e.keywords?.$autoreplied) return false;
+        const ts = new Date(mapped.receivedAt).getTime();
+        if (Number.isNaN(ts) || ts < recentCutoff) return false;
+        const fromLower = (mapped.from.email || '').toLowerCase();
+        if (!fromLower || fromLower === session.email.toLowerCase()) return false;
+        if (/\b(noreply|no-reply|mailer-daemon|postmaster|bounce)\b/.test(fromLower)) return false;
+        return true;
+      });
+
+      if (candidateRaw.length > 0) {
+        void (async () => {
+          try {
+            const controlPlaneUrl = (
+              process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
+            ).replace(/\/$/, '');
+            const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+            if (!internalSecret) return;
+            const settingsRes = await fetch(
+              `${controlPlaneUrl}/api/mail/v1/user-settings?orgId=${encodeURIComponent(session.orgId)}&email=${encodeURIComponent(session.email.toLowerCase())}`,
+              {
+                headers: { 'x-revlet-internal-secret': internalSecret },
+                cache: 'no-store',
+              }
+            );
+            if (!settingsRes.ok) return;
+            const settingsJson = await settingsRes.json().catch(() => null);
+            const vac = settingsJson?.state?.settings?.vacationResponder;
+            if (!vac?.isEnabled || !String(vac.body || '').trim()) return;
+
+            const todayStr = new Date().toISOString().slice(0, 10);
+            if (vac.fromDate && todayStr < vac.fromDate) return;
+            if (vac.toDate && todayStr > vac.toDate) return;
+
+            const metaResponses = await callStalwartJmap([
+              ['Mailbox/get', { accountId }, 'm0'],
+              ['Identity/get', { accountId }, 'i0'],
+            ]);
+            const mailboxList: any[] = metaResponses.find((r: any) => r[2] === 'm0')?.[1]?.list || [];
+            const identityList: any[] = metaResponses.find((r: any) => r[2] === 'i0')?.[1]?.list || [];
+            const sentMailbox = mailboxList.find((m: any) => m.role === 'sent') || mailboxList[0];
+            const identity = identityList[0];
+            if (!sentMailbox?.id || !identity?.id) return;
+
+            const senderEmail = identity.email || session.email;
+            const senderName = identity.name || senderEmail;
+
+            for (const rawMsg of candidateRaw.slice(0, 5)) {
+              const mapped = liveEmails.find((le) => le.id === rawMsg.id);
+              if (!mapped?.from.email) continue;
+              const origMsgId = Array.isArray(rawMsg.messageId) ? rawMsg.messageId[0] : undefined;
+              const replySubject = `${vac.subject || 'Out of Office'}: ${mapped.subject || '(no subject)'}`;
+              await callStalwartJmap([
+                [
+                  'Email/set',
+                  {
+                    accountId,
+                    create: {
+                      vac1: {
+                        mailboxIds: { [sentMailbox.id]: true },
+                        keywords: { $seen: true },
+                        from: [{ name: senderName, email: senderEmail }],
+                        to: [{ name: mapped.from.name || mapped.from.email, email: mapped.from.email }],
+                        ...(origMsgId ? { inReplyTo: [origMsgId], references: [origMsgId] } : {}),
+                        'header:Auto-Submitted': 'auto-replied',
+                        subject: replySubject,
+                        bodyValues: {
+                          text: { value: String(vac.body) },
+                        },
+                        textBody: [{ partId: 'text', type: 'text/plain' }],
+                      },
+                    },
+                    update: {
+                      [rawMsg.id]: {
+                        'keywords/$autoreplied': true,
+                      },
+                    },
+                  },
+                  'c1',
+                ],
+                [
+                  'EmailSubmission/set',
+                  {
+                    accountId,
+                    create: {
+                      sub1: {
+                        emailId: '#vac1',
+                        identityId: identity.id,
+                        envelope: {
+                          mailFrom: { email: senderEmail, parameters: null },
+                          rcptTo: [{ email: mapped.from.email, parameters: null }],
+                        },
+                      },
+                    },
+                  },
+                  's1',
+                ],
+              ]);
+            }
+          } catch {
+            // Never block email listing on vacation auto-reply errors
+          }
+        })();
+      }
+    }
+
     const effectiveTotal = totalCount > 0 ? totalCount : liveEmails.length;
     return NextResponse.json({
       ok: true,
