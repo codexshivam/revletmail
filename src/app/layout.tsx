@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Inter, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import { RevletMailProvider } from '@/context/revlet-mail-context';
+import { RevletMailTelemetryProvider } from '@/lib/firebase-telemetry';
 import { Toaster } from '@/components/ui/toaster';
 
 const inter = Inter({
@@ -49,6 +50,7 @@ export default function RootLayout({
           Skip to main content
         </a>
         <RevletMailProvider>
+          <RevletMailTelemetryProvider />
           <div id="main-content" tabIndex={-1} className="focus:outline-none">
             {children}
           </div>
