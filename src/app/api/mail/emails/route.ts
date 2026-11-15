@@ -7,6 +7,7 @@ import {
   callStalwartJmap as callStalwartJmapRaw,
   resolveStalwartAccountId,
 } from '@/lib/mail-server-client';
+import { fetchPersistedUserState } from '@/lib/user-settings-store';
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
   const data = await callStalwartJmapRaw(methodCalls);
@@ -344,26 +345,17 @@ function buildJmapSearchFilter(
       if (candidateRaw.length > 0) {
         void (async () => {
           try {
-            const controlPlaneUrl = (
-              process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
-            ).replace(/\/$/, '');
-            const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-            if (!internalSecret) return;
-            const settingsRes = await fetch(
-              `${controlPlaneUrl}/api/mail/v1/user-settings?orgId=${encodeURIComponent(session.orgId)}&email=${encodeURIComponent(session.email.toLowerCase())}`,
-              {
-                headers: { 'x-revlet-internal-secret': internalSecret },
-                cache: 'no-store',
-              }
-            );
-            if (!settingsRes.ok) return;
-            const settingsJson = await settingsRes.json().catch(() => null);
-            const vac = settingsJson?.state?.settings?.vacationResponder;
-            if (!vac?.isEnabled || !String(vac.body || '').trim()) return;
+            const userState = await fetchPersistedUserState(session.orgId, session.email);
+            const vac = userState?.settings?.vacationResponder;
+            if (!vac?.isEnabled) return;
 
             const todayStr = new Date().toISOString().slice(0, 10);
             if (vac.fromDate && todayStr < vac.fromDate) return;
             if (vac.toDate && todayStr > vac.toDate) return;
+
+            const replyBodyText =
+              String(vac.body || '').trim() ||
+              'Thank you for your message. I am currently out of the office and will respond when I return.';
 
             const metaResponses = await callStalwartJmap([
               ['Mailbox/get', { accountId }, 'm0'],
@@ -398,7 +390,7 @@ function buildJmapSearchFilter(
                         'header:Auto-Submitted': 'auto-replied',
                         subject: replySubject,
                         bodyValues: {
-                          text: { value: String(vac.body) },
+                          text: { value: replyBodyText },
                         },
                         textBody: [{ partId: 'text', type: 'text/plain' }],
                       },
