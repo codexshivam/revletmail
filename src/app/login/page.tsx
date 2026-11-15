@@ -287,7 +287,7 @@ export default function MailLoginPage() {
                 </h1>
                 <p className="text-xs text-slate-500 leading-relaxed">
                   {mfaStep === 'enroll'
-                    ? 'Your organization enforces 2-Step Verification. Scan the QR code below with Google Authenticator, 1Password, or Authy to continue.'
+                    ? 'Your organization enforces 2-Step Verification. Scan the QR code below with your authenticator app to continue.'
                     : 'To help keep your mailbox safe, verify it’s really you using your second factor.'}
                 </p>
               </div>
@@ -354,7 +354,7 @@ export default function MailLoginPage() {
                     <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
                     <div>
                       <div className="text-xs font-semibold text-slate-900">Authenticator app</div>
-                      <div className="text-[11px] text-slate-500">Google Authenticator, 1Password, or Authy</div>
+                      <div className="text-[11px] text-slate-500">Time-based 6-digit verification code</div>
                     </div>
                   </button>
                 )}
@@ -504,7 +504,7 @@ export default function MailLoginPage() {
                 type="email"
                 required
                 autoComplete="email"
-                placeholder="user@example.org"
+                placeholder="user@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={isLoading}
