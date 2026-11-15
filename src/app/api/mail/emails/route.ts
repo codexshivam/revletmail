@@ -239,12 +239,17 @@ function buildJmapSearchFilter(
       if (folder === 'sent' || folder === 'drafts') {
         targetDelivered = toAddresses[0]?.email || '';
       } else {
-        const sessionAliases = Array.isArray(session.aliases)
-          ? session.aliases.map((a: string) => a.toLowerCase())
-          : [];
+        const sessionAliasesAndShared = [
+          ...(Array.isArray(session.aliases)
+            ? session.aliases.map((a: string) => a.toLowerCase())
+            : []),
+          ...(Array.isArray(session.sharedMailboxes)
+            ? session.sharedMailboxes.map((sm) => (sm.email || '').toLowerCase()).filter(Boolean)
+            : []),
+        ];
         const matchedAlias = toAddresses
           .concat(ccAddresses || [])
-          .find((r: any) => r.email && sessionAliases.includes(r.email.toLowerCase()));
+          .find((r: any) => r.email && sessionAliasesAndShared.includes(r.email.toLowerCase()));
 
         if (matchedAlias?.email) {
           targetDelivered = matchedAlias.email.toLowerCase();
@@ -1024,6 +1029,9 @@ export async function POST(req: NextRequest) {
               mailboxIds: { [sentMailboxId]: true },
               keywords: { $seen: true },
               from: [{ name: senderName, email: senderEmail }],
+              ...(senderEmail !== session.email.toLowerCase()
+                ? { replyTo: [{ name: senderName, email: senderEmail }] }
+                : {}),
               to: toObjs,
               ...(ccObjs ? { cc: ccObjs } : {}),
               ...(bccObjs ? { bcc: bccObjs } : {}),
@@ -1080,6 +1088,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const createdMsg = emailSetEntry[1]?.created?.msg1 || {};
     const subSetEntry = submitResponses.find((r: any) => r[2] === 's1');
     if (!subSetEntry || subSetEntry[0] === 'error') {
       const desc =
@@ -1087,20 +1096,135 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: desc }, { status: 502 });
     }
 
+    let createdSub = subSetEntry[1]?.created?.sub1 || {};
     const notCreatedSub = subSetEntry[1]?.notCreated?.sub1;
     if (notCreatedSub) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error:
-            notCreatedSub.description || `Outbound submission rejected (${notCreatedSub.type})`,
-        },
-        { status: 400 }
-      );
+      // If sending from a Shared Mailbox (which is an x:MailingList principal on Stalwart),
+      // retry EmailSubmission/set using the authenticated delegate's envelope address on the same SES domain
+      if (createdMsg.id && senderEmail !== session.email.toLowerCase()) {
+        const fallbackSubRes = await callStalwartJmap([
+          [
+            'EmailSubmission/set',
+            {
+              accountId,
+              create: {
+                subFallback: {
+                  emailId: createdMsg.id,
+                  identityId: idList[0]?.id || identityId,
+                  envelope: {
+                    mailFrom: { email: session.email.toLowerCase(), parameters: null },
+                    rcptTo: allRecipients.map((email) => ({ email, parameters: null })),
+                  },
+                },
+              },
+            },
+            'sFallback',
+          ],
+        ]);
+        const fbEntry = fallbackSubRes.find((r: any) => r[2] === 'sFallback');
+        const fbCreated = fbEntry?.[1]?.created?.subFallback;
+        if (fbCreated) {
+          createdSub = fbCreated;
+        } else {
+          const fbNotCreated = fbEntry?.[1]?.notCreated?.subFallback;
+          return NextResponse.json(
+            {
+              ok: false,
+              error:
+                fbNotCreated?.description ||
+                notCreatedSub.description ||
+                `Outbound submission rejected (${notCreatedSub.type})`,
+            },
+            { status: 400 }
+          );
+        }
+      } else {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              notCreatedSub.description || `Outbound submission rejected (${notCreatedSub.type})`,
+          },
+          { status: 400 }
+        );
+      }
     }
 
-    const createdMsg = emailSetEntry[1]?.created?.msg1 || {};
-    const createdSub = subSetEntry[1]?.created?.sub1 || {};
+    // Replicate sent message to other FULL_ACCESS / READ_ONLY delegates when sending as a Shared Mailbox
+    const isSharedMailboxSender = (session.sharedMailboxes || []).some(
+      (sm) => (sm.email || '').toLowerCase() === senderEmail
+    );
+    if (isSharedMailboxSender && session.orgDomain) {
+      (async () => {
+        try {
+          const dirRes = await fetch(
+            `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(session.orgDomain)}`,
+            {
+              headers: { Authorization: `Bearer ${internalSecret}` },
+              cache: 'no-store',
+            }
+          );
+          if (!dirRes.ok) return;
+          const dirData = await dirRes.json().catch(() => ({}));
+          const smEntry = (dirData.sharedMailboxes || []).find(
+            (s: any) => String(s?.email || '').toLowerCase() === senderEmail
+          );
+          if (!smEntry || !Array.isArray(smEntry.delegates)) return;
+          for (const del of smEntry.delegates) {
+            const delEmail = String(del?.email || '').toLowerCase().trim();
+            if (
+              !delEmail ||
+              delEmail === session.email.toLowerCase() ||
+              (del.accessLevel !== 'FULL_ACCESS' && del.accessLevel !== 'READ_ONLY')
+            ) {
+              continue;
+            }
+            const delAccId = await resolveStalwartAccountId(delEmail);
+            if (!delAccId) continue;
+            const delMbRes = await callStalwartJmap([
+              ['Mailbox/get', { accountId: delAccId, ids: null }, 'dmb'],
+            ]);
+            const delMbList: any[] =
+              delMbRes.find((r: any) => r[0] === 'Mailbox/get')?.[1]?.list || [];
+            const delSentMb =
+              delMbList.find((m) => (m.role || '').toLowerCase() === 'sent') ||
+              delMbList.find((m) => (m.name || '').toLowerCase().includes('sent')) ||
+              delMbList[0];
+            if (!delSentMb?.id) continue;
+            await callStalwartJmap([
+              [
+                'Email/set',
+                {
+                  accountId: delAccId,
+                  create: {
+                    sharedCopy: {
+                      mailboxIds: { [delSentMb.id]: true },
+                      keywords: { $seen: true },
+                      from: [{ name: senderName, email: senderEmail }],
+                      replyTo: [{ name: senderName, email: senderEmail }],
+                      to: toObjs,
+                      ...(ccObjs ? { cc: ccObjs } : {}),
+                      ...(inReplyTo.length > 0 ? { inReplyTo } : {}),
+                      ...(references.length > 0 ? { references } : {}),
+                      subject: finalSubject,
+                      bodyValues: {
+                        text: { value: finalText },
+                        html: { value: finalHtml },
+                      },
+                      textBody: [{ partId: 'text', type: 'text/plain' }],
+                      htmlBody: [{ partId: 'html', type: 'text/html' }],
+                    },
+                  },
+                },
+                'cCopy',
+              ],
+            ]);
+          }
+        } catch {
+          // Non-fatal background sync for shared mailbox delegates
+        }
+      })();
+    }
 
     // 3. Poll EmailSubmission/get briefly to verify real SMTP / AWS SES relay status
     let finalSmtpMessage = `250 2.0.0 OK — Delivered (${allRecipients.join(', ')})`;
