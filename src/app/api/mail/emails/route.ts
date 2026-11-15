@@ -6,7 +6,7 @@ import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
 import {
   callStalwartJmap as callStalwartJmapRaw,
   resolveStalwartAccountId,
-} from '@/lib/stalwart-client';
+} from '@/lib/mail-server-client';
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
   const data = await callStalwartJmapRaw(methodCalls);

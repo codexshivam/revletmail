@@ -30,8 +30,8 @@ import {
   INITIAL_PURGE_REPORTS,
   INITIAL_STALWART_SYNC_LOGS,
 } from '@/lib/seed-data';
-import { StalwartAdminService } from '@/services/stalwart-admin';
-import { AwsSesDnsService } from '@/services/aws-ses-dns';
+import { StalwartAdminService } from '@/services/mail-directory-service';
+import { AwsSesDnsService } from '@/services/mail-dns-service';
 import { OutboundQuotaProxyService } from '@/services/outbound-quota';
 import { EphemeralPurgeEngine } from '@/services/ephemeral-purge';
 import { MailUserSession } from '@/lib/session';

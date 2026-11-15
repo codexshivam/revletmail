@@ -5,7 +5,7 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
-import { callStalwartJmap } from '@/lib/stalwart-client';
+import { callStalwartJmap } from '@/lib/mail-server-client';
 
 export async function GET(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;

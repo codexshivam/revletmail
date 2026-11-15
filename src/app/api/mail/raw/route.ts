@@ -5,7 +5,7 @@ import {
   getJmapSessionMetadata,
   getStalwartConfig,
   resolveStalwartAccountId,
-} from '@/lib/stalwart-client';
+} from '@/lib/mail-server-client';
 
 export async function GET(req: NextRequest) {
   const auth = requireSession(req);

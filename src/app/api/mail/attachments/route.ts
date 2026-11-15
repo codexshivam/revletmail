@@ -5,7 +5,7 @@ import {
   getJmapSessionMetadata,
   getStalwartConfig,
   resolveStalwartAccountId,
-} from '@/lib/stalwart-client';
+} from '@/lib/mail-server-client';
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
 const SAFE_INLINE_IMAGE_TYPES = new Set([

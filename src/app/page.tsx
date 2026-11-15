@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { JmapWebmailClient } from '@/components/webmail/jmap-webmail-client';
+import { JmapWebmailClient } from '@/components/webmail/webmail-client';
 import { useRevletMail } from '@/context/revlet-mail-context';
 
 export default function RevletMailHomePage() {

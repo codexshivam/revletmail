@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
-import { callStalwartJmap, resolveStalwartAccountId } from '@/lib/stalwart-client';
+import { callStalwartJmap, resolveStalwartAccountId } from '@/lib/mail-server-client';
 
 export const dynamic = 'force-dynamic';
 

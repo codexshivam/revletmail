@@ -10,7 +10,7 @@
 //     Group Fan-Out, Catch-All Delivery, and >21-Day Ephemeral Purge Candidates
 // ============================================================================
 
-import { AwsSesDnsService } from '@/services/aws-ses-dns';
+import { AwsSesDnsService } from '@/services/mail-dns-service';
 import {
   Domain,
   EmailAlias,
