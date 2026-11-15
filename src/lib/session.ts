@@ -21,6 +21,10 @@ export interface MailUserSession {
   sharedMailboxes?: SharedMailboxAccess[];
   orgUnitPath: string;
   isCatchAllTarget: boolean;
+  mfaPending?: boolean;
+  mfaVerified?: boolean;
+  enforceMfa?: boolean;
+  enrolledMethods?: string[];
   identities: Array<{
     id: string;
     name: string;
