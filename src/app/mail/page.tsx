@@ -18,9 +18,11 @@ export default function WebmailRoutePage() {
   if (isAuthLoading || !currentUser) {
     return (
       <div className="h-screen w-full flex items-center justify-center bg-white select-none">
-        <span className="text-[30px] font-semibold text-slate-800 tracking-tight leading-none">
-          RevletMail
-        </span>
+        <img
+          src="/logo-4k.png"
+          alt="RevletMail"
+          className="h-12 w-auto object-contain select-none"
+        />
       </div>
     );
   }
