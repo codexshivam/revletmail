@@ -190,7 +190,7 @@ export async function GET(req: NextRequest) {
         [['VacationResponse/get', { accountId, ids: ['singleton'] }, 'vacGet']],
         ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:vacationresponse']
       );
-      const vacList = vacRes?.[0]?.[1]?.list;
+      const vacList = vacRes?.methodResponses?.[0]?.[1]?.list;
       if (Array.isArray(vacList) && vacList[0]) {
         const jmapVac = vacList[0];
         state.settings.vacationResponder = {
@@ -327,7 +327,7 @@ export async function PUT(req: NextRequest) {
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/\n/g, '<br/>');
-          await callStalwartJmap(
+          const vacSetRes = await callStalwartJmap(
             [
               [
                 'VacationResponse/set',
@@ -349,7 +349,10 @@ export async function PUT(req: NextRequest) {
             ],
             ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:vacationresponse']
           );
-          jmapSync.vacationSynced = true;
+          const vacMethod = vacSetRes?.methodResponses?.[0];
+          if (vacMethod?.[0] === 'VacationResponse/set' && vacMethod?.[1]?.updated?.singleton !== undefined) {
+            jmapSync.vacationSynced = true;
+          }
         } catch {
           // Graceful fallback when server VacationResponse capability is not active
         }
