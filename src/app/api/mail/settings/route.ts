@@ -32,17 +32,99 @@ const DEFAULT_SETTINGS: UserMailSettings = {
 
 const userStateStore = new Map<string, StoredUserState>();
 
+function getControlPlaneConfig() {
+  const controlPlaneUrl = (
+    process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
+  ).replace(/\/$/, '');
+  const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+  return { controlPlaneUrl, internalSecret };
+}
+
+function mergeWithDefaults(partial?: Partial<StoredUserState> | null): StoredUserState {
+  const s = (partial?.settings || {}) as Partial<UserMailSettings>;
+  return {
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...s,
+      trustedSenders: Array.isArray(s.trustedSenders)
+        ? Array.from(new Set(s.trustedSenders.map((e) => String(e).toLowerCase().trim()).filter(Boolean)))
+        : [],
+      blockedSenders: Array.isArray(s.blockedSenders)
+        ? Array.from(new Set(s.blockedSenders.map((e) => String(e).toLowerCase().trim()).filter(Boolean)))
+        : [],
+      vacationResponder: {
+        ...DEFAULT_SETTINGS.vacationResponder,
+        ...(s.vacationResponder || {}),
+      },
+    },
+    sieveRules: Array.isArray(partial?.sieveRules) ? partial!.sieveRules : [],
+    snippets: Array.isArray(partial?.snippets) ? partial!.snippets : [],
+    identityOverrides:
+      partial?.identityOverrides && typeof partial.identityOverrides === 'object'
+        ? partial.identityOverrides
+        : {},
+    updatedAt: partial?.updatedAt || new Date().toISOString(),
+  };
+}
+
+async function fetchPersistedUserState(orgId: string | undefined, email: string): Promise<StoredUserState | null> {
+  const { controlPlaneUrl, internalSecret } = getControlPlaneConfig();
+  if (!internalSecret) return null;
+  try {
+    const qs = new URLSearchParams({ email: email.toLowerCase().trim() });
+    if (orgId) qs.set('orgId', orgId);
+    const res = await fetch(`${controlPlaneUrl}/api/mail/v1/user-settings?${qs.toString()}`, {
+      headers: { Authorization: `Bearer ${internalSecret}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.ok) return null;
+    return mergeWithDefaults({
+      settings: data.settings || undefined,
+      sieveRules: data.sieveRules || undefined,
+      snippets: data.snippets || undefined,
+      identityOverrides: data.identityOverrides || undefined,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function savePersistedUserState(
+  orgId: string | undefined,
+  email: string,
+  state: StoredUserState
+): Promise<boolean> {
+  const { controlPlaneUrl, internalSecret } = getControlPlaneConfig();
+  if (!internalSecret) return false;
+  try {
+    const res = await fetch(`${controlPlaneUrl}/api/mail/v1/user-settings`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${internalSecret}`,
+      },
+      body: JSON.stringify({
+        orgId: orgId || '',
+        email: email.toLowerCase().trim(),
+        settings: state.settings,
+        sieveRules: state.sieveRules,
+        snippets: state.snippets,
+        identityOverrides: state.identityOverrides,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 function getOrInitUserState(email: string): StoredUserState {
   const key = email.toLowerCase();
   const existing = userStateStore.get(key);
   if (existing) return existing;
-  const fresh: StoredUserState = {
-    settings: { ...DEFAULT_SETTINGS, trustedSenders: [], blockedSenders: [], vacationResponder: { ...DEFAULT_SETTINGS.vacationResponder } },
-    sieveRules: [],
-    snippets: [],
-    identityOverrides: {},
-    updatedAt: new Date().toISOString(),
-  };
+  const fresh = mergeWithDefaults();
   userStateStore.set(key, fresh);
   return fresh;
 }
@@ -97,10 +179,38 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
-  const state = getOrInitUserState(session.email);
+  const remoteState = await fetchPersistedUserState(session.orgId, session.email);
+  const state = remoteState || getOrInitUserState(session.email);
+
+  // Sync authoritative VacationResponse state from Stalwart JMAP if available
+  const accountId = await resolveStalwartAccountId(session.email);
+  if (accountId) {
+    try {
+      const vacRes = await callStalwartJmap(
+        [['VacationResponse/get', { accountId, ids: ['singleton'] }, 'vacGet']],
+        ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:vacationresponse']
+      );
+      const vacList = vacRes?.[0]?.[1]?.list;
+      if (Array.isArray(vacList) && vacList[0]) {
+        const jmapVac = vacList[0];
+        state.settings.vacationResponder = {
+          isEnabled: Boolean(jmapVac.isEnabled),
+          subject: typeof jmapVac.subject === 'string' && jmapVac.subject ? jmapVac.subject : state.settings.vacationResponder.subject,
+          body: typeof jmapVac.textBody === 'string' ? jmapVac.textBody : state.settings.vacationResponder.body,
+          fromDate: typeof jmapVac.fromDate === 'string' ? jmapVac.fromDate.slice(0, 10) : state.settings.vacationResponder.fromDate,
+          toDate: typeof jmapVac.toDate === 'string' ? jmapVac.toDate.slice(0, 10) : state.settings.vacationResponder.toDate,
+        };
+      }
+    } catch {
+      // VacationResponse capability optional; keep persisted Firestore state
+    }
+  }
+
+  userStateStore.set(session.email.toLowerCase(), state);
   return NextResponse.json({
     ok: true,
     ...state,
+    persisted: Boolean(remoteState),
   });
 }
 
@@ -111,14 +221,15 @@ export async function PUT(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const curr = getOrInitUserState(session.email);
+    const remoteCurr = await fetchPersistedUserState(session.orgId, session.email);
+    const curr = remoteCurr || getOrInitUserState(session.email);
 
     const nextSettings: UserMailSettings = body.settings
       ? {
           pageSize: [15, 25, 50, 100].includes(Number(body.settings.pageSize))
             ? Number(body.settings.pageSize)
             : curr.settings.pageSize,
-          undoSendSeconds: [5, 10, 20, 30].includes(Number(body.settings.undoSendSeconds))
+          undoSendSeconds: [0, 5, 10, 20, 30].includes(Number(body.settings.undoSendSeconds))
             ? Number(body.settings.undoSendSeconds)
             : curr.settings.undoSendSeconds,
           defaultReplyMode:
@@ -135,20 +246,29 @@ export async function PUT(req: NextRequest) {
             typeof body.settings.newestOnTop === 'boolean'
               ? body.settings.newestOnTop
               : curr.settings.newestOnTop,
-          readingPaneLayout:
-            body.settings.readingPaneLayout === 'bottom' || body.settings.readingPaneLayout === 'off'
-              ? body.settings.readingPaneLayout
-              : 'right',
-          theme: body.settings.theme === 'dark' ? 'dark' : 'light',
+          readingPaneLayout: 'right',
+          theme: 'light',
           desktopNotifications:
             typeof body.settings.desktopNotifications === 'boolean'
               ? body.settings.desktopNotifications
               : curr.settings.desktopNotifications,
           trustedSenders: Array.isArray(body.settings.trustedSenders)
-            ? body.settings.trustedSenders.filter((s: unknown) => typeof s === 'string').slice(0, 500)
+            ? Array.from(
+                new Set<string>(
+                  body.settings.trustedSenders
+                    .filter((s: unknown): s is string => typeof s === 'string' && s.includes('@'))
+                    .map((s: string) => s.toLowerCase().trim())
+                )
+              ).slice(0, 500)
             : curr.settings.trustedSenders,
           blockedSenders: Array.isArray(body.settings.blockedSenders)
-            ? body.settings.blockedSenders.filter((s: unknown) => typeof s === 'string').slice(0, 500)
+            ? Array.from(
+                new Set<string>(
+                  body.settings.blockedSenders
+                    .filter((s: unknown): s is string => typeof s === 'string' && s.includes('@'))
+                    .map((s: string) => s.toLowerCase().trim())
+                )
+              ).slice(0, 500)
             : curr.settings.blockedSenders,
           vacationResponder:
             body.settings.vacationResponder && typeof body.settings.vacationResponder === 'object'
@@ -157,10 +277,10 @@ export async function PUT(req: NextRequest) {
                   subject: String(body.settings.vacationResponder.subject || 'Out of Office').slice(0, 200),
                   body: String(body.settings.vacationResponder.body || '').slice(0, 4000),
                   fromDate: body.settings.vacationResponder.fromDate
-                    ? String(body.settings.vacationResponder.fromDate)
+                    ? String(body.settings.vacationResponder.fromDate).slice(0, 20)
                     : undefined,
                   toDate: body.settings.vacationResponder.toDate
-                    ? String(body.settings.vacationResponder.toDate)
+                    ? String(body.settings.vacationResponder.toDate).slice(0, 20)
                     : undefined,
                 }
               : curr.settings.vacationResponder,
@@ -189,6 +309,8 @@ export async function PUT(req: NextRequest) {
     };
     userStateStore.set(session.email.toLowerCase(), updated);
 
+    const persisted = await savePersistedUserState(session.orgId, session.email, updated);
+
     // Best-effort sync of VacationResponse and SieveScript to Stalwart JMAP
     const jmapSync: { vacationSynced: boolean; sieveSynced: boolean } = {
       vacationSynced: false,
@@ -200,6 +322,11 @@ export async function PUT(req: NextRequest) {
       if (body.settings?.vacationResponder) {
         try {
           const vac = nextSettings.vacationResponder;
+          const escapedHtml = vac.body
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\n/g, '<br/>');
           await callStalwartJmap(
             [
               [
@@ -213,6 +340,7 @@ export async function PUT(req: NextRequest) {
                       toDate: vac.toDate ? new Date(`${vac.toDate}T23:59:59Z`).toISOString() : null,
                       subject: vac.subject,
                       textBody: vac.body,
+                      htmlBody: `<p>${escapedHtml}</p>`,
                     },
                   },
                 },
