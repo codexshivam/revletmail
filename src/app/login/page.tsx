@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff, Loader2, AlertCircle } from 'lucide-react';
+import QRCode from 'qrcode';
+import { Eye, EyeOff, Loader2, AlertCircle, Smartphone, KeyRound, Mail, ChevronDown, ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,8 +21,68 @@ export default function MailLoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Google-inspired 2-Step Verification / Enforce MFA state
+  const [mfaStep, setMfaStep] = useState<'none' | 'verify' | 'enroll'>('none');
+  const [mfaUserEmail, setMfaUserEmail] = useState('');
+  const [mfaMethod, setMfaMethod] = useState<'totp' | 'passkey' | 'secondary_email'>('totp');
+  const [showMethodPicker, setShowMethodPicker] = useState(false);
+  const [mfaStatus, setMfaStatus] = useState<{
+    totpEnabled: boolean;
+    passkeyCount: number;
+    secondaryEmail: string;
+    secondaryEmailVerified: boolean;
+  } | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaEmailSent, setMfaEmailSent] = useState(false);
+  const [enrollSecret, setEnrollSecret] = useState<string | null>(null);
+  const [enrollQr, setEnrollQr] = useState<string | null>(null);
+
+  const loadMfaChallenge = async (fallbackEmail?: string) => {
+    try {
+      const res = await fetch('/api/auth/mfa', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = await res.json();
+      if (d?.ok && d.mfaPending) {
+        if (fallbackEmail) setMfaUserEmail(fallbackEmail);
+        const totpOn = Boolean(d.mfa?.totpEnabled);
+        const pkCount = Array.isArray(d.mfa?.passkeys) ? d.mfa.passkeys.length : 0;
+        const secVerified = Boolean(d.mfa?.secondaryEmailVerified);
+        setMfaStatus({
+          totpEnabled: totpOn,
+          passkeyCount: pkCount,
+          secondaryEmail: d.mfa?.secondaryEmail || '',
+          secondaryEmailVerified: secVerified,
+        });
+        if (d.hasEnrolledMfa) {
+          setMfaMethod(totpOn ? 'totp' : pkCount > 0 ? 'passkey' : 'secondary_email');
+          setMfaStep('verify');
+        } else {
+          setMfaStep('enroll');
+          const setupRes = await fetch('/api/auth/mfa', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'totp_setup' }),
+          });
+          const setupData = await setupRes.json().catch(() => ({}));
+          if (setupData?.ok && setupData.secret) {
+            setEnrollSecret(setupData.secret);
+            if (setupData.otpauthUri) {
+              QRCode.toDataURL(setupData.otpauthUri, { width: 176, margin: 1 })
+                .then(setEnrollQr)
+                .catch(() => {});
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   React.useEffect(() => {
     document.title = 'Login | Revlet Mail';
+    loadMfaChallenge();
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -61,6 +122,12 @@ export default function MailLoginPage() {
         );
       }
 
+      if (data.mfaRequired) {
+        setMfaUserEmail(data.user?.email || trimmedEmail);
+        await loadMfaChallenge(data.user?.email || trimmedEmail);
+        return;
+      }
+
       toast({
         title: 'Signed In Successfully',
         description: `Welcome back, ${data.user?.displayName || trimmedEmail}.`,
@@ -80,6 +147,331 @@ export default function MailLoginPage() {
       setIsLoading(false);
     }
   };
+
+  const handleVerifyMfa = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setErrorMessage(null);
+    setMfaBusy(true);
+    try {
+      if (mfaStep === 'enroll') {
+        const res = await fetch('/api/auth/mfa', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'totp_enable', code: mfaCode }),
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || 'Invalid 6-digit code.');
+        toast({ title: '2-Step Verification Enabled' });
+        window.location.href = '/';
+        return;
+      }
+
+      if (mfaMethod === 'passkey') {
+        const optRes = await fetch('/api/auth/mfa', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'passkey_assert_options' }),
+        });
+        const opt = await optRes.json();
+        if (!opt.ok) throw new Error(opt.error || 'Passkey challenge failed.');
+        const toBuf = (s: string) => {
+          const b = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+          const a = new Uint8Array(b.length);
+          for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+          return a.buffer;
+        };
+        const toB64u = (buf: ArrayBuffer) => {
+          const bytes = new Uint8Array(buf);
+          let str = '';
+          for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+          return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        };
+        const cred = (await navigator.credentials.get({
+          publicKey: {
+            challenge: toBuf(opt.challenge),
+            allowCredentials: opt.allowCredentials.map((c: { id: string }) => ({
+              id: toBuf(c.id),
+              type: 'public-key',
+            })),
+            userVerification: 'preferred',
+            timeout: 60000,
+          },
+        })) as PublicKeyCredential | null;
+        if (!cred) throw new Error('Passkey verification was cancelled.');
+        const resp = cred.response as AuthenticatorAssertionResponse;
+        const verRes = await fetch('/api/auth/mfa', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'step_up_verify',
+            method: 'passkey',
+            credentialId: toB64u(cred.rawId),
+            clientDataJSON: toB64u(resp.clientDataJSON),
+          }),
+        });
+        const ver = await verRes.json();
+        if (!verRes.ok || !ver.ok) throw new Error(ver.error || 'Passkey verification failed.');
+        window.location.href = '/';
+        return;
+      }
+
+      const verRes = await fetch('/api/auth/mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'step_up_verify',
+          method: mfaMethod,
+          code: mfaCode,
+        }),
+      });
+      const ver = await verRes.json();
+      if (!verRes.ok || !ver.ok) throw new Error(ver.error || 'Invalid verification code.');
+      window.location.href = '/';
+    } catch (err: any) {
+      setErrorMessage(sanitizeUserError(err, 'Verification failed.'));
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleSendMfaEmailCode = async () => {
+    setErrorMessage(null);
+    setMfaBusy(true);
+    try {
+      const res = await fetch('/api/auth/mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'secondary_email_send' }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) throw new Error(d.error || 'Failed to send code.');
+      setMfaEmailSent(true);
+      toast({ title: 'Verification code sent', description: `Check ${mfaStatus?.secondaryEmail}` });
+    } catch (err: any) {
+      setErrorMessage(sanitizeUserError(err, 'Could not send code.'));
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleSwitchMailAccount = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setMfaStep('none');
+    setMfaCode('');
+    setErrorMessage(null);
+  };
+
+  if (mfaStep !== 'none') {
+    return (
+      <AuthFrame>
+        <div className="w-full max-w-md space-y-6">
+          <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-[0_2px_8px_rgba(0,0,0,0.04)] space-y-6">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700">
+                  <span className="h-2 w-2 rounded-full bg-blue-600" />
+                  <span className="truncate max-w-[200px]">{mfaUserEmail || email || 'Account'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSwitchMailAccount}
+                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Switch account
+                </button>
+              </div>
+              <div className="space-y-1">
+                <h1 className="text-xl sm:text-2xl font-headline font-semibold text-slate-900 tracking-tight">
+                  {mfaStep === 'enroll' ? 'Protect your mailbox' : '2-Step Verification'}
+                </h1>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  {mfaStep === 'enroll'
+                    ? 'Your organization enforces 2-Step Verification. Scan the QR code below with Google Authenticator, 1Password, or Authy to continue.'
+                    : 'To help keep your mailbox safe, verify it’s really you using your second factor.'}
+                </p>
+              </div>
+            </div>
+
+            {errorMessage && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200/80 flex items-start gap-2.5 text-xs text-rose-800">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="leading-relaxed flex-1">{errorMessage}</div>
+              </div>
+            )}
+
+            {mfaStep === 'enroll' ? (
+              <form onSubmit={handleVerifyMfa} className="space-y-4">
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row items-center gap-4">
+                  {enrollQr && (
+                    <div className="p-2 rounded-lg bg-white border border-slate-200 shrink-0">
+                      <img src={enrollQr} alt="Authenticator QR Code" className="w-36 h-36" />
+                    </div>
+                  )}
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <div className="text-xs font-medium text-slate-800">Manual Setup Key</div>
+                    <div className="p-2 rounded bg-white border border-slate-200 font-mono text-xs break-all select-all">
+                      {enrollSecret || 'Generating key...'}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="mail-enroll-code" className="text-xs font-medium text-slate-700">
+                    Enter 6-digit code from app
+                  </Label>
+                  <Input
+                    id="mail-enroll-code"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    placeholder="000000"
+                    maxLength={6}
+                    autoFocus
+                    className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  disabled={mfaBusy || mfaCode.trim().length < 6}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium h-10 px-4 rounded-lg text-xs"
+                >
+                  {mfaBusy ? 'Verifying...' : 'Verify & Open Mailbox'}
+                </Button>
+              </form>
+            ) : showMethodPicker ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-700">Choose how you want to sign in:</p>
+                {mfaStatus?.totpEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaMethod('totp');
+                      setShowMethodPicker(false);
+                      setMfaCode('');
+                      setErrorMessage(null);
+                    }}
+                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                  >
+                    <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">Authenticator app</div>
+                      <div className="text-[11px] text-slate-500">Google Authenticator, 1Password, or Authy</div>
+                    </div>
+                  </button>
+                )}
+                {(mfaStatus?.passkeyCount || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaMethod('passkey');
+                      setShowMethodPicker(false);
+                      setErrorMessage(null);
+                    }}
+                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                  >
+                    <KeyRound className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">Passkey or Security Key</div>
+                      <div className="text-[11px] text-slate-500">Touch ID, Face ID, or hardware key</div>
+                    </div>
+                  </button>
+                )}
+                {mfaStatus?.secondaryEmailVerified && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaMethod('secondary_email');
+                      setShowMethodPicker(false);
+                      setMfaCode('');
+                      setErrorMessage(null);
+                    }}
+                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                  >
+                    <Mail className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">Recovery email ({mfaStatus.secondaryEmail})</div>
+                      <div className="text-[11px] text-slate-500">One-time verification code</div>
+                    </div>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleVerifyMfa} className="space-y-4">
+                {mfaMethod === 'totp' && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="mail-totp-code" className="text-xs font-medium text-slate-700">
+                      Enter the 6-digit code from your Authenticator app
+                    </Label>
+                    <Input
+                      id="mail-totp-code"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="000000"
+                      maxLength={6}
+                      autoFocus
+                      className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                    />
+                  </div>
+                )}
+
+                {mfaMethod === 'passkey' && (
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-center">
+                    <KeyRound className="w-6 h-6 text-blue-600 mx-auto" />
+                    <p className="text-xs font-medium text-slate-900">Verify with your Passkey</p>
+                    <p className="text-[11px] text-slate-500">
+                      Click Next to complete biometric or hardware security key verification.
+                    </p>
+                  </div>
+                )}
+
+                {mfaMethod === 'secondary_email' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50">
+                      <span className="text-xs text-slate-700 truncate">{mfaStatus?.secondaryEmail}</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={mfaBusy}
+                        onClick={handleSendMfaEmailCode}
+                        className="h-7 text-xs shrink-0"
+                      >
+                        {mfaEmailSent ? 'Resend code' : 'Send code'}
+                      </Button>
+                    </div>
+                    <Input
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="6-digit email code"
+                      maxLength={6}
+                      className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowMethodPicker(true)}
+                    className="text-xs font-medium text-blue-600 hover:underline inline-flex items-center gap-1"
+                  >
+                    Try another way
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                  <Button
+                    type="submit"
+                    disabled={mfaBusy || (mfaMethod !== 'passkey' && mfaCode.trim().length < 6)}
+                    className="h-9 px-5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg"
+                  >
+                    {mfaBusy ? 'Verifying...' : 'Next'}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      </AuthFrame>
+    );
+  }
 
   return (
     <AuthFrame>
