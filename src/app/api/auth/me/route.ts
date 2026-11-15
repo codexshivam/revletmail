@@ -93,6 +93,19 @@ export async function GET(req: NextRequest) {
             updatedSession.isCatchAllTarget = Boolean(liveMb.isCatchAllTarget);
             tokenNeedsRefresh = true;
           }
+
+          if (Array.isArray(liveMb.sharedMailboxes)) {
+            const liveShared = liveMb.sharedMailboxes;
+            const prevShared = Array.isArray(session.sharedMailboxes)
+              ? session.sharedMailboxes
+              : [];
+            const sharedChanged =
+              JSON.stringify(liveShared) !== JSON.stringify(prevShared);
+            if (sharedChanged) {
+              updatedSession.sharedMailboxes = liveShared;
+              tokenNeedsRefresh = true;
+            }
+          }
         }
       } else {
         return NextResponse.json(
