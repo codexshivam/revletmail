@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
+import { evaluateOutboundGovernance, emitSiemAuditEvent } from '@/lib/governance-engine';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
 import {
@@ -33,10 +34,90 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: true, emails: [], total: 0, position: 0, hasMore: false });
     }
 
+function buildJmapSearchFilter(
+  rawQuery: string,
+  mailboxRoleMap?: Map<string, string>
+): Record<string, unknown> | undefined {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return undefined;
+
+  const conditions: Record<string, unknown>[] = [];
+  let remaining = trimmed;
+
+  // Extract quoted or unquoted operator:value tokens
+  const tokenRegex = /\b(from|to|subject|has|is|before|after|in):(?:"([^"]+)"|(\S+))/gi;
+  remaining = remaining.replace(tokenRegex, (_match, rawKey, quotedVal, bareVal) => {
+    const key = String(rawKey).toLowerCase();
+    const val = String(quotedVal ?? bareVal ?? '').trim();
+    if (!val) return '';
+
+    if (key === 'from') {
+      conditions.push({ from: val });
+    } else if (key === 'to') {
+      conditions.push({ to: val });
+    } else if (key === 'subject') {
+      conditions.push({ subject: val });
+    } else if (key === 'has' && val.toLowerCase() === 'attachment') {
+      conditions.push({ hasAttachment: true });
+    } else if (key === 'is') {
+      const flag = val.toLowerCase();
+      if (flag === 'unread') conditions.push({ notKeyword: '$seen' });
+      else if (flag === 'read') conditions.push({ hasKeyword: '$seen' });
+      else if (flag === 'starred' || flag === 'flagged') conditions.push({ hasKeyword: '$flagged' });
+    } else if (key === 'before') {
+      const parsed = new Date(val);
+      if (!Number.isNaN(parsed.getTime())) {
+        conditions.push({ before: parsed.toISOString() });
+      }
+    } else if (key === 'after') {
+      const parsed = new Date(val);
+      if (!Number.isNaN(parsed.getTime())) {
+        conditions.push({ after: parsed.toISOString() });
+      }
+    } else if (key === 'in' && mailboxRoleMap) {
+      const norm = val.toLowerCase();
+      const normalizedRole = norm === 'spam' ? 'junk' : norm === 'sent' ? 'sent' : norm;
+      const mbId = mailboxRoleMap.get(normalizedRole) || mailboxRoleMap.get(norm);
+      if (mbId) {
+        conditions.push({ inMailbox: mbId });
+      }
+    }
+    return '';
+  });
+
+  const freeText = remaining.replace(/\s+/g, ' ').trim();
+  if (freeText) {
+    conditions.push({ text: freeText });
+  }
+
+  if (conditions.length === 0) return { text: trimmed };
+  if (conditions.length === 1) return conditions[0];
+  return { operator: 'AND', conditions };
+}
+
     const url = new URL(req.url);
     const position = Math.max(0, Number.parseInt(url.searchParams.get('position') || '0', 10) || 0);
     const limit = Math.min(250, Math.max(10, Number.parseInt(url.searchParams.get('limit') || '250', 10) || 250));
     const q = (url.searchParams.get('q') || '').trim();
+
+    let searchMailboxMap: Map<string, string> | undefined;
+    if (q && /\bin:(?:"[^"]+"|\S+)/i.test(q)) {
+      try {
+        const mbRes = await callStalwartJmap([['Mailbox/get', { accountId, ids: null }, 'mbOnly']]);
+        const list = mbRes?.[0]?.[1]?.list;
+        if (Array.isArray(list)) {
+          searchMailboxMap = new Map<string, string>();
+          for (const mb of list) {
+            if (mb?.role && mb?.id) searchMailboxMap.set(String(mb.role).toLowerCase(), String(mb.id));
+            if (mb?.name && mb?.id) searchMailboxMap.set(String(mb.name).toLowerCase(), String(mb.id));
+          }
+        }
+      } catch {
+        // Fallback without inMailbox resolution
+      }
+    }
+
+    const jmapFilter = q ? buildJmapSearchFilter(q, searchMailboxMap) : undefined;
 
     // Single JMAP batch: Mailbox/get, Email/query (sorted desc), Email/get
     const responses = await callStalwartJmap([
@@ -45,7 +126,7 @@ export async function GET(req: NextRequest) {
         'Email/query',
         {
           accountId,
-          ...(q ? { filter: { text: q } } : {}),
+          ...(jmapFilter ? { filter: jmapFilter } : {}),
           sort: [{ property: 'receivedAt', isAscending: false }],
           position,
           limit,
@@ -530,6 +611,9 @@ export async function POST(req: NextRequest) {
     const allowedSenders = new Set([
       session.email.toLowerCase(),
       ...(session.aliases || []).map((a) => a.toLowerCase()),
+      ...(session.sharedMailboxes || [])
+        .filter((sm) => sm.accessLevel === 'FULL_ACCESS' || sm.accessLevel === 'SEND_AS')
+        .map((sm) => sm.email.toLowerCase()),
     ]);
     const requestedFrom =
       typeof body.fromEmail === 'string' ? body.fromEmail.trim().toLowerCase() : '';
@@ -546,13 +630,34 @@ export async function POST(req: NextRequest) {
       typeof body.subject === 'string' && body.subject.trim()
         ? body.subject.trim()
         : '(No Subject)';
-    const finalText = typeof body.bodyText === 'string' ? body.bodyText : '';
-    const finalHtml =
+    const rawText = typeof body.bodyText === 'string' ? body.bodyText : '';
+    const rawHtml =
       typeof body.bodyHtml === 'string' && body.bodyHtml.trim()
         ? body.bodyHtml
         : `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a; white-space: pre-wrap;">${escapeHtml(
-            finalText
+            rawText
           )}</div>`;
+
+    const gov = await evaluateOutboundGovernance({
+      orgId: session.orgId,
+      actorUid: session.userId,
+      senderEmail,
+      recipients: Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc])),
+      subject: finalSubject,
+      bodyText: rawText,
+      bodyHtml: rawHtml,
+      attachments: Array.isArray(body.attachments) ? body.attachments : [],
+    });
+
+    if (!gov.allowed) {
+      return NextResponse.json(
+        { ok: false, error: gov.blockReason || 'Message blocked by organization DLP/Transport policy.' },
+        { status: 403 }
+      );
+    }
+
+    const finalText = gov.bodyText;
+    const finalHtml = gov.bodyHtml;
 
     const accountId = await resolveStalwartAccountId(session.email);
     if (!accountId) {
@@ -703,6 +808,15 @@ export async function POST(req: NextRequest) {
       : [];
 
     const requestReadReceipt = Boolean(body.requestReadReceipt);
+
+    emitSiemAuditEvent({
+      orgId: session.orgId,
+      actorUid: session.userId,
+      actorEmail: senderEmail,
+      action: 'MAIL_SENT',
+      target: allRecipients.join(', '),
+      metadata: { subject: finalSubject, attachmentCount: validAttachments.length },
+    }).catch(() => {});
 
     // 3. Create the message in Sent Items and submit via JMAP EmailSubmission/set
     const submitResponses = await callStalwartJmap([
