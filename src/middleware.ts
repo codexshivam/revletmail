@@ -22,6 +22,7 @@ const PUBLIC_PATHS = [
   '/api/auth/login',
   '/api/auth/logout',
   '/api/auth/me',
+  '/api/auth/mfa',
   '/api/webhooks',
   '/api/health',
 ];
@@ -65,7 +66,7 @@ async function getEdgeMasterKey(): Promise<CryptoKey | null> {
 
 async function verifySessionTokenEdge(
   token: string | undefined
-): Promise<{ valid: boolean; role?: string } | null> {
+): Promise<{ valid: boolean; role?: string; mfaPending?: boolean; mfaVerified?: boolean } | null> {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
@@ -95,11 +96,18 @@ async function verifySessionTokenEdge(
     const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as {
       exp?: number;
       role?: string;
+      mfaPending?: boolean;
+      mfaVerified?: boolean;
     };
     if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
       return null;
     }
-    return { valid: true, role: parsed.role };
+    return {
+      valid: true,
+      role: parsed.role,
+      mfaPending: Boolean(parsed.mfaPending),
+      mfaVerified: Boolean(parsed.mfaVerified),
+    };
   } catch {
     return null;
   }
@@ -131,9 +139,26 @@ export async function middleware(request: NextRequest) {
 
   const verified = sessionCookie ? await verifySessionTokenEdge(sessionCookie) : null;
 
-  // If on login page and already holding a cryptographically valid session, redirect to '/'
-  if (pathname === '/login' && verified?.valid) {
+  const mfaIncomplete = Boolean(verified?.valid && verified.mfaPending && !verified.mfaVerified);
+
+  // If on login page and already holding a cryptographically valid, MFA-satisfied session, redirect to '/'
+  if (pathname === '/login' && verified?.valid && !mfaIncomplete) {
     return NextResponse.redirect(new URL('/', request.url));
+  }
+
+  // Enforce MFA verification before accessing any protected page or mail API
+  if (!isPublic && mfaIncomplete) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'MFA_REQUIRED',
+          error: 'Multi-factor authentication verification is required.',
+        },
+        { status: 403 }
+      );
+    }
+    return NextResponse.redirect(new URL('/login?mfa=1', request.url));
   }
 
   // If on a protected route without a valid session, deny API calls with 401 or redirect pages to /login
