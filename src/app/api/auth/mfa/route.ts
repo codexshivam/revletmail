@@ -1,7 +1,14 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/route-auth';
-import { createStepUpToken, STEPUP_COOKIE_NAME } from '@/lib/session';
+import { requireSessionAllowPendingMfa } from '@/lib/route-auth';
+import {
+  createSessionToken,
+  createStepUpToken,
+  MailUserSession,
+  SESSION_COOKIE_MAX_AGE,
+  SESSION_COOKIE_NAME,
+  STEPUP_COOKIE_NAME,
+} from '@/lib/session';
 import { emitSiemAuditEvent } from '@/lib/governance-engine';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -20,16 +27,137 @@ interface UserMfaRecord {
 
 const mfaStore = new Map<string, UserMfaRecord>();
 
-function getMfaRecord(userId: string): UserMfaRecord {
-  const existing = mfaStore.get(userId);
-  if (existing) return existing;
+function getMfaControlPlane() {
+  const url = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
+  const secret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+  return { url, secret };
+}
+
+async function loadMfaRecord(
+  orgId: string,
+  email: string,
+  userId: string
+): Promise<{ rec: UserMfaRecord; enforceMfa: boolean }> {
+  const cached = mfaStore.get(userId);
+  const { url, secret } = getMfaControlPlane();
+  let enforceMfa = false;
+  if (secret && orgId && email) {
+    try {
+      const qs = new URLSearchParams({ orgId, email: email.toLowerCase() });
+      const res = await fetch(`${url}/api/mail/v1/mfa?${qs.toString()}`, {
+        headers: { Authorization: `Bearer ${secret}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        enforceMfa = Boolean(data?.enforceMfa);
+        if (data?.record) {
+          const merged: UserMfaRecord = {
+            totpEnabled: Boolean(data.record.totpEnabled),
+            totpSecret: data.record.totpSecret || undefined,
+            totpPendingSecret: data.record.totpPendingSecret || undefined,
+            passkeys: Array.isArray(data.record.passkeys) ? data.record.passkeys : [],
+            pendingChallenge: data.record.pendingChallenge || undefined,
+            secondaryEmail: data.record.secondaryEmail || undefined,
+            secondaryEmailVerified: Boolean(data.record.secondaryEmailVerified),
+            secondaryOtpHash: data.record.secondaryOtpHash || undefined,
+            secondaryOtpExpiresAt: data.record.secondaryOtpExpiresAt || undefined,
+          };
+          mfaStore.set(userId, merged);
+          return { rec: merged, enforceMfa };
+        }
+      }
+    } catch {
+      // fallback to local cache
+    }
+  }
+  if (cached) return { rec: cached, enforceMfa };
   const fresh: UserMfaRecord = {
     totpEnabled: false,
     passkeys: [],
     secondaryEmailVerified: false,
   };
   mfaStore.set(userId, fresh);
-  return fresh;
+  return { rec: fresh, enforceMfa };
+}
+
+async function saveMfaRecord(orgId: string, email: string, userId: string, rec: UserMfaRecord) {
+  mfaStore.set(userId, rec);
+  const { url, secret } = getMfaControlPlane();
+  if (!secret || !orgId || !email) return;
+  try {
+    await fetch(`${url}/api/mail/v1/mfa`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({
+        orgId,
+        email: email.toLowerCase(),
+        record: {
+          totpEnabled: rec.totpEnabled,
+          totpSecret: rec.totpSecret || null,
+          totpPendingSecret: rec.totpPendingSecret || null,
+          passkeys: rec.passkeys,
+          pendingChallenge: rec.pendingChallenge || null,
+          secondaryEmail: rec.secondaryEmail || null,
+          secondaryEmailVerified: rec.secondaryEmailVerified,
+          secondaryOtpHash: rec.secondaryOtpHash || null,
+          secondaryOtpExpiresAt: rec.secondaryOtpExpiresAt || null,
+        },
+      }),
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+function getEnrolledMethods(rec: UserMfaRecord): string[] {
+  const methods: string[] = [];
+  if (rec.totpEnabled && rec.totpSecret) methods.push('totp');
+  if (rec.passkeys.length > 0) methods.push('passkey');
+  if (rec.secondaryEmailVerified && rec.secondaryEmail) methods.push('secondary_email');
+  return methods;
+}
+
+function upgradeSessionIfPending(
+  res: NextResponse,
+  session: MailUserSession,
+  rec: UserMfaRecord
+): NextResponse {
+  const methods = getEnrolledMethods(rec);
+  const upgraded: Omit<MailUserSession, 'exp'> = {
+    userId: session.userId,
+    email: session.email,
+    displayName: session.displayName,
+    firstName: session.firstName,
+    lastName: session.lastName,
+    role: session.role,
+    orgId: session.orgId,
+    orgDomain: session.orgDomain,
+    orgName: session.orgName,
+    aliases: session.aliases,
+    sharedMailboxes: session.sharedMailboxes,
+    orgUnitPath: session.orgUnitPath,
+    isCatchAllTarget: session.isCatchAllTarget,
+    enforceMfa: session.enforceMfa,
+    enrolledMethods: methods,
+    mfaPending: false,
+    mfaVerified: true,
+    identities: session.identities,
+  };
+  const nextToken = createSessionToken(upgraded);
+  res.cookies.set({
+    name: SESSION_COOKIE_NAME,
+    value: nextToken,
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: SESSION_COOKIE_MAX_AGE,
+  });
+  return res;
 }
 
 function generateTotpSecret(byteLength = 20): string {
@@ -89,12 +217,23 @@ function verifyTotpCode(secret: string, code: string): boolean {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = requireSessionAllowPendingMfa(req);
   if (!auth.ok) return auth.response;
 
-  const rec = getMfaRecord(auth.session.userId);
+  const { rec, enforceMfa } = await loadMfaRecord(
+    auth.session.orgId,
+    auth.session.email,
+    auth.session.userId
+  );
+  const enrolledMethods = getEnrolledMethods(rec);
+
   return NextResponse.json({
     ok: true,
+    mfaPending: Boolean(auth.session.mfaPending && !auth.session.mfaVerified),
+    mfaVerified: Boolean(auth.session.mfaVerified),
+    enforceMfa: enforceMfa || Boolean(auth.session.enforceMfa),
+    hasEnrolledMfa: enrolledMethods.length > 0,
+    enrolledMethods,
     mfa: {
       totpEnabled: rec.totpEnabled,
       passkeys: rec.passkeys,
@@ -105,17 +244,18 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = requireSessionAllowPendingMfa(req);
   if (!auth.ok) return auth.response;
 
   const session = auth.session;
-  const rec = getMfaRecord(session.userId);
+  const { rec, enforceMfa } = await loadMfaRecord(session.orgId, session.email, session.userId);
   const body = await req.json().catch(() => ({}));
   const action = typeof body.action === 'string' ? body.action : '';
 
   if (action === 'totp_setup') {
     const secret = generateTotpSecret();
     rec.totpPendingSecret = secret;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     const otpauthUri = `otpauth://totp/${encodeURIComponent(`RevletMail:${session.email}`)}?secret=${secret}&issuer=RevletMail&algorithm=SHA1&digits=6&period=30`;
     return NextResponse.json({ ok: true, secret, otpauthUri });
   }
@@ -128,6 +268,7 @@ export async function POST(req: NextRequest) {
     rec.totpSecret = rec.totpPendingSecret;
     rec.totpPendingSecret = undefined;
     rec.totpEnabled = true;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     await emitSiemAuditEvent({
       orgId: session.orgId,
       actorUid: session.userId,
@@ -135,22 +276,35 @@ export async function POST(req: NextRequest) {
       action: 'MFA_TOTP_ENROLLED',
       target: session.email,
     });
-    return NextResponse.json({ ok: true });
+    return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec);
   }
 
   if (action === 'totp_disable') {
+    const remainingOtherFactors =
+      rec.passkeys.length > 0 || (rec.secondaryEmailVerified && Boolean(rec.secondaryEmail));
+    if ((enforceMfa || session.enforceMfa) && !remainingOtherFactors) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Your organization enforces MFA. Enroll another method before disabling Authenticator App.',
+        },
+        { status: 403 }
+      );
+    }
     const code = typeof body.code === 'string' ? body.code : '';
     if (rec.totpSecret && !verifyTotpCode(rec.totpSecret, code)) {
       return NextResponse.json({ ok: false, error: 'Invalid 6-digit code.' }, { status: 400 });
     }
     rec.totpEnabled = false;
     rec.totpSecret = undefined;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     return NextResponse.json({ ok: true });
   }
 
   if (action === 'passkey_register_options') {
     const challenge = crypto.randomBytes(32).toString('base64url');
     rec.pendingChallenge = { challenge, type: 'create', expiresAt: Date.now() + 300_000 };
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     const host = req.nextUrl.hostname || 'mail.revlet.me';
     return NextResponse.json({
       ok: true,
@@ -177,6 +331,7 @@ export async function POST(req: NextRequest) {
     }
     rec.pendingChallenge = undefined;
     rec.passkeys.push({ id: credentialId, label, createdAt: new Date().toISOString() });
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     await emitSiemAuditEvent({
       orgId: session.orgId,
       actorUid: session.userId,
@@ -184,12 +339,27 @@ export async function POST(req: NextRequest) {
       action: 'MFA_PASSKEY_ENROLLED',
       target: session.email,
     });
-    return NextResponse.json({ ok: true });
+    return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec);
   }
 
   if (action === 'passkey_remove') {
     const credentialId = typeof body.credentialId === 'string' ? body.credentialId : '';
-    rec.passkeys = rec.passkeys.filter((p) => p.id !== credentialId);
+    const nextPasskeys = rec.passkeys.filter((p) => p.id !== credentialId);
+    const remainingOtherFactors =
+      nextPasskeys.length > 0 ||
+      (rec.totpEnabled && Boolean(rec.totpSecret)) ||
+      (rec.secondaryEmailVerified && Boolean(rec.secondaryEmail));
+    if ((enforceMfa || session.enforceMfa) && !remainingOtherFactors) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Your organization enforces MFA. Enroll another method before removing your last passkey.',
+        },
+        { status: 403 }
+      );
+    }
+    rec.passkeys = nextPasskeys;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     return NextResponse.json({ ok: true });
   }
 
@@ -199,6 +369,7 @@ export async function POST(req: NextRequest) {
     }
     const challenge = crypto.randomBytes(32).toString('base64url');
     rec.pendingChallenge = { challenge, type: 'get', expiresAt: Date.now() + 300_000 };
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     return NextResponse.json({
       ok: true,
       challenge,
@@ -236,8 +407,9 @@ export async function POST(req: NextRequest) {
     }
     rec.secondaryEmailVerified = true;
     rec.secondaryOtpHash = undefined;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     const stepUpToken = createStepUpToken(session.userId, 'secondary_email');
-    const res = NextResponse.json({ ok: true, stepUpToken });
+    const res = upgradeSessionIfPending(NextResponse.json({ ok: true, stepUpToken }), session, rec);
     res.cookies.set({
       name: STEPUP_COOKIE_NAME,
       value: stepUpToken,
@@ -276,6 +448,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Unsupported MFA method.' }, { status: 400 });
     }
 
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     const stepUpToken = createStepUpToken(session.userId, method);
     await emitSiemAuditEvent({
       orgId: session.orgId,
@@ -286,7 +459,7 @@ export async function POST(req: NextRequest) {
       metadata: { method },
     });
 
-    const res = NextResponse.json({ ok: true, stepUpToken });
+    const res = upgradeSessionIfPending(NextResponse.json({ ok: true, stepUpToken }), session, rec);
     res.cookies.set({
       name: STEPUP_COOKIE_NAME,
       value: stepUpToken,
