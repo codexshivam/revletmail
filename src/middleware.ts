@@ -15,6 +15,12 @@ const BLOCKED_PATTERNS = [
 
 const PUBLIC_PATHS = [
   '/login',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/opengraph-image',
+  '/twitter-image',
+  '/llms.txt',
+  '/llms-full.txt',
   '/manifest.json',
   '/sw.js',
   '/favicon.ico',
