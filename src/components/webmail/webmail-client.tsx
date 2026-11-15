@@ -2052,9 +2052,12 @@ export function JmapWebmailClient({
       <div className="flex flex-col h-full bg-slate-50 select-none">
         {/* Brand Lockup */}
         <div className="px-5 pt-5 pb-4 shrink-0 flex items-center justify-between">
-          <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
-            Revlet<span className="font-semibold text-slate-600">Mail</span>
-          </span>
+          <div className="inline-flex items-center gap-2.5">
+            <img src="/favicon.svg" alt="" className="w-6 h-6 shrink-0" />
+            <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
+              Revlet<span className="font-semibold text-blue-600">Mail</span>
+            </span>
+          </div>
           {isMobileDrawer && (
             <button
               type="button"
@@ -2428,9 +2431,12 @@ export function JmapWebmailClient({
             >
               <Menu className="w-5 h-5 stroke-[2.25]" />
             </button>
-            <span className="font-bold text-[16px] tracking-tight text-slate-950 font-headline hidden xs:inline-block">
-              Revlet<span className="font-semibold text-slate-600">Mail</span>
-            </span>
+            <div className="hidden xs:inline-flex items-center gap-2">
+              <img src="/favicon.svg" alt="" className="w-5 h-5 shrink-0" />
+              <span className="font-bold text-[16px] tracking-tight text-slate-950 font-headline">
+                Revlet<span className="font-semibold text-blue-600">Mail</span>
+              </span>
+            </div>
           </div>
 
           {/* Search Bar */}
