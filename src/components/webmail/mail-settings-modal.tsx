@@ -113,7 +113,7 @@ export function GmailSettingsModal({
 
   // General Settings State
   const [pageSize, setPageSize] = useState(String(userSettings?.pageSize || 50));
-  const [undoSendSeconds, setUndoSendSeconds] = useState(String(userSettings?.undoSendSeconds ?? 10));
+  const [undoSendSeconds, setUndoSendSeconds] = useState(String(userSettings?.undoSendSeconds ?? 5));
   const [defaultReplyBehavior, setDefaultReplyBehavior] = useState<'reply' | 'reply_all'>(
     userSettings?.defaultReplyMode || 'reply'
   );
@@ -281,7 +281,7 @@ export function GmailSettingsModal({
     setConfirmPassword('');
     if (userSettings) {
       setPageSize(String(userSettings.pageSize || 50));
-      setUndoSendSeconds(String(userSettings.undoSendSeconds ?? 10));
+      setUndoSendSeconds(String(userSettings.undoSendSeconds ?? 5));
       setDefaultReplyBehavior(userSettings.defaultReplyMode || 'reply');
       setKeyboardShortcuts(userSettings.keyboardShortcuts ?? true);
       setConversationView(userSettings.conversationView ?? true);
@@ -368,7 +368,7 @@ export function GmailSettingsModal({
       await updateUserSettings(
         {
           pageSize: Number(pageSize) || 50,
-          undoSendSeconds: Number(undoSendSeconds) || 10,
+          undoSendSeconds: Number.isFinite(Number(undoSendSeconds)) ? Number(undoSendSeconds) : 5,
           defaultReplyMode: defaultReplyBehavior,
           keyboardShortcuts,
           conversationView,
@@ -396,6 +396,7 @@ export function GmailSettingsModal({
           }
           await updateIdentityProfile({
             identityId: found.id,
+            email: found.email,
             isPrimary: found.isPrimary ?? false,
             aliasId: found.aliasId,
             displayName: draft.displayName.trim(),
