@@ -845,7 +845,64 @@ export function FloatingComposeModal() {
   };
 
   const handleSend = async () => {
-    if (isSending || isSubmittingRef.current) return;
+    if (isSubmittingRef.current) return;
+
+    const findInvalidTokens = (raw: string): string[] =>
+      raw
+        .split(/[,;\n\r\t]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .filter((token) => {
+          const match =
+            token.match(/<([^>]+)>/) ||
+            token.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+          const candidate = match ? match[1].trim() : token;
+          return !isValidRecipientEmail(candidate);
+        });
+
+    const invalidTo = [
+      ...composeState.to.filter((e) => !isValidRecipientEmail(e)),
+      ...findInvalidTokens(recipientInput),
+    ];
+    if (invalidTo.length > 0) {
+      toast({
+        title: 'Invalid recipient address',
+        description: `The address "${invalidTo[0]}" in the To field is not valid.`,
+        variant: 'destructive',
+      });
+      toInputRef.current?.focus();
+      return;
+    }
+
+    const invalidCc = [
+      ...composeState.cc.filter((e) => !isValidRecipientEmail(e)),
+      ...findInvalidTokens(ccInput),
+    ];
+    if (invalidCc.length > 0) {
+      toast({
+        title: 'Invalid Cc address',
+        description: `The address "${invalidCc[0]}" in the Cc field is not valid.`,
+        variant: 'destructive',
+      });
+      setShowCc(true);
+      ccInputRef.current?.focus();
+      return;
+    }
+
+    const invalidBcc = [
+      ...composeState.bcc.filter((e) => !isValidRecipientEmail(e)),
+      ...findInvalidTokens(bccInput),
+    ];
+    if (invalidBcc.length > 0) {
+      toast({
+        title: 'Invalid Bcc address',
+        description: `The address "${invalidBcc[0]}" in the Bcc field is not valid.`,
+        variant: 'destructive',
+      });
+      setShowBcc(true);
+      bccInputRef.current?.focus();
+      return;
+    }
 
     const extraTo = extractEmailList(recipientInput);
     const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
@@ -856,6 +913,7 @@ export function FloatingComposeModal() {
         description: 'Please add at least one recipient in the To field.',
         variant: 'destructive',
       });
+      toInputRef.current?.focus();
       return;
     }
 
@@ -873,8 +931,13 @@ export function FloatingComposeModal() {
 
     const stashedIdentity = selectedIdentity;
     const stashedRawSubject = composeState.subject;
-    const stashedSubject = composeState.subject || '(No Subject)';
-    const stashedBody = composeState.bodyText;
+    const stashedSubject = composeState.subject.trim() || '(No Subject)';
+    const stashedBodyHtml = sanitizeEmailHtml(
+      editorRef.current?.innerHTML ?? composeState.bodyHtml ?? ''
+    );
+    const stashedBody = (
+      editorRef.current?.innerText ?? composeState.bodyText ?? ''
+    ).replace(/\u00A0/g, ' ');
     const stashedQuotedText = quotedText.trim();
     const stashedDraftId = composeState.draftId || latestDraftRef.current.draftId;
     const stashedInReplyTo = composeState.replyInReplyTo || [];
@@ -893,6 +956,7 @@ export function FloatingComposeModal() {
         bcc: finalBcc,
         subject: stashedRawSubject,
         bodyText: stashedBody,
+        bodyHtml: stashedBodyHtml,
         quotedText: stashedQuotedText,
         replyInReplyTo: stashedInReplyTo,
         replyReferences: stashedReferences,
@@ -903,25 +967,15 @@ export function FloatingComposeModal() {
       setAttachments(stashedAttachments);
     };
 
-    // Close compose immediately to provide seamless instant UX
+    // Close compose immediately to provide seamless Gmail-style instant UX
     closeCompose();
+    setRecipientInput('');
+    setCcInput('');
+    setBccInput('');
+    setAttachments([]);
+    isSubmittingRef.current = false;
 
-    // User-configured cancellable Undo Send queue window (default 5s)
-    const rawUndo = typeof window !== 'undefined'
-      ? localStorage.getItem('revlet_setting_undosend')
-      : null;
-    const parsedUndo = rawUndo !== null ? parseInt(rawUndo, 10) : NaN;
-    const undoSeconds =
-      typeof userSettings?.undoSendSeconds === 'number' && userSettings.undoSendSeconds >= 0
-        ? userSettings.undoSendSeconds
-        : Number.isFinite(parsedUndo) && parsedUndo >= 0
-        ? parsedUndo
-        : 5;
-    const undoDelayMs = undoSeconds * 1000;
-
-    let isCancelled = false;
-    const timer = setTimeout(async () => {
-      if (isCancelled) return;
+    const dispatchMessage = async () => {
       setIsSending(true);
       try {
         const result = await sendOutboundEmail({
@@ -931,7 +985,7 @@ export function FloatingComposeModal() {
           bcc: finalBcc,
           subject: stashedSubject,
           bodyText: stashedBody,
-          bodyHtml: composeState.bodyHtml,
+          bodyHtml: stashedBodyHtml,
           quotedText: stashedQuotedText,
           inReplyTo: stashedInReplyTo,
           references: stashedReferences,
@@ -947,18 +1001,47 @@ export function FloatingComposeModal() {
             description: result.smtpMessage,
             variant: 'destructive',
           });
+        } else {
+          toast({
+            title: 'Message sent',
+            description: `Delivered to ${finalTo.join(', ')}`,
+          });
         }
       } finally {
         setIsSending(false);
       }
+    };
+
+    // User-configured cancellable Undo Send queue window (default 5s)
+    const rawUndo = typeof window !== 'undefined'
+      ? localStorage.getItem('revlet_setting_undosend')
+      : null;
+    const parsedUndo = rawUndo !== null ? parseInt(rawUndo, 10) : NaN;
+    const undoSeconds =
+      typeof userSettings?.undoSendSeconds === 'number' && userSettings.undoSendSeconds >= 0
+        ? userSettings.undoSendSeconds
+        : Number.isFinite(parsedUndo) && parsedUndo >= 0
+        ? parsedUndo
+        : 5;
+    const undoDelayMs = undoSeconds * 1000;
+
+    if (undoDelayMs === 0) {
+      void dispatchMessage();
+      return;
+    }
+
+    let isCancelled = false;
+    const timer = setTimeout(() => {
+      if (isCancelled) return;
+      void dispatchMessage();
     }, undoDelayMs);
 
     undoTimeoutRef.current = timer;
 
     toast({
-      title: 'Message queued for dispatch',
-      description: `Sending to ${finalTo.join(', ')} in ${undoSeconds} seconds...`,
-      duration: undoDelayMs + 2000,
+      title: 'Sending...',
+      description: `Sending to ${finalTo.join(', ')} in ${undoSeconds}s`,
+      duration: undoDelayMs + 1000,
       action: (
         <Button
           size="sm"
@@ -969,7 +1052,7 @@ export function FloatingComposeModal() {
             clearTimeout(timer);
             restoreStashedCompose();
             toast({
-              title: 'Sending cancelled',
+              title: 'Sending undone',
               description: 'Message draft restored to compose editor.',
             });
           }}
@@ -978,11 +1061,6 @@ export function FloatingComposeModal() {
         </Button>
       ),
     });
-
-    setRecipientInput('');
-    setCcInput('');
-    setBccInput('');
-    setAttachments([]);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
