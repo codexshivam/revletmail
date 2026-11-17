@@ -256,6 +256,11 @@ export function JmapWebmailClient({
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<{
+    name: string;
+    type: string;
+    url: string;
+  } | null>(null);
   const [settingsVersion, setSettingsVersion] = useState(0);
 
   // Collapsible sidebar sections
@@ -5028,18 +5033,39 @@ export function JmapWebmailClient({
                                           {Math.max(1, Math.round(att.size / 1024))} KB
                                         </p>
                                       </div>
-                                      {downloadHref ? (
-                                        <a
-                                          href={downloadHref}
-                                          download={att.name}
-                                          className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded text-zinc-700 hover:bg-zinc-50 flex items-center gap-1 shrink-0 transition-colors"
-                                        >
-                                          <Download className="w-2.5 h-2.5" />
-                                          <span>Download</span>
-                                        </a>
-                                      ) : (
-                                        <span className="text-[10px] text-zinc-400">Unavailable</span>
-                                      )}
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        {downloadHref &&
+                                          (/^image\//i.test(att.type || '') ||
+                                            att.type === 'application/pdf' ||
+                                            /\.(png|jpe?g|gif|webp|svg|pdf)$/i.test(att.name || '')) && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setPreviewAttachment({
+                                                  name: att.name,
+                                                  type: att.type || 'application/octet-stream',
+                                                  url: `${downloadHref}&inline=1`,
+                                                })
+                                              }
+                                              className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded text-zinc-700 hover:bg-zinc-50 flex items-center gap-1 shrink-0 transition-colors"
+                                            >
+                                              <Eye className="w-2.5 h-2.5" />
+                                              <span>Preview</span>
+                                            </button>
+                                          )}
+                                        {downloadHref ? (
+                                          <a
+                                            href={downloadHref}
+                                            download={att.name}
+                                            className="h-6 px-2 text-[11px] font-medium bg-white border border-zinc-200 rounded text-zinc-700 hover:bg-zinc-50 flex items-center gap-1 shrink-0 transition-colors"
+                                          >
+                                            <Download className="w-2.5 h-2.5" />
+                                            <span>Download</span>
+                                          </a>
+                                        ) : (
+                                          <span className="text-[10px] text-zinc-400">Unavailable</span>
+                                        )}
+                                      </div>
                                     </div>
                                   );
                                 })}
@@ -5483,6 +5509,49 @@ export function JmapWebmailClient({
           setSecurityEmail(null);
         }}
       />
+
+      {/* Inline Attachment Preview Modal */}
+      <Dialog
+        open={Boolean(previewAttachment)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewAttachment(null);
+        }}
+      >
+        <DialogContent className="max-w-4xl w-[94vw] max-h-[88vh] flex flex-col p-0 overflow-hidden bg-white">
+          <DialogHeader className="px-4 py-3 border-b border-slate-200 flex flex-row items-center justify-between gap-3">
+            <DialogTitle className="text-sm font-semibold text-slate-900 truncate">
+              {previewAttachment?.name}
+            </DialogTitle>
+            {previewAttachment && (
+              <a
+                href={previewAttachment.url.replace(/&inline=1$/, '')}
+                download={previewAttachment.name}
+                className="h-7 px-3 rounded-md bg-zinc-900 text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-zinc-800 shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download
+              </a>
+            )}
+          </DialogHeader>
+          <div className="flex-1 overflow-auto bg-slate-100 flex items-center justify-center p-4 min-h-[320px]">
+            {previewAttachment &&
+              (/^image\//i.test(previewAttachment.type) ||
+                /\.(png|jpe?g|gif|webp|svg)$/i.test(previewAttachment.name)) ? (
+              <img
+                src={previewAttachment.url}
+                alt={previewAttachment.name}
+                className="max-w-full max-h-[72vh] object-contain rounded shadow-sm bg-white"
+              />
+            ) : previewAttachment ? (
+              <iframe
+                src={previewAttachment.url}
+                title={previewAttachment.name}
+                className="w-full h-[72vh] border-0 rounded bg-white"
+              />
+            ) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
