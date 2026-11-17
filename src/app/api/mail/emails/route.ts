@@ -45,8 +45,31 @@ function buildJmapSearchFilter(
   const conditions: Record<string, unknown>[] = [];
   let remaining = trimmed;
 
+  // Extract negated operator:value tokens (e.g. -from:foo, -has:attachment)
+  const negOpRegex = /(?:^|\s)-(from|to|cc|bcc|subject|has|is):(?:"([^"]+)"|(\S+))/gi;
+  remaining = remaining.replace(negOpRegex, (_match, rawKey, quotedVal, bareVal) => {
+    const key = String(rawKey).toLowerCase();
+    const val = String(quotedVal ?? bareVal ?? '').trim();
+    if (!val) return ' ';
+    let inner: Record<string, unknown> | null = null;
+    if (key === 'from') inner = { from: val };
+    else if (key === 'to') inner = { to: val };
+    else if (key === 'cc') inner = { cc: val };
+    else if (key === 'bcc') inner = { bcc: val };
+    else if (key === 'subject') inner = { subject: val };
+    else if (key === 'has' && val.toLowerCase() === 'attachment') inner = { hasAttachment: true };
+    else if (key === 'is') {
+      const flag = val.toLowerCase();
+      if (flag === 'unread') inner = { notKeyword: '$seen' };
+      else if (flag === 'read') inner = { hasKeyword: '$seen' };
+      else if (flag === 'starred' || flag === 'flagged') inner = { hasKeyword: '$flagged' };
+    }
+    if (inner) conditions.push({ operator: 'NOT', conditions: [inner] });
+    return ' ';
+  });
+
   // Extract quoted or unquoted operator:value tokens
-  const tokenRegex = /\b(from|to|subject|has|is|before|after|in):(?:"([^"]+)"|(\S+))/gi;
+  const tokenRegex = /\b(from|to|cc|bcc|subject|filename|has|is|before|after|in):(?:"([^"]+)"|(\S+))/gi;
   remaining = remaining.replace(tokenRegex, (_match, rawKey, quotedVal, bareVal) => {
     const key = String(rawKey).toLowerCase();
     const val = String(quotedVal ?? bareVal ?? '').trim();
@@ -56,8 +79,15 @@ function buildJmapSearchFilter(
       conditions.push({ from: val });
     } else if (key === 'to') {
       conditions.push({ to: val });
+    } else if (key === 'cc') {
+      conditions.push({ cc: val });
+    } else if (key === 'bcc') {
+      conditions.push({ bcc: val });
     } else if (key === 'subject') {
       conditions.push({ subject: val });
+    } else if (key === 'filename') {
+      conditions.push({ hasAttachment: true });
+      conditions.push({ text: val });
     } else if (key === 'has' && val.toLowerCase() === 'attachment') {
       conditions.push({ hasAttachment: true });
     } else if (key === 'is') {
@@ -68,6 +98,9 @@ function buildJmapSearchFilter(
     } else if (key === 'before') {
       const parsed = new Date(val);
       if (!Number.isNaN(parsed.getTime())) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          parsed.setUTCHours(23, 59, 59, 999);
+        }
         conditions.push({ before: parsed.toISOString() });
       }
     } else if (key === 'after') {
@@ -77,13 +110,24 @@ function buildJmapSearchFilter(
       }
     } else if (key === 'in' && mailboxRoleMap) {
       const norm = val.toLowerCase();
-      const normalizedRole = norm === 'spam' ? 'junk' : norm === 'sent' ? 'sent' : norm;
-      const mbId = mailboxRoleMap.get(normalizedRole) || mailboxRoleMap.get(norm);
-      if (mbId) {
-        conditions.push({ inMailbox: mbId });
+      if (norm !== 'all' && norm !== 'anywhere') {
+        const normalizedRole = norm === 'spam' ? 'junk' : norm === 'sent' ? 'sent' : norm;
+        const mbId = mailboxRoleMap.get(normalizedRole) || mailboxRoleMap.get(norm);
+        if (mbId) {
+          conditions.push({ inMailbox: mbId });
+        }
       }
     }
     return '';
+  });
+
+  // Extract negated free-text tokens (e.g. -promo or -"do not include")
+  remaining = remaining.replace(/(?:^|\s)-(?:"([^"]+)"|([^\s]+))/g, (_m, qv, bv) => {
+    const term = String(qv ?? bv ?? '').trim();
+    if (term) {
+      conditions.push({ operator: 'NOT', conditions: [{ text: term }] });
+    }
+    return ' ';
   });
 
   const freeText = remaining.replace(/\s+/g, ' ').trim();
