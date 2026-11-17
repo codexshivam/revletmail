@@ -2049,9 +2049,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const sigHtml = hasSig
         ? `<hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 16px 0;"/>${selectedIdentity.htmlSignature}`
         : '';
-      const quoteHtml = cleanQuotedText
-        ? `<div class="gmail_extra" style="margin-top: 16px;"><blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 2px solid #cbd5e1; padding-left: 1ex; color: #475569; white-space: pre-wrap;">${escapeHtmlLocal(cleanQuotedText)}</blockquote></div>`
-        : '';
+      const quoteHtml = (() => {
+        if (!cleanQuotedText) return '';
+        const firstNewline = cleanQuotedText.indexOf('\n');
+        if (firstNewline > 0 && /^On .+ wrote:$/m.test(cleanQuotedText.slice(0, firstNewline))) {
+          const attrLine = cleanQuotedText.slice(0, firstNewline);
+          const rest = cleanQuotedText.slice(firstNewline + 1);
+          return `<div class="gmail_quote"><div dir="ltr" class="gmail_attr">${escapeHtmlLocal(attrLine)}<br></div><blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 1px solid #cbd5e1; padding-left: 1ex; color: #475569; white-space: pre-wrap;">${escapeHtmlLocal(rest)}</blockquote></div>`;
+        }
+        return `<div class="gmail_quote"><blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 1px solid #cbd5e1; padding-left: 1ex; color: #475569; white-space: pre-wrap;">${escapeHtmlLocal(cleanQuotedText)}</blockquote></div>`;
+      })();
       const composedBodyHtml = input.bodyHtml && input.bodyHtml.trim()
         ? `${input.bodyHtml}${sigHtml}${quoteHtml}`
         : `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0F172A; white-space: pre-wrap;">${escapeHtmlLocal(cleanBodyText)}</div>${sigHtml}${quoteHtml}`;
@@ -2490,6 +2497,22 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [sortedJmapIdentities]
   );
 
+  const extractPlainTextFromEmail = (email: JmapEmail): string => {
+    const direct = (email.bodyText || '').trimEnd();
+    if (direct) return direct;
+    const htmlFallback = (email.bodyHtml || '')
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .trimEnd();
+    return htmlFallback || email.snippet || '';
+  };
+
   const openSmartReply = useCallback(
     (email: JmapEmail, mode?: 'reply' | 'reply_all') => {
       // PRD 5.2.3: Smart Reply-From Matching!
@@ -2501,9 +2524,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         email.to
       );
 
-      const reSubject = email.subject.toLowerCase().startsWith('re:')
-        ? email.subject
-        : `Re: ${email.subject}`;
+      const cleanSubj = (email.subject || '(No Subject)').trim();
+      const reSubject = /^re:/i.test(cleanSubj) ? cleanSubj : `Re: ${cleanSubj}`;
 
       // Respect explicit mode or Default reply behavior (Reply vs Reply all) from user preferences
       const defaultReplyPref = typeof window !== 'undefined'
@@ -2512,22 +2534,25 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const isReplyAll = mode ? mode === 'reply_all' : defaultReplyPref === 'reply_all';
 
       const replyCc: string[] = [];
+      const seenCc = new Set<string>();
       if (isReplyAll) {
-        (email.to || []).forEach((addr) => {
-          const eLow = addr.email.toLowerCase();
-          if (eLow !== matchedIdentity.email.toLowerCase() && eLow !== email.from.email.toLowerCase()) {
-            if (!replyCc.includes(addr.email)) replyCc.push(addr.email);
+        const pushUniqueCc = (addrEmail: string) => {
+          const eLow = (addrEmail || '').trim().toLowerCase();
+          if (
+            eLow &&
+            eLow !== matchedIdentity.email.toLowerCase() &&
+            eLow !== email.from.email.toLowerCase() &&
+            !seenCc.has(eLow)
+          ) {
+            seenCc.add(eLow);
+            replyCc.push(addrEmail.trim());
           }
-        });
-        (email.cc || []).forEach((addr) => {
-          const eLow = addr.email.toLowerCase();
-          if (eLow !== matchedIdentity.email.toLowerCase() && eLow !== email.from.email.toLowerCase()) {
-            if (!replyCc.includes(addr.email)) replyCc.push(addr.email);
-          }
-        });
+        };
+        (email.to || []).forEach((addr) => pushUniqueCc(addr.email));
+        (email.cc || []).forEach((addr) => pushUniqueCc(addr.email));
       }
 
-      const cleanOriginalText = (email.bodyText || email.snippet || '').trimEnd();
+      const cleanOriginalText = extractPlainTextFromEmail(email);
       const quotedLines = cleanOriginalText
         ? cleanOriginalText.split('\n').map((line) => `> ${line}`).join('\n')
         : '>';
@@ -2586,17 +2611,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           ? `\nCc: ${email.cc.map(formatAddr).join(', ')}`
           : '';
 
-      const htmlFallback = (email.bodyHtml || '')
-        .replace(/<style[\s\S]*?<\/style>/gi, '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/&lt;/gi, '<')
-        .replace(/&gt;/gi, '>')
-        .trim();
-      const fullOriginalBody = (email.bodyText || '').trim() || htmlFallback || email.snippet || '';
+      const fullOriginalBody = extractPlainTextFromEmail(email);
 
       const rawSig =
         matchedIdentity?.htmlSignature ||
