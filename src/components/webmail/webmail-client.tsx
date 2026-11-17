@@ -685,6 +685,14 @@ export function JmapWebmailClient({
     return new Set((sharedMailboxes || []).map((sm) => normalizeAddress(sm.email)).filter(Boolean));
   }, [sharedMailboxes, currentUser?.orgDomain, activeMailbox?.primary_email]);
 
+  const selectedSharedMailbox = useMemo(() => {
+    if (!selectedAliasFilter) return null;
+    const norm = selectedAliasFilter.toLowerCase();
+    return (sharedMailboxes || []).find((sm) => normalizeAddress(sm.email) === norm) || null;
+  }, [sharedMailboxes, selectedAliasFilter]);
+
+  const isReadOnlySharedView = selectedSharedMailbox?.accessLevel === 'READ_ONLY';
+
   const resolveEmailAliasOrGroup = (email: {
     deliveredTo?: string;
     to?: { email?: string }[];
@@ -1566,6 +1574,14 @@ export function JmapWebmailClient({
   };
 
   const handleThreadMove = async (targetFolder: JmapFolderRole, successTitle: string) => {
+    if (isReadOnlySharedView) {
+      toast({
+        title: 'Read-only access',
+        description: 'You have Read Only access to this shared mailbox and cannot move or delete messages.',
+        variant: 'destructive',
+      });
+      return;
+    }
     if (activeThreadIds.length === 0) return;
     const movedIds = [...activeThreadIds];
     const previousFolder = selectedEmail?.folder || activeFolder;
@@ -4370,6 +4386,34 @@ export function JmapWebmailClient({
                         Delete forever
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {/* Shared Mailbox Access Level Banner */}
+                {selectedSharedMailbox && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                    <div className="flex items-center gap-2">
+                      <Inbox className="w-4 h-4 text-slate-600 shrink-0" />
+                      <span>
+                        Viewing shared mailbox <strong className="font-mono">{normalizeAddress(selectedSharedMailbox.email)}</strong>
+                      </span>
+                    </div>
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[10px] font-semibold',
+                        selectedSharedMailbox.accessLevel === 'FULL_ACCESS'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : selectedSharedMailbox.accessLevel === 'SEND_AS'
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-amber-100 text-amber-800'
+                      )}
+                    >
+                      {selectedSharedMailbox.accessLevel === 'FULL_ACCESS'
+                        ? 'Full Access (Read & Send As)'
+                        : selectedSharedMailbox.accessLevel === 'SEND_AS'
+                        ? 'Send As Only'
+                        : 'Read Only'}
+                    </span>
                   </div>
                 )}
 
