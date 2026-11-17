@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
   Dialog,
@@ -36,6 +36,13 @@ import {
   KeyRound,
   Mail,
   Download,
+  Bold,
+  Italic,
+  Underline,
+  List,
+  ListOrdered,
+  Link2,
+  RemoveFormatting,
 } from 'lucide-react';
 import { StepUpMfaModal } from './step-up-mfa-modal';
 import { cn } from '@/lib/utils';
@@ -45,6 +52,7 @@ interface GmailSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenRules?: () => void;
+  initialTab?: SettingsTab;
 }
 
 type SettingsTab = 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'mfa';
@@ -53,6 +61,7 @@ export function GmailSettingsModal({
   isOpen,
   onClose,
   onOpenRules,
+  initialTab,
 }: GmailSettingsModalProps) {
   const {
     currentUser,
@@ -158,8 +167,80 @@ export function GmailSettingsModal({
   const [editingSnippetId, setEditingSnippetId] = useState<string | null>(null);
   const [snippetTitle, setSnippetTitle] = useState('');
   const [snippetBody, setSnippetBody] = useState('');
+  const snippetEditorRef = useRef<HTMLDivElement>(null);
 
-  const loadSnippets = () => {
+  const toSnippetHtml = (raw: string) => {
+    if (!raw) return '';
+    return raw.includes('<') && raw.includes('>')
+      ? sanitizeEmailHtml(raw)
+      : raw
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\n/g, '<br />');
+  };
+
+  const syncSnippetEditor = () => {
+    if (!snippetEditorRef.current) return;
+    const rawHtml = snippetEditorRef.current.innerHTML;
+    const isEmpty = !snippetEditorRef.current.innerText.trim() && !/<(img|hr|ul|ol|li|a)\b/i.test(rawHtml);
+    setSnippetBody(isEmpty ? '' : sanitizeEmailHtml(rawHtml));
+  };
+
+  const setSnippetEditorContent = (raw: string) => {
+    const html = toSnippetHtml(raw);
+    setSnippetBody(html);
+    if (snippetEditorRef.current) {
+      snippetEditorRef.current.innerHTML = html;
+    }
+  };
+
+  const execSnippetFormat = (command: string, value?: string) => {
+    if (!snippetEditorRef.current) return;
+    snippetEditorRef.current.focus();
+    document.execCommand(command, false, value);
+    syncSnippetEditor();
+  };
+
+  const insertSnippetVariable = (token: string) => {
+    if (!snippetEditorRef.current) return;
+    snippetEditorRef.current.focus();
+    document.execCommand('insertText', false, token);
+    syncSnippetEditor();
+  };
+
+  const handleInsertSnippetLink = () => {
+    const url = window.prompt('Enter URL (https://...)');
+    if (!url) return;
+    const trimmed = url.trim();
+    if (!/^https?:\/\//i.test(trimmed) && !/^mailto:/i.test(trimmed)) return;
+    execSnippetFormat('createLink', trimmed);
+  };
+
+  const persistSnippetsToServer = async (next: SnippetItem[]) => {
+    try {
+      await fetch('/api/mail/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ snippets: next }),
+      });
+    } catch {
+      // Best-effort server sync; localStorage already updated
+    }
+  };
+
+  const loadSnippets = async () => {
+    try {
+      const res = await fetch('/api/mail/settings');
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.snippets)) {
+          setSnippets(data.snippets);
+          localStorage.setItem('revlet_user_snippets', JSON.stringify(data.snippets));
+          return;
+        }
+      }
+    } catch {}
     try {
       const saved = localStorage.getItem('revlet_user_snippets');
       if (saved) {
@@ -170,24 +251,26 @@ export function GmailSettingsModal({
         }
       }
     } catch {}
-    const defaults: SnippetItem[] = [
-      {
-        id: 'snip-1',
-        title: 'Follow-up on Proposal',
-        body: 'Hi {{first_name}},\n\nFollowing up on our conversation from {{date}}. Please let me know if you have any questions or if we are good to proceed.\n\nBest regards,\n{{my_name}}',
-      },
-      {
-        id: 'snip-2',
-        title: 'Meeting Confirmation',
-        body: 'Hi {{first_name}},\n\nConfirming our upcoming meeting scheduled for {{date}}. Looking forward to speaking soon.\n\nBest,\n{{my_name}}',
-      },
-    ];
-    setSnippets(defaults);
-    localStorage.setItem('revlet_user_snippets', JSON.stringify(defaults));
+    setSnippets([]);
   };
 
   useEffect(() => {
-    loadSnippets();
+    if (isOpen && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (activeTab === 'snippets' && snippetEditorRef.current) {
+      const targetHtml = toSnippetHtml(snippetBody);
+      if (snippetEditorRef.current.innerHTML !== targetHtml && document.activeElement !== snippetEditorRef.current) {
+        snippetEditorRef.current.innerHTML = targetHtml;
+      }
+    }
+  }, [activeTab, editingSnippetId]);
+
+  useEffect(() => {
+    void loadSnippets();
     const handleOpenTab = (e: any) => {
       if (e.detail && ['general', 'accounts', 'snippets', 'password', 'filters'].includes(e.detail)) {
         setActiveTab(e.detail as SettingsTab);
@@ -198,7 +281,8 @@ export function GmailSettingsModal({
   }, []);
 
   const handleSaveSnippet = () => {
-    if (!snippetTitle.trim() || !snippetBody.trim()) {
+    const cleanedBody = sanitizeEmailHtml(snippetBody).trim();
+    if (!snippetTitle.trim() || !cleanedBody) {
       toast({
         title: 'Title and content required',
         description: 'Please provide both a title and message template body.',
@@ -211,14 +295,14 @@ export function GmailSettingsModal({
     if (editingSnippetId) {
       next = snippets.map((s) =>
         s.id === editingSnippetId
-          ? { ...s, title: snippetTitle.trim(), body: snippetBody }
+          ? { ...s, title: snippetTitle.trim(), body: cleanedBody }
           : s
       );
     } else {
       const newItem: SnippetItem = {
         id: `snip-${Date.now().toString(36)}`,
         title: snippetTitle.trim(),
-        body: snippetBody,
+        body: cleanedBody,
       };
       next = [newItem, ...snippets];
     }
@@ -226,10 +310,11 @@ export function GmailSettingsModal({
     setSnippets(next);
     localStorage.setItem('revlet_user_snippets', JSON.stringify(next));
     window.dispatchEvent(new Event('revlet_snippets_updated'));
+    void persistSnippetsToServer(next);
 
     setEditingSnippetId(null);
     setSnippetTitle('');
-    setSnippetBody('');
+    setSnippetEditorContent('');
     toast({
       title: editingSnippetId ? 'Snippet updated' : 'Snippet created',
       description: 'Your template is ready to use in the compose window.',
@@ -241,10 +326,11 @@ export function GmailSettingsModal({
     setSnippets(next);
     localStorage.setItem('revlet_user_snippets', JSON.stringify(next));
     window.dispatchEvent(new Event('revlet_snippets_updated'));
+    void persistSnippetsToServer(next);
     if (editingSnippetId === id) {
       setEditingSnippetId(null);
       setSnippetTitle('');
-      setSnippetBody('');
+      setSnippetEditorContent('');
     }
     toast({ title: 'Snippet deleted' });
   };
@@ -270,7 +356,7 @@ export function GmailSettingsModal({
     setIdentityDrafts({});
   }, [isOpen, sortedJmapIdentities]);
 
-  // Load persisted user preferences from userSettings & localStorage whenever modal opens
+  // Load persisted user preferences from userSettings & localStorage when modal opens
   useEffect(() => {
     if (!isOpen) return;
     loadSnippets();
@@ -318,7 +404,8 @@ export function GmailSettingsModal({
     } catch {
       // ignore
     }
-  }, [isOpen, userSettings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   const handleIdentityChange = (nextId: string) => {
     // 1. Stash current working edits for selectedIdentityId
@@ -379,7 +466,7 @@ export function GmailSettingsModal({
         true
       );
 
-      // 2. Save identity signatures to localStorage & sync via updateIdentityProfile
+      // 2. Save only modified identity signatures/display names in parallel
       const allDrafts = {
         ...identityDrafts,
         ...(selectedIdentityId
@@ -387,22 +474,47 @@ export function GmailSettingsModal({
           : {}),
       };
 
+      const identityUpdates: Array<void | Promise<void>> = [];
       for (const [idKey, draft] of Object.entries(allDrafts)) {
         const found = sortedJmapIdentities.find((i) => i.id === idKey);
-        if (found) {
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(`revlet_signature_${found.email.toLowerCase()}`, draft.signatureHtml);
-            localStorage.setItem(`revlet_display_name_${found.email.toLowerCase()}`, draft.displayName);
-          }
-          await updateIdentityProfile({
+        if (!found) continue;
+        const nextName = draft.displayName.trim();
+        const nextSig = draft.signatureHtml.trim();
+        const emailLower = found.email.toLowerCase();
+        const prevName = (
+          (typeof window !== 'undefined'
+            ? localStorage.getItem(`revlet_display_name_${emailLower}`)
+            : null) ??
+          found.name ??
+          ''
+        ).trim();
+        const prevSig = (
+          (typeof window !== 'undefined'
+            ? localStorage.getItem(`revlet_signature_${emailLower}`)
+            : null) ??
+          found.htmlSignature ??
+          ''
+        ).trim();
+
+        if (nextName === prevName && nextSig === prevSig) continue;
+
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(`revlet_signature_${emailLower}`, draft.signatureHtml);
+          localStorage.setItem(`revlet_display_name_${emailLower}`, draft.displayName);
+        }
+        identityUpdates.push(
+          updateIdentityProfile({
             identityId: found.id,
             email: found.email,
             isPrimary: found.isPrimary ?? false,
             aliasId: found.aliasId,
-            displayName: draft.displayName.trim(),
-            signatureHtml: draft.signatureHtml.trim(),
-          });
-        }
+            displayName: nextName,
+            signatureHtml: nextSig,
+          })
+        );
+      }
+      if (identityUpdates.length > 0) {
+        await Promise.all(identityUpdates);
       }
 
       // Notify the app so thread list pagination, shortcuts, and senders update instantly
@@ -490,9 +602,7 @@ export function GmailSettingsModal({
       const updated = [...blockedSenders, clean];
       setBlockedSenders(updated);
       localStorage.setItem('revlet_blocked_senders', JSON.stringify(updated));
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new Event('revlet_settings_updated'));
-      }
+      void updateUserSettings({ blockedSenders: updated });
       setNewBlockedSender('');
       toast({ title: `Blocked ${clean}` });
     } else {
@@ -505,9 +615,7 @@ export function GmailSettingsModal({
     const updated = blockedSenders.filter((s) => s !== email);
     setBlockedSenders(updated);
     localStorage.setItem('revlet_blocked_senders', JSON.stringify(updated));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('revlet_settings_updated'));
-    }
+    void updateUserSettings({ blockedSenders: updated });
     toast({ title: `Unblocked ${email}` });
   };
 
@@ -939,39 +1047,131 @@ export function GmailSettingsModal({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-semibold text-slate-700">Template Content</Label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-slate-700">Template Content (Rich HTML)</Label>
                     <div className="flex items-center gap-1 text-[11px] text-slate-500">
                       <span>Click to insert:</span>
                       <button
                         type="button"
-                        onClick={() => setSnippetBody((prev) => `${prev}{{first_name}}`)}
+                        onClick={() => insertSnippetVariable('{{first_name}}')}
                         className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
                       >
                         {"{{first_name}}"}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSnippetBody((prev) => `${prev}{{my_name}}`)}
+                        onClick={() => insertSnippetVariable('{{my_name}}')}
                         className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
                       >
                         {"{{my_name}}"}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSnippetBody((prev) => `${prev}{{date}}`)}
+                        onClick={() => insertSnippetVariable('{{date}}')}
                         className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
                       >
                         {"{{date}}"}
                       </button>
                     </div>
                   </div>
-                  <Textarea
-                    value={snippetBody}
-                    onChange={(e) => setSnippetBody(e.target.value)}
-                    placeholder="Hi {{first_name}},\n\nThank you for reaching out...\n\nBest,\n{{my_name}}"
-                    className="h-28 text-xs font-mono bg-white resize-y leading-relaxed"
-                  />
+                  <div className="rounded-lg border border-slate-200 bg-white overflow-hidden focus-within:ring-2 focus-within:ring-zinc-900/10 focus-within:border-zinc-400">
+                    <div className="flex items-center gap-0.5 px-2 py-1 border-b border-slate-100 bg-slate-50/80">
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          execSnippetFormat('bold');
+                        }}
+                        className="p-1.5 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors"
+                        title="Bold"
+                        aria-label="Bold"
+                      >
+                        <Bold className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          execSnippetFormat('italic');
+                        }}
+                        className="p-1.5 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors"
+                        title="Italic"
+                        aria-label="Italic"
+                      >
+                        <Italic className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          execSnippetFormat('underline');
+                        }}
+                        className="p-1.5 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors"
+                        title="Underline"
+                        aria-label="Underline"
+                      >
+                        <Underline className="w-3.5 h-3.5" />
+                      </button>
+                      <div className="w-px h-3.5 bg-slate-200 mx-1" />
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          execSnippetFormat('insertUnorderedList');
+                        }}
+                        className="p-1.5 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors"
+                        title="Bulleted list"
+                        aria-label="Bulleted list"
+                      >
+                        <List className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          execSnippetFormat('insertOrderedList');
+                        }}
+                        className="p-1.5 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors"
+                        title="Numbered list"
+                        aria-label="Numbered list"
+                      >
+                        <ListOrdered className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleInsertSnippetLink();
+                        }}
+                        className="p-1.5 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors"
+                        title="Insert link"
+                        aria-label="Insert link"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          execSnippetFormat('removeFormat');
+                        }}
+                        className="p-1.5 rounded hover:bg-slate-200/70 text-slate-600 hover:text-slate-900 transition-colors"
+                        title="Clear formatting"
+                        aria-label="Clear formatting"
+                      >
+                        <RemoveFormatting className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div
+                      ref={snippetEditorRef}
+                      contentEditable
+                      suppressContentEditableWarning
+                      onInput={syncSnippetEditor}
+                      onBlur={syncSnippetEditor}
+                      data-placeholder="Hi {{first_name}}, thank you for reaching out..."
+                      className="min-h-[120px] max-h-56 overflow-y-auto px-3 py-2 text-xs text-slate-800 leading-relaxed outline-none prose prose-sm max-w-none [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-blue-600 [&_a]:underline empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex justify-end gap-2 pt-1">
@@ -983,7 +1183,7 @@ export function GmailSettingsModal({
                       onClick={() => {
                         setEditingSnippetId(null);
                         setSnippetTitle('');
-                        setSnippetBody('');
+                        setSnippetEditorContent('');
                       }}
                       className="h-7 text-xs text-slate-600"
                     >
@@ -1022,9 +1222,12 @@ export function GmailSettingsModal({
                             <FileText className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                             <span className="truncate">{snip.title}</span>
                           </div>
-                          <p className="text-[11px] text-slate-500 font-mono line-clamp-2 whitespace-pre-wrap">
-                            {snip.body}
-                          </p>
+                          <div
+                            className="text-[11px] text-slate-600 line-clamp-3 leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-blue-600 [&_a]:underline"
+                            dangerouslySetInnerHTML={{
+                              __html: toSnippetHtml(snip.body),
+                            }}
+                          />
                         </div>
                         <div className="flex items-center gap-1 shrink-0 pt-0.5">
                           <Button
@@ -1034,7 +1237,7 @@ export function GmailSettingsModal({
                             onClick={() => {
                               setEditingSnippetId(snip.id);
                               setSnippetTitle(snip.title);
-                              setSnippetBody(snip.body);
+                              setSnippetEditorContent(snip.body);
                             }}
                             className="h-7 w-7 text-slate-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg"
                             title="Edit snippet"
