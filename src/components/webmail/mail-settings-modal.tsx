@@ -102,6 +102,49 @@ export function GmailSettingsModal({
   const [mfaTotpDisableMode, setMfaTotpDisableMode] = useState(false);
   const [mfaTotpDisableCode, setMfaTotpDisableCode] = useState('');
   const [isStepUpOpen, setIsStepUpOpen] = useState(false);
+  const [isExportingSiem, setIsExportingSiem] = useState(false);
+
+  const downloadSiemNdjson = async (stepUpToken?: string) => {
+    setIsExportingSiem(true);
+    try {
+      const headers: Record<string, string> = {};
+      if (stepUpToken) headers['x-revlet-stepup'] = stepUpToken;
+      const res = await fetch('/api/mail/audit/export?format=ndjson', { headers });
+      if (res.status === 403) {
+        const d = await res.json().catch(() => ({}));
+        if (d.code === 'STEP_UP_REQUIRED' || /verification|step-up|mfa/i.test(d.error || '')) {
+          setIsStepUpOpen(true);
+          return;
+        }
+        throw new Error(d.error || 'Permission denied');
+      }
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Failed to export SIEM audit logs');
+      }
+      const text = await res.text();
+      const count = res.headers.get('X-Siem-Event-Count') || String(text.split('\n').filter(Boolean).length);
+      const blob = new Blob([text], { type: 'application/x-ndjson' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `revletmail-siem-${new Date().toISOString().slice(0, 10)}.ndjson`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast({
+        title: 'SIEM audit logs exported',
+        description: `Downloaded ${count} security log event(s) in NDJSON format.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: 'SIEM export failed',
+        description: sanitizeUserError(err, 'Unable to export SIEM audit logs.'),
+        variant: 'destructive',
+      });
+    } finally {
+      setIsExportingSiem(false);
+    }
+  };
 
   const loadMfa = () => {
     setMfaLoading(true);
@@ -2046,25 +2089,15 @@ export function GmailSettingsModal({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={async () => {
-                      const res = await fetch('/api/mail/audit/export?format=ndjson');
-                      if (res.status === 403) {
-                        setIsStepUpOpen(true);
-                        return;
-                      }
-                      if (res.ok) {
-                        const text = await res.text();
-                        const blob = new Blob([text], { type: 'application/x-ndjson' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = `revletmail-siem.ndjson`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                      }
-                    }}
+                    disabled={isExportingSiem}
+                    onClick={() => void downloadSiemNdjson()}
                   >
-                    <Download className="w-3.5 h-3.5 mr-1.5" /> Export SIEM
+                    {isExportingSiem ? (
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5 mr-1.5" />
+                    )}
+                    {isExportingSiem ? 'Exporting...' : 'Export SIEM'}
                   </Button>
                 </div>
               )}
@@ -2079,8 +2112,8 @@ export function GmailSettingsModal({
           isOpen={isStepUpOpen}
           onClose={() => setIsStepUpOpen(false)}
           actionLabel="Verify your identity to export SIEM audit logs."
-          onVerified={() => {
-            toast({ title: 'Step-Up MFA verified — click Export SIEM again' });
+          onVerified={(token) => {
+            void downloadSiemNdjson(token);
           }}
         />
 
