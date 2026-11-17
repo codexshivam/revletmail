@@ -59,20 +59,7 @@ export function getOrInitUserState(email: string): PersistedUserState {
       trustedSenders: [],
     },
     identityOverrides: {},
-    snippets: [
-      {
-        id: 'snip-1',
-        title: 'Quick Follow-up',
-        shortcut: '/followup',
-        body: 'Hi there,\n\nJust following up on my previous email. Please let me know if you have any questions or updates.\n\nBest regards,',
-      },
-      {
-        id: 'snip-2',
-        title: 'Schedule Meeting',
-        shortcut: '/meet',
-        body: 'Hi,\n\nWould you be available for a quick 15-minute call this week to discuss this further? Let me know what times work best for you.\n\nThanks,',
-      },
-    ],
+    snippets: [],
     rules: [],
     customLabels: [],
     snoozedUntilMap: {},
@@ -122,10 +109,7 @@ export async function fetchPersistedUserState(
         data.identityOverrides && typeof data.identityOverrides === 'object'
           ? data.identityOverrides
           : fallback.identityOverrides,
-      snippets:
-        Array.isArray(data.snippets) && data.snippets.length > 0
-          ? data.snippets
-          : fallback.snippets,
+      snippets: Array.isArray(data.snippets) ? data.snippets : fallback.snippets,
       rules: Array.isArray(data.rules) ? data.rules : fallback.rules,
       customLabels: Array.isArray(data.customLabels) ? data.customLabels : fallback.customLabels,
       snoozedUntilMap:
