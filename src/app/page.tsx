@@ -3,7 +3,6 @@
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { JmapWebmailClient } from '@/components/webmail/webmail-client';
-import { RevletLoadingScreen } from '@/components/webmail/revlet-loading-screen';
 import { useRevletMail } from '@/context/revlet-mail-context';
 
 export default function RevletMailHomePage() {
@@ -17,7 +16,15 @@ export default function RevletMailHomePage() {
   }, [currentUser, isAuthLoading, router]);
 
   if (isAuthLoading || !currentUser) {
-    return <RevletLoadingScreen />;
+    return (
+      <div className="h-screen w-full flex items-center justify-center bg-white px-6 select-none">
+        <img
+          src="/logo-4k.png"
+          alt="RevletMail"
+          className="h-20 sm:h-24 w-auto max-w-[82vw] object-contain select-none"
+        />
+      </div>
+    );
   }
 
   return <JmapWebmailClient />;
