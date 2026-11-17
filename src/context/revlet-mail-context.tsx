@@ -129,11 +129,12 @@ interface RevletMailContextValue {
   deleteEmailAlias: (aliasId: string) => void;
   updateIdentityProfile: (input: {
     identityId: string;
+    email?: string;
     isPrimary: boolean;
     aliasId?: string;
     displayName: string;
     signatureHtml: string;
-  }) => void;
+  }) => Promise<void> | void;
 
   // 1-to-Many Group Aliases (Distribution Lists)
   groupAliases: GroupAlias[];
@@ -257,7 +258,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [userSettings, setUserSettings] = useState<UserMailSettings>({
     pageSize: 50,
-    undoSendSeconds: 10,
+    undoSendSeconds: 5,
     defaultReplyMode: 'reply',
     keyboardShortcuts: true,
     conversationView: true,
@@ -804,7 +805,58 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           try {
             localStorage.setItem(settingsStorageKey, JSON.stringify(nextSettings));
             localStorage.setItem('revlet_trusted_senders', JSON.stringify(mergedTrusted));
+            localStorage.setItem('revlet_setting_pagesize', String(nextSettings.pageSize || 50));
+            localStorage.setItem('revlet_setting_undosend', String(nextSettings.undoSendSeconds ?? 5));
+            localStorage.setItem('revlet_setting_default_reply', nextSettings.defaultReplyMode || 'reply');
+            localStorage.setItem('revlet_setting_shortcuts', String(nextSettings.keyboardShortcuts !== false));
           } catch {}
+        }
+
+        if (data?.ok && data.identityOverrides && typeof data.identityOverrides === 'object') {
+          const overrides = data.identityOverrides as Record<string, { name?: string; htmlSignature?: string }>;
+          for (const [ovEmail, ov] of Object.entries(overrides)) {
+            if (!ov || typeof ov !== 'object') continue;
+            const norm = ovEmail.trim().toLowerCase();
+            if (!norm) continue;
+            try {
+              if (typeof ov.name === 'string' && ov.name.trim()) {
+                localStorage.setItem(`revlet_display_name_${norm}`, ov.name.trim());
+              }
+              if (typeof ov.htmlSignature === 'string') {
+                localStorage.setItem(`revlet_signature_${norm}`, ov.htmlSignature);
+              }
+            } catch {}
+          }
+          const primaryKey = currentUser.email.toLowerCase();
+          const primaryOv = overrides[primaryKey];
+          setMailboxes((prev) =>
+            prev.map((m) =>
+              m.primary_email.toLowerCase() === primaryKey && primaryOv
+                ? {
+                    ...m,
+                    display_name: (primaryOv.name || '').trim() || m.display_name,
+                    signature_html:
+                      typeof primaryOv.htmlSignature === 'string'
+                        ? primaryOv.htmlSignature
+                        : m.signature_html,
+                  }
+                : m
+            )
+          );
+          setEmailAliases((prev) =>
+            prev.map((a) => {
+              const aliasOv = overrides[a.alias_email.toLowerCase()];
+              if (!aliasOv) return a;
+              return {
+                ...a,
+                display_name: (aliasOv.name || '').trim() || a.display_name,
+                signature_html:
+                  typeof aliasOv.htmlSignature === 'string'
+                    ? aliasOv.htmlSignature
+                    : a.signature_html,
+              };
+            })
+          );
         }
       })
       .catch(() => {});
@@ -1414,26 +1466,44 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   );
 
   const updateIdentityProfile = useCallback(
-    (input: {
+    async (input: {
       identityId: string;
+      email?: string;
       isPrimary: boolean;
       aliasId?: string;
       displayName: string;
       signatureHtml: string;
     }) => {
       const mbId = activeMailbox?.id;
+      const cleanName = input.displayName.trim();
+      const matchedAlias = input.aliasId
+        ? emailAliases.find((a) => a.id === input.aliasId)
+        : undefined;
+      const targetEmail = (
+        input.email ||
+        matchedAlias?.alias_email ||
+        activeMailbox?.primary_email ||
+        currentUser?.email ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
+
       if (input.isPrimary || !input.aliasId) {
         setMailboxes((prev) =>
           prev.map((m) =>
             m.id === mbId || (currentUser && m.primary_email === currentUser.email)
               ? {
                   ...m,
-                  display_name: input.displayName.trim() || m.display_name,
+                  display_name: cleanName || m.display_name,
                   signature_html: input.signatureHtml,
                 }
               : m
           )
         );
+        if (cleanName) {
+          setCurrentUser((prev) => (prev ? { ...prev, displayName: cleanName } : prev));
+        }
       }
       if (input.aliasId) {
         setEmailAliases((prev) =>
@@ -1441,12 +1511,34 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             a.id === input.aliasId
               ? {
                   ...a,
-                  display_name: input.displayName.trim() || a.display_name,
+                  display_name: cleanName || a.display_name,
                   signature_html: input.signatureHtml,
                 }
               : a
           )
         );
+      }
+
+      if (targetEmail) {
+        try {
+          const res = await fetch('/api/mail/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identityOverride: {
+                email: targetEmail,
+                name: cleanName,
+                htmlSignature: input.signatureHtml,
+              },
+            }),
+          });
+          if (!res.ok) {
+            throw new Error('Failed to save identity profile on server');
+          }
+        } catch (err) {
+          console.warn('[updateIdentityProfile] Server sync failed:', err);
+          throw err;
+        }
       }
 
       if (activeOrg && activeMailbox) {
@@ -1466,7 +1558,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
                   accountId: activeMailbox.id,
                   update: {
                     [input.identityId]: {
-                      name: input.displayName,
+                      name: cleanName,
                       htmlSignature: input.signatureHtml,
                     },
                   },
@@ -1476,11 +1568,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             ],
           },
           status_code: 200,
-          summary: `Updated JMAP Identity "${input.displayName}" signature & sender profile via Identity/set`,
+          summary: `Updated JMAP Identity "${cleanName}" signature & sender profile via Identity/set`,
         });
       }
     },
-    [activeMailbox, activeOrg, currentUser, appendStalwartLog]
+    [activeMailbox, activeOrg, currentUser, emailAliases, appendStalwartLog]
   );
 
   // 1-to-Many Group Aliases (Distribution Lists)
