@@ -227,6 +227,8 @@ export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
 
+    const prevBlockedKey = [...state.settings.blockedSenders].sort().join(',');
+
     if (body.settings && typeof body.settings === 'object') {
       const s = body.settings;
       if (typeof s.pageSize === 'number' && [15, 25, 50, 100].includes(s.pageSize)) {
@@ -321,11 +323,11 @@ export async function PUT(req: NextRequest) {
       state.rules = body.rules;
     }
 
-    // Whenever rules or blockedSenders are updated, compile & activate Sieve on Stalwart
-    if (
-      Array.isArray(body.rules) ||
-      Array.isArray(body.settings?.blockedSenders)
-    ) {
+    // Whenever rules or blockedSenders actually change, compile & activate Sieve on Stalwart
+    const nextBlockedKey = [...state.settings.blockedSenders].sort().join(',');
+    const blockedChanged =
+      Array.isArray(body.settings?.blockedSenders) && prevBlockedKey !== nextBlockedKey;
+    if (Array.isArray(body.rules) || blockedChanged) {
       await syncFilterRulesToStalwart(
         session.email,
         state.rules,
