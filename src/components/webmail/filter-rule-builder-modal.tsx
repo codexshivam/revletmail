@@ -69,10 +69,10 @@ export function SieveRuleBuilderModal({
   useEffect(() => {
     if (isOpen) {
       loadRulesFromStorage();
-      fetch('/api/mail/settings')
+      fetch('/api/mail/settings', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
-          if (data?.ok && Array.isArray(data.sieveRules) && data.sieveRules.length > 0) {
+          if (data?.ok && Array.isArray(data.sieveRules) && (data.persisted !== false || data.sieveRules.length > 0)) {
             setRules(data.sieveRules);
             try {
               localStorage.setItem('revletmail_sieve_rules', JSON.stringify(data.sieveRules));
@@ -94,7 +94,7 @@ export function SieveRuleBuilderModal({
     }
   }, [isOpen, initialCriteria]);
 
-  const saveRules = (newRules: VisualSieveRule[], triggerApply = false) => {
+  const saveRules = async (newRules: VisualSieveRule[], triggerApply = false) => {
     setRules(newRules);
     try {
       localStorage.setItem('revletmail_sieve_rules', JSON.stringify(newRules));
@@ -107,11 +107,26 @@ export function SieveRuleBuilderModal({
     } catch {
       // ignore
     }
-    fetch('/api/mail/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sieveRules: newRules }),
-    }).catch(() => {});
+    try {
+      const res = await fetch('/api/mail/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sieveRules: newRules }),
+      });
+      if (!res.ok) {
+        toast({
+          title: 'Server filter sync failed',
+          description: 'Rule was saved locally, but server Sieve sync failed.',
+          variant: 'destructive',
+        });
+      }
+    } catch {
+      toast({
+        title: 'Server filter sync failed',
+        description: 'Could not reach server to activate Sieve filter.',
+        variant: 'destructive',
+      });
+    }
   };
 
   const resetForm = () => {
