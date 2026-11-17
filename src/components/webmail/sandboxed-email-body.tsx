@@ -49,7 +49,7 @@ function splitQuotedContent(
       };
     }
 
-    const blockquoteIdx = trimmedHtml.search(/<blockquote[^>]*class=["'][^"']*gmail_quote[^"']*["'][^>]*>/i);
+    const blockquoteIdx = trimmedHtml.search(/<blockquote[^>]*(?:class=["'][^"']*gmail_quote[^"']*["']|type=["']cite["'])[^>]*>/i);
     if (blockquoteIdx > 0) {
       // Also capture preceding "On ... wrote:" line if inside a nearby <div class="gmail_attr">
       const attrIdx = trimmedHtml.slice(0, blockquoteIdx).search(/<div[^>]*class=["'][^"']*gmail_attr[^"']*["'][^>]*>[^<]*<\/div>\s*$/i);
@@ -57,6 +57,14 @@ function splitQuotedContent(
       return {
         mainHtml: trimmedHtml.slice(0, cutIdx).trim(),
         quotedHtml: trimmedHtml.slice(cutIdx).trim(),
+      };
+    }
+
+    const outlookReplyIdx = trimmedHtml.search(/<div[^>]*id=["']divRplyFwdMsg["'][^>]*>/i);
+    if (outlookReplyIdx > 0) {
+      return {
+        mainHtml: trimmedHtml.slice(0, outlookReplyIdx).trim(),
+        quotedHtml: trimmedHtml.slice(outlookReplyIdx).trim(),
       };
     }
   }
@@ -156,7 +164,7 @@ export function SandboxedEmailBody({
         margin: 0;
         padding: 0;
         background: #ffffff;
-        overflow-x: hidden;
+        overflow-x: auto;
       }
       body {
         padding: 4px 2px 10px 2px;
@@ -220,7 +228,6 @@ export function SandboxedEmailBody({
         font-size: 13px;
       }
       table {
-        max-width: 100% !important;
         border-collapse: collapse;
       }
     </style>
@@ -257,6 +264,16 @@ export function SandboxedEmailBody({
           ro.observe(doc.body);
           resizeObserverRef.current = ro;
         }
+        const links = doc.querySelectorAll('a');
+        links.forEach((link) => {
+          const href = (link.getAttribute('href') || '').trim();
+          if (/^\s*javascript:/i.test(href)) {
+            link.removeAttribute('href');
+          } else {
+            link.setAttribute('target', '_blank');
+            link.setAttribute('rel', 'noopener noreferrer');
+          }
+        });
         const imgs = doc.querySelectorAll('img');
         imgs.forEach((img) => {
           if (!img.complete) {
