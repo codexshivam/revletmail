@@ -208,6 +208,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
+    persisted: Boolean(state.persisted),
     settings: state.settings,
     identityOverrides: state.identityOverrides,
     snippets: state.snippets,
@@ -349,6 +350,7 @@ export async function PUT(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      persisted: true,
       settings: state.settings,
       identityOverrides: state.identityOverrides,
       snippets: state.snippets,
