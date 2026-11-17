@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole, requireStepUpMfa } from '@/lib/route-auth';
-import { emitSiemAuditEvent, getRecentSiemEvents } from '@/lib/governance-engine';
+import { emitSiemAuditEvent, getPersistedSiemEvents } from '@/lib/governance-engine';
 
 export async function GET(req: NextRequest) {
   const auth = requireRole(req, ['ORG_ADMIN', 'SECURITY_ADMIN', 'COMPLIANCE_ADMIN']);
@@ -10,7 +10,6 @@ export async function GET(req: NextRequest) {
   if (stepUpErr) return stepUpErr;
 
   const format = (req.nextUrl.searchParams.get('format') || 'json').toLowerCase();
-  const events = getRecentSiemEvents(auth.session.orgId);
 
   await emitSiemAuditEvent({
     orgId: auth.session.orgId,
@@ -18,14 +17,18 @@ export async function GET(req: NextRequest) {
     actorEmail: auth.session.email,
     action: 'SIEM_BUFFER_EXPORTED',
     target: auth.session.orgId,
-    metadata: { format, count: events.length },
+    metadata: { format },
   });
 
+  const events = await getPersistedSiemEvents(auth.session.orgId);
+
   if (format === 'ndjson') {
-    return new NextResponse(events.map((e) => JSON.stringify(e)).join('\n'), {
+    const ndjson = events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : '');
+    return new NextResponse(ndjson, {
       headers: {
         'Content-Type': 'application/x-ndjson',
         'Content-Disposition': `attachment; filename="revletmail-siem-${auth.session.orgId}.ndjson"`,
+        'X-Siem-Event-Count': String(events.length),
       },
     });
   }
