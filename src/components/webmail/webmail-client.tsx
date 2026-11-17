@@ -33,6 +33,7 @@ import {
   Archive,
   FileEdit,
   AlertOctagon,
+  Ban,
   Search,
   Plus,
   Reply,
@@ -1495,6 +1496,73 @@ export function JmapWebmailClient({
         ),
       });
     }
+  };
+
+  const isSenderBlocked = (senderEmail?: string | null) => {
+    const clean = (senderEmail || '').trim().toLowerCase();
+    if (!clean) return false;
+    return (userSettings?.blockedSenders || []).some((s) => s.toLowerCase() === clean);
+  };
+
+  const handleBlockSender = async (senderEmail?: string | null) => {
+    const clean = (senderEmail || '').trim().toLowerCase();
+    if (!clean || !clean.includes('@')) return;
+    const prevBlocked = userSettings?.blockedSenders || [];
+    const nextBlocked = prevBlocked.includes(clean) ? prevBlocked : [...prevBlocked, clean];
+    await updateUserSettings({ blockedSenders: nextBlocked });
+
+    const idsToSpam = activeMailboxEmails
+      .filter(
+        (e) =>
+          e.from.email.toLowerCase() === clean &&
+          e.folder !== 'spam' &&
+          e.folder !== 'trash'
+      )
+      .map((e) => e.id);
+
+    if (idsToSpam.length > 0) {
+      await batchActionEmails(idsToSpam, 'spam');
+      if (activeFolder !== 'spam') {
+        setSelectedEmailId(null);
+      }
+    }
+
+    toast({
+      title: `Blocked ${clean}`,
+      description: 'Future messages from this sender will go to Spam.',
+      action: (
+        <button
+          type="button"
+          onClick={() => {
+            void (async () => {
+              await updateUserSettings({
+                blockedSenders: (userSettings?.blockedSenders || []).filter((s) => s !== clean),
+              });
+              if (idsToSpam.length > 0) {
+                await batchActionEmails(idsToSpam, 'inbox');
+              }
+              toast({ title: `Unblocked ${clean}` });
+            })();
+          }}
+          className="px-2.5 py-1 rounded bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+        >
+          Undo
+        </button>
+      ),
+    });
+  };
+
+  const handleUnblockSender = async (senderEmail?: string | null) => {
+    const clean = (senderEmail || '').trim().toLowerCase();
+    if (!clean) return;
+    const nextBlocked = (userSettings?.blockedSenders || []).filter(
+      (s) => s.toLowerCase() !== clean
+    );
+    await updateUserSettings({ blockedSenders: nextBlocked });
+    toast({
+      title: `Unblocked ${clean}`,
+      description: 'Future messages from this sender will arrive in your Inbox.',
+    });
   };
 
   const handleThreadMove = async (targetFolder: JmapFolderRole, successTitle: string) => {
@@ -4217,6 +4285,30 @@ export function JmapWebmailClient({
                               </DropdownMenuItem>
                             )}
 
+                            {selectedEmail.from?.email && (
+                              isSenderBlocked(selectedEmail.from.email) ? (
+                                <DropdownMenuItem
+                                  onClick={() => void handleUnblockSender(selectedEmail.from.email)}
+                                  className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
+                                  <span className="truncate max-w-[180px]">
+                                    Unblock &ldquo;{selectedEmail.from.name || selectedEmail.from.email}&rdquo;
+                                  </span>
+                                </DropdownMenuItem>
+                              ) : (
+                                <DropdownMenuItem
+                                  onClick={() => void handleBlockSender(selectedEmail.from.email)}
+                                  className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
+                                >
+                                  <Ban className="w-3.5 h-3.5 text-rose-600 transition-colors" />
+                                  <span className="truncate max-w-[180px]">
+                                    Block &ldquo;{selectedEmail.from.name || selectedEmail.from.email}&rdquo;
+                                  </span>
+                                </DropdownMenuItem>
+                              )
+                            )}
+
                             {selectedEmail.folder === 'archive' ? (
                               <DropdownMenuItem
                                 onClick={() => handleThreadMove('inbox', 'Moved to inbox')}
@@ -4276,6 +4368,28 @@ export function JmapWebmailClient({
                         className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-semibold transition-colors"
                       >
                         Delete forever
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Gmail-Style Blocked Sender Banner */}
+                {isSenderBlocked(selectedEmail.from?.email) && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-rose-50/90 border border-rose-200 text-xs text-rose-950">
+                    <div className="flex items-center gap-2.5">
+                      <Ban className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>
+                        <strong>Be careful with this message.</strong> You blocked messages from{' '}
+                        <span className="font-mono font-semibold">{selectedEmail.from?.email}</span>.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleUnblockSender(selectedEmail.from?.email)}
+                        className="px-2.5 py-1 rounded-md bg-white border border-rose-300 text-rose-900 hover:bg-rose-100 font-semibold transition-colors"
+                      >
+                        Unblock sender
                       </button>
                     </div>
                   </div>
