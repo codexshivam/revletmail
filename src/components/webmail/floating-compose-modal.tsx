@@ -70,6 +70,7 @@ export function FloatingComposeModal() {
     sendOutboundEmail,
     saveDraft,
     discardDraft,
+    userSettings,
   } = useRevletMail();
   const { toast } = useToast();
 
@@ -84,6 +85,10 @@ export function FloatingComposeModal() {
   const [showLinkPopover, setShowLinkPopover] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('');
   const savedRangeRef = useRef<Range | null>(null);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [scheduleDateInput, setScheduleDateInput] = useState('');
+  const [scheduleTimeInput, setScheduleTimeInput] = useState('09:00');
+  const [scheduleError, setScheduleError] = useState('');
   const editorRef = useRef<HTMLDivElement | null>(null);
   const inlineImageInputRef = useRef<HTMLInputElement | null>(null);
   const toInputRef = useRef<HTMLInputElement | null>(null);
@@ -114,36 +119,38 @@ export function FloatingComposeModal() {
   }, [composeState.replyToMessageId, composeState.quotedText, composeState.draftId, composeState.attachments]);
 
   useEffect(() => {
-    const loadSnippets = () => {
+    const loadFromLocal = () => {
       try {
         const saved = localStorage.getItem('revlet_user_snippets');
         if (saved) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          if (Array.isArray(parsed)) {
             setUserSnippets(parsed);
             return;
           }
         }
       } catch {}
-      const defaults: UserSnippet[] = [
-        {
-          id: 'snip-1',
-          title: 'Follow-up on Proposal',
-          body: 'Hi {{first_name}},\n\nFollowing up on our conversation from {{date}}. Please let me know if you have any questions or if we are good to proceed.\n\nBest regards,\n{{my_name}}',
-        },
-        {
-          id: 'snip-2',
-          title: 'Meeting Confirmation',
-          body: 'Hi {{first_name}},\n\nConfirming our upcoming meeting scheduled for {{date}}. Looking forward to speaking soon.\n\nBest,\n{{my_name}}',
-        },
-      ];
-      setUserSnippets(defaults);
-      localStorage.setItem('revlet_user_snippets', JSON.stringify(defaults));
+      setUserSnippets([]);
     };
 
-    loadSnippets();
-    window.addEventListener('revlet_snippets_updated', loadSnippets);
-    return () => window.removeEventListener('revlet_snippets_updated', loadSnippets);
+    const loadSnippets = async () => {
+      loadFromLocal();
+      try {
+        const res = await fetch('/api/mail/settings', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (data?.ok && Array.isArray(data.snippets)) {
+          setUserSnippets(data.snippets);
+          try {
+            localStorage.setItem('revlet_user_snippets', JSON.stringify(data.snippets));
+          } catch {}
+        }
+      } catch {}
+    };
+
+    void loadSnippets();
+    window.addEventListener('revlet_snippets_updated', loadFromLocal);
+    return () => window.removeEventListener('revlet_snippets_updated', loadFromLocal);
   }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -289,7 +296,12 @@ export function FloatingComposeModal() {
         (cur.bodyHtml && cur.bodyHtml.trim()) ||
         (cur.attachments && cur.attachments.length > 0);
 
-      if (!hasContent) return;
+      if (!hasContent) {
+        if (isManual) {
+          toast({ title: 'Add a recipient, subject, or message to save a draft' });
+        }
+        return;
+      }
 
       const currentSig = JSON.stringify({
         to: combinedTo,
@@ -329,6 +341,13 @@ export function FloatingComposeModal() {
           }
         } else {
           setDraftStatus('idle');
+          if (isManual) {
+            toast({
+              title: 'Could not save draft',
+              description: 'Please try again.',
+              variant: 'destructive',
+            });
+          }
         }
       } finally {
         isSavingDraftRef.current = false;
@@ -349,7 +368,9 @@ export function FloatingComposeModal() {
       ccInput.trim().length > 0 ||
       bccInput.trim().length > 0 ||
       composeState.subject.trim().length > 0 ||
-      composeState.bodyText.trim().length > 0;
+      composeState.bodyText.trim().length > 0 ||
+      Boolean(composeState.bodyHtml && composeState.bodyHtml.trim()) ||
+      attachments.length > 0;
 
     if (!hasAnyContent) {
       setDraftStatus('idle');
@@ -373,9 +394,11 @@ export function FloatingComposeModal() {
     composeState.isOpen,
     composeState.subject,
     composeState.bodyText,
+    composeState.bodyHtml,
     composeState.to,
     composeState.cc,
     composeState.bcc,
+    attachments.length,
     recipientInput,
     ccInput,
     bccInput,
@@ -533,32 +556,31 @@ export function FloatingComposeModal() {
     const targetDraftId = composeState.draftId || latestDraftRef.current.draftId;
     if (targetDraftId) {
       await discardDraft(targetDraftId);
-      toast({ title: 'Draft discarded' });
     }
+    if (editorRef.current) {
+      editorRef.current.innerHTML = '';
+    }
+    lastSavedSigRef.current = '';
     setRecipientInput('');
     setCcInput('');
     setBccInput('');
+    setQuotedText('');
     setAttachments([]);
+    setDraftStatus('idle');
+    updateComposeState({
+      draftId: null,
+      to: [],
+      cc: [],
+      bcc: [],
+      subject: '',
+      bodyText: '',
+      bodyHtml: '',
+      quotedText: '',
+      attachments: [],
+    });
+    toast({ title: 'Draft discarded' });
     closeCompose();
   };
-
-  const SNIPPET_TEMPLATES = [
-    {
-      id: 'followup',
-      title: 'Follow-up on Proposal',
-      body: 'Hi {{first_name}},\n\nFollowing up on our conversation from {{date}}. Please let me know if you have any questions or if we are good to proceed.\n\nBest regards,\n{{my_name}}',
-    },
-    {
-      id: 'meeting',
-      title: 'Meeting Confirmation',
-      body: 'Hi {{first_name}},\n\nConfirming our upcoming meeting scheduled for {{date}}. Looking forward to speaking soon.\n\nBest,\n{{my_name}}',
-    },
-    {
-      id: 'intro',
-      title: 'Revlet Mail Platform Introduction',
-      body: 'Hi {{first_name}},\n\nHope this finds you well. I wanted to share how Revlet Mail and our high-throughput email platform can assist your team.\n\nLooking forward to connecting!\n\nCheers,\n{{my_name}}',
-    },
-  ];
 
   const handleApplySnippet = (snippetBody: string) => {
     const rawTo = composeState.to[0] || recipientInput || 'there';
@@ -571,22 +593,46 @@ export function FloatingComposeModal() {
       day: 'numeric',
     });
 
-    const populated = snippetBody
-      .replace(/\{\{first_name\}\}/g, firstName)
-      .replace(/\{\{my_name\}\}/g, myName)
-      .replace(/\{\{date\}\}/g, today);
+    const escapeVar = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    const nextText = (composeState.bodyText ? composeState.bodyText + '\n\n' : '') + populated;
-    updateComposeState({
-      bodyText: nextText,
-    });
+    const populatedRaw = snippetBody
+      .replace(/\{\{first_name\}\}/g, escapeVar(firstName))
+      .replace(/\{\{my_name\}\}/g, escapeVar(myName))
+      .replace(/\{\{date\}\}/g, escapeVar(today));
+
+    const looksLikeHtml = /<[a-z][\s\S]*>/i.test(populatedRaw);
+    const snippetHtml = sanitizeEmailHtml(
+      looksLikeHtml
+        ? populatedRaw
+        : populatedRaw
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\r?\n/g, '<br />')
+    );
+
     if (editorRef.current) {
-      editorRef.current.innerText = nextText;
-      updateComposeState({ bodyHtml: sanitizeEmailHtml(editorRef.current.innerHTML) });
+      const existingHtml = editorRef.current.innerHTML.trim();
+      const combinedHtml = existingHtml
+        ? `${existingHtml}<br /><br />${snippetHtml}`
+        : snippetHtml;
+      editorRef.current.innerHTML = combinedHtml;
+      updateComposeState({
+        bodyHtml: sanitizeEmailHtml(editorRef.current.innerHTML),
+        bodyText: editorRef.current.innerText || '',
+      });
+    } else {
+      const plainPopulated = populatedRaw.replace(/<[^>]+>/g, '');
+      const nextText = (composeState.bodyText ? composeState.bodyText + '\n\n' : '') + plainPopulated;
+      updateComposeState({
+        bodyText: nextText,
+        bodyHtml: snippetHtml,
+      });
     }
     toast({
-      title: 'Template applied',
-      description: 'Dynamic variables populated.',
+      title: 'Snippet inserted',
+      description: 'Template applied with formatting.',
     });
   };
 
@@ -865,7 +911,12 @@ export function FloatingComposeModal() {
       ? localStorage.getItem('revlet_setting_undosend')
       : null;
     const parsedUndo = rawUndo !== null ? parseInt(rawUndo, 10) : NaN;
-    const undoSeconds = Number.isFinite(parsedUndo) && parsedUndo >= 0 ? parsedUndo : 5;
+    const undoSeconds =
+      typeof userSettings?.undoSendSeconds === 'number' && userSettings.undoSendSeconds >= 0
+        ? userSettings.undoSendSeconds
+        : Number.isFinite(parsedUndo) && parsedUndo >= 0
+        ? parsedUndo
+        : 5;
     const undoDelayMs = undoSeconds * 1000;
 
     let isCancelled = false;
@@ -1757,6 +1808,24 @@ export function FloatingComposeModal() {
                       <Calendar className="w-3.5 h-3.5 mr-2 text-zinc-500" />
                       <span>Monday morning &middot; 8:00 AM</span>
                     </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => {
+                        const tomorrow = new Date();
+                        tomorrow.setDate(tomorrow.getDate() + 1);
+                        const yyyy = tomorrow.getFullYear();
+                        const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
+                        const dd = String(tomorrow.getDate()).padStart(2, '0');
+                        setScheduleDateInput(`${yyyy}-${mm}-${dd}`);
+                        setScheduleTimeInput('09:00');
+                        setScheduleError('');
+                        setShowScheduleModal(true);
+                      }}
+                      className="cursor-pointer font-medium text-zinc-900"
+                    >
+                      <Calendar className="w-3.5 h-3.5 mr-2 text-zinc-900" />
+                      <span>Pick date &amp; time...</span>
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -1880,6 +1949,123 @@ export function FloatingComposeModal() {
             </div>
           </div>
         </>
+      )}
+
+      {/* Brand-Themed Custom Date & Time Picker for Schedule Send */}
+      {showScheduleModal && (
+        <div className="fixed inset-0 z-[70] bg-zinc-950/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-xl bg-white border border-zinc-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-4 py-3 bg-zinc-950 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-zinc-300" />
+                <span className="text-xs font-semibold tracking-tight">Schedule Send</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(false)}
+                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                aria-label="Close schedule picker"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4 text-xs">
+              <p className="text-zinc-500 leading-relaxed">
+                Choose the exact date and time to send this message.
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold text-zinc-700 block">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={scheduleDateInput}
+                    min={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => {
+                      setScheduleDateInput(e.target.value);
+                      setScheduleError('');
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg border border-zinc-300 bg-white text-xs text-zinc-900 font-medium focus:outline-none focus:border-zinc-950"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-semibold text-zinc-700 block">
+                    Time
+                  </label>
+                  <input
+                    type="time"
+                    value={scheduleTimeInput}
+                    onChange={(e) => {
+                      setScheduleTimeInput(e.target.value);
+                      setScheduleError('');
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg border border-zinc-300 bg-white text-xs text-zinc-900 font-medium focus:outline-none focus:border-zinc-950"
+                  />
+                </div>
+              </div>
+
+              {scheduleDateInput && scheduleTimeInput && !scheduleError && (
+                <div className="px-3 py-2 rounded-lg bg-zinc-50 border border-zinc-200 text-[11px] text-zinc-700 flex items-center gap-2">
+                  <Clock className="w-3.5 h-3.5 text-zinc-900 shrink-0" />
+                  <span>
+                    Scheduled for{' '}
+                    <strong className="text-zinc-950">
+                      {new Date(`${scheduleDateInput}T${scheduleTimeInput}`).toLocaleString(
+                        undefined,
+                        {
+                          weekday: 'short',
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        }
+                      )}
+                    </strong>
+                  </span>
+                </div>
+              )}
+
+              {scheduleError && (
+                <p className="text-[11px] font-medium text-red-600">{scheduleError}</p>
+              )}
+            </div>
+
+            <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-200 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowScheduleModal(false)}
+                className="h-8 px-3 text-xs border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (!scheduleDateInput || !scheduleTimeInput) {
+                    setScheduleError('Please select both a date and time.');
+                    return;
+                  }
+                  const chosen = new Date(`${scheduleDateInput}T${scheduleTimeInput}`);
+                  if (isNaN(chosen.getTime()) || chosen.getTime() <= Date.now() + 30_000) {
+                    setScheduleError('Please choose a time in the future.');
+                    return;
+                  }
+                  setShowScheduleModal(false);
+                  void handleScheduleSend('Custom schedule', chosen);
+                }}
+                className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold"
+              >
+                Schedule send
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
