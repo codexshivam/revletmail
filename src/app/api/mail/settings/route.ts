@@ -109,10 +109,14 @@ function compileSieveScript(
           archive: 'Archive',
           trash: 'Trash',
           junk: 'Junk',
+          spam: 'Junk',
           inbox: 'INBOX',
         };
         const folderName = folderMap[act.targetMailboxRole] || act.targetMailboxRole;
         lines.push(`  fileinto "${escapeSieveString(folderName)}";`);
+        if (folderName === 'Trash' || folderName === 'Junk') {
+          lines.push('  stop;');
+        }
       }
     }
     lines.push('}');
@@ -213,6 +217,30 @@ export async function GET(req: NextRequest) {
     identityOverrides: state.identityOverrides,
     snippets: state.snippets,
     rules: state.rules,
+    sieveRules: state.rules.map((r) => {
+      const cond = r.conditions?.[0] || { field: 'from', operator: 'contains', value: '' };
+      const act = r.actions?.[0] || { type: 'move_to', targetMailboxRole: 'archive' };
+      return {
+        id: r.id,
+        name: r.name,
+        conditionField: cond.field,
+        conditionOperator: cond.operator === 'equals' ? 'is' : 'contains',
+        conditionValue: cond.value,
+        action:
+          act.type === 'mark_read'
+            ? 'mark_read'
+            : act.type === 'star'
+            ? 'star'
+            : 'apply_folder',
+        actionTarget:
+          act.type === 'trash'
+            ? 'trash'
+            : act.targetMailboxRole === 'junk'
+            ? 'spam'
+            : act.targetMailboxRole || 'archive',
+        is_active: Boolean(r.enabled),
+      };
+    }),
     customLabels: state.customLabels,
     snoozedUntilMap: state.snoozedUntilMap,
   });
@@ -322,20 +350,56 @@ export async function PUT(req: NextRequest) {
 
     if (Array.isArray(body.rules)) {
       state.rules = body.rules;
+    } else if (Array.isArray(body.sieveRules)) {
+      state.rules = body.sieveRules
+        .filter((r: unknown) => r && typeof r === 'object')
+        .map((r: any, idx: number) => ({
+          id: String(r.id || `rule-${Date.now()}-${idx}`),
+          name: String(r.name || 'Filter Rule').trim(),
+          enabled: r.is_active !== false,
+          matchType: 'all' as const,
+          conditions: [
+            {
+              field: (['from', 'to', 'subject', 'body'].includes(r.conditionField)
+                ? r.conditionField
+                : 'from') as 'from' | 'to' | 'subject' | 'body',
+              operator: (r.conditionOperator === 'is' ? 'equals' : 'contains') as 'contains' | 'equals',
+              value: String(r.conditionValue || '').trim(),
+            },
+          ],
+          actions: [
+            r.action === 'mark_read'
+              ? { type: 'mark_read' as const }
+              : r.action === 'star'
+              ? { type: 'star' as const }
+              : r.actionTarget === 'trash'
+              ? { type: 'trash' as const }
+              : {
+                  type: 'move_to' as const,
+                  targetMailboxRole:
+                    r.actionTarget === 'spam' ? 'junk' : String(r.actionTarget || 'archive'),
+                },
+          ],
+        }));
     }
 
-    // Whenever rules or blockedSenders actually change, compile & activate Sieve on Stalwart
+    // Whenever rules, sieveRules, or blockedSenders actually change, compile & activate Sieve on Stalwart
     const nextBlockedKey = [...state.settings.blockedSenders].sort().join(',');
     const blockedChanged =
       Array.isArray(body.settings?.blockedSenders) && prevBlockedKey !== nextBlockedKey;
-    if (Array.isArray(body.rules) || blockedChanged) {
+    let sieveSynced = false;
+    if (Array.isArray(body.rules) || Array.isArray(body.sieveRules) || blockedChanged) {
       await syncFilterRulesToStalwart(
         session.email,
         state.rules,
         state.settings.blockedSenders
-      ).catch((err) => {
-        console.warn('[Sieve Sync] Non-fatal error syncing rules to Stalwart:', err);
-      });
+      )
+        .then(() => {
+          sieveSynced = true;
+        })
+        .catch((err) => {
+          console.warn('[Sieve Sync] Non-fatal error syncing rules to Stalwart:', err);
+        });
     }
 
     if (Array.isArray(body.customLabels)) {
@@ -351,6 +415,7 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       persisted: true,
+      sieveSynced,
       settings: state.settings,
       identityOverrides: state.identityOverrides,
       snippets: state.snippets,
