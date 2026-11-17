@@ -203,8 +203,18 @@ export function JmapWebmailClient({
       return;
     }
 
-    if (profileNewPass.length < 8) {
-      setProfilePassError('New password must be at least 8 characters long.');
+    if (profileNewPass.length < 8 || profileNewPass.length > 128) {
+      setProfilePassError('New password must be between 8 and 128 characters long.');
+      return;
+    }
+
+    if (!/[A-Za-z]/.test(profileNewPass) || !/[\d\W_]/.test(profileNewPass)) {
+      setProfilePassError('New password must include at least one letter and one number or symbol.');
+      return;
+    }
+
+    if (profileNewPass === profileCurrentPass) {
+      setProfilePassError('New password must be different from your current password.');
       return;
     }
 
@@ -5210,6 +5220,16 @@ export function JmapWebmailClient({
                         >
                           {showProfileNewPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                         </button>
+                      </div>
+                      <div className="pt-1 space-y-0.5 text-[10px]">
+                        <div className={cn('flex items-center gap-1', profileNewPass.length >= 8 && profileNewPass.length <= 128 ? 'text-emerald-600' : 'text-slate-400')}>
+                          <Check className="w-2.5 h-2.5" />
+                          <span>8–128 characters</span>
+                        </div>
+                        <div className={cn('flex items-center gap-1', /[A-Za-z]/.test(profileNewPass) && /[\d\W_]/.test(profileNewPass) ? 'text-emerald-600' : 'text-slate-400')}>
+                          <Check className="w-2.5 h-2.5" />
+                          <span>Letter &amp; number or symbol</span>
+                        </div>
                       </div>
                     </div>
 
