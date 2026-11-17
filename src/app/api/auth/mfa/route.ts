@@ -23,6 +23,7 @@ interface UserMfaRecord {
   secondaryEmailVerified: boolean;
   secondaryOtpHash?: string;
   secondaryOtpExpiresAt?: number;
+  backupCodes?: Array<{ hash: string; usedAt?: string }>;
 }
 
 const mfaStore = new Map<string, UserMfaRecord>();
@@ -62,6 +63,7 @@ async function loadMfaRecord(
             secondaryEmailVerified: Boolean(data.record.secondaryEmailVerified),
             secondaryOtpHash: data.record.secondaryOtpHash || undefined,
             secondaryOtpExpiresAt: data.record.secondaryOtpExpiresAt || undefined,
+            backupCodes: Array.isArray(data.record.backupCodes) ? data.record.backupCodes : [],
           };
           mfaStore.set(userId, merged);
           return { rec: merged, enforceMfa };
@@ -105,6 +107,7 @@ async function saveMfaRecord(orgId: string, email: string, userId: string, rec: 
           secondaryEmailVerified: rec.secondaryEmailVerified,
           secondaryOtpHash: rec.secondaryOtpHash || null,
           secondaryOtpExpiresAt: rec.secondaryOtpExpiresAt || null,
+          backupCodes: Array.isArray(rec.backupCodes) ? rec.backupCodes : [],
         },
       }),
     });
@@ -251,6 +254,7 @@ export async function GET(req: NextRequest) {
       passkeys: rec.passkeys,
       secondaryEmail: rec.secondaryEmail || '',
       secondaryEmailVerified: rec.secondaryEmailVerified,
+      backupCodesRemaining: (rec.backupCodes || []).filter((c) => !c.usedAt).length,
     },
   });
 }
@@ -309,6 +313,70 @@ export async function POST(req: NextRequest) {
     }
     rec.totpEnabled = false;
     rec.totpSecret = undefined;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
+    await emitSiemAuditEvent({
+      orgId: session.orgId,
+      actorUid: session.userId,
+      actorEmail: session.email,
+      action: 'MFA_TOTP_DISABLED',
+      target: session.email,
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === 'backup_codes_generate') {
+    const enrolled = getEnrolledMethods(rec);
+    if (enrolled.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: 'Enroll at least one MFA method before generating backup codes.' },
+        { status: 400 }
+      );
+    }
+    const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const plaintextCodes: string[] = [];
+    const hashedCodes: Array<{ hash: string }> = [];
+    for (let i = 0; i < 10; i++) {
+      const bytes = crypto.randomBytes(8);
+      let raw = '';
+      for (let j = 0; j < 8; j++) {
+        raw += CODE_CHARS[bytes[j] % CODE_CHARS.length];
+      }
+      const formatted = `${raw.slice(0, 4)}-${raw.slice(4)}`;
+      plaintextCodes.push(formatted);
+      const hash = crypto
+        .createHash('sha256')
+        .update(`${session.userId}:${raw}`)
+        .digest('hex');
+      hashedCodes.push({ hash });
+    }
+    rec.backupCodes = hashedCodes;
+    await saveMfaRecord(session.orgId, session.email, session.userId, rec);
+    await emitSiemAuditEvent({
+      orgId: session.orgId,
+      actorUid: session.userId,
+      actorEmail: session.email,
+      action: 'MFA_BACKUP_CODES_GENERATED',
+      target: session.email,
+    });
+    return NextResponse.json({ ok: true, codes: plaintextCodes });
+  }
+
+  if (action === 'secondary_email_remove') {
+    const remainingOtherFactors =
+      rec.passkeys.length > 0 || (rec.totpEnabled && Boolean(rec.totpSecret));
+    if ((enforceMfa || session.enforceMfa) && !remainingOtherFactors) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'Your organization enforces MFA. Enroll another method before removing your recovery email.',
+        },
+        { status: 403 }
+      );
+    }
+    rec.secondaryEmail = undefined;
+    rec.secondaryEmailVerified = false;
+    rec.secondaryOtpHash = undefined;
+    rec.secondaryOtpExpiresAt = undefined;
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     return NextResponse.json({ ok: true });
   }
@@ -475,6 +543,16 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: false, error: 'Invalid or expired email code.' }, { status: 400 });
       }
       rec.secondaryOtpHash = undefined;
+    } else if ((method as string) === 'backup_code') {
+      const normalized = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const hash = crypto.createHash('sha256').update(`${session.userId}:${normalized}`).digest('hex');
+      const idx = (rec.backupCodes || []).findIndex((c) => !c.usedAt && c.hash === hash);
+      if (idx === -1) {
+        return NextResponse.json({ ok: false, error: 'Invalid or already used backup code.' }, { status: 400 });
+      }
+      rec.backupCodes = (rec.backupCodes || []).map((c, i) =>
+        i === idx ? { ...c, usedAt: new Date().toISOString() } : c
+      );
     } else {
       return NextResponse.json({ ok: false, error: 'Unsupported MFA method.' }, { status: 400 });
     }
