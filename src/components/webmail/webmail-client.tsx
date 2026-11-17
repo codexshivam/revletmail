@@ -1495,7 +1495,7 @@ export function JmapWebmailClient({
   const starredThreadIds = useMemo(() => {
     const set = new Set<string>();
     for (const m of activeMailboxEmails) {
-      if (m.threadId && m.isFlagged && m.folder !== 'trash') {
+      if (m.threadId && m.isFlagged && m.folder !== 'trash' && m.folder !== 'spam') {
         set.add(m.threadId);
       }
     }
@@ -1855,8 +1855,29 @@ export function JmapWebmailClient({
       | 'not_spam'
       | 'destroy'
   ) => {
-    const ids = Array.from(checkedIds);
-    if (!ids.length) return;
+    const selectedIds = Array.from(checkedIds);
+    if (!selectedIds.length) return;
+
+    // In conversation view, expand checked representative IDs to all messages in their thread
+    const ids = (() => {
+      if (userSettings?.conversationView === false) return selectedIds;
+      const expanded = new Set<string>(selectedIds);
+      const selectedThreadIds = new Set(
+        activeMailboxEmails
+          .filter((e) => expanded.has(e.id) && e.threadId)
+          .map((e) => e.threadId as string)
+      );
+      if (selectedThreadIds.size > 0) {
+        for (const m of activeMailboxEmails) {
+          if (!m.threadId || !selectedThreadIds.has(m.threadId)) continue;
+          if (activeFolder === 'trash' && m.folder !== 'trash') continue;
+          if (activeFolder === 'spam' && m.folder !== 'spam') continue;
+          if (activeFolder !== 'trash' && activeFolder !== 'spam' && (m.folder === 'trash' || m.folder === 'spam')) continue;
+          expanded.add(m.id);
+        }
+      }
+      return Array.from(expanded);
+    })();
 
     if (action === 'destroy' || (action === 'delete' && activeFolder === 'trash')) {
       permanentlyDeleteEmails(ids);
@@ -2627,13 +2648,14 @@ export function JmapWebmailClient({
                 activeMailboxAliases.map((alias) => {
                   const cleanAliasEmail = normalizeAddress(alias.alias_email);
                   const isSelected = selectedAliasFilter?.toLowerCase() === cleanAliasEmail;
-                  const count = activeMailboxEmails.filter(
+                  const unreadCount = activeMailboxEmails.filter(
                     (e) =>
+                      e.isUnread &&
                       ((e.deliveredTo || '').trim().toLowerCase() === cleanAliasEmail ||
                         e.to?.some((t) => (t.email || '').trim().toLowerCase() === cleanAliasEmail) ||
-                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanAliasEmail) ||
-                        (e.from?.email || '').trim().toLowerCase() === cleanAliasEmail) &&
+                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanAliasEmail)) &&
                       e.folder !== 'trash' &&
+                      e.folder !== 'spam' &&
                       e.folder !== 'drafts' &&
                       e.folder !== 'sent'
                   ).length;
@@ -2666,9 +2688,9 @@ export function JmapWebmailClient({
                           {cleanAliasEmail}
                         </span>
                       </div>
-                      {count > 0 && (
-                        <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
-                          {count}
+                      {unreadCount > 0 && (
+                        <span className="text-[10px] font-mono font-bold tabular-nums text-slate-800 bg-slate-200/80 px-1.5 py-0.5 rounded">
+                          {unreadCount}
                         </span>
                       )}
                     </button>
@@ -2700,13 +2722,14 @@ export function JmapWebmailClient({
                 activeMailboxGroups.map((grp) => {
                   const cleanGroupEmail = normalizeAddress(grp.group_email);
                   const isSelected = selectedAliasFilter?.toLowerCase() === cleanGroupEmail;
-                  const count = activeMailboxEmails.filter(
+                  const unreadCount = activeMailboxEmails.filter(
                     (e) =>
+                      e.isUnread &&
                       ((e.deliveredTo || '').trim().toLowerCase() === cleanGroupEmail ||
                         e.to?.some((t) => (t.email || '').trim().toLowerCase() === cleanGroupEmail) ||
-                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanGroupEmail) ||
-                        (e.from?.email || '').trim().toLowerCase() === cleanGroupEmail) &&
+                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanGroupEmail)) &&
                       e.folder !== 'trash' &&
+                      e.folder !== 'spam' &&
                       e.folder !== 'drafts' &&
                       e.folder !== 'sent'
                   ).length;
@@ -2722,26 +2745,34 @@ export function JmapWebmailClient({
                         if (isMobileDrawer) setIsMobileDrawerOpen(false);
                       }}
                       className={cn(
-                        "w-full flex items-center justify-between px-2.5 h-[34px] rounded-lg text-xs transition-colors group",
+                        "w-full flex items-center justify-between px-2.5 h-[36px] rounded-lg text-xs transition-colors group",
                         isSelected
                           ? "bg-white text-slate-900 font-semibold border border-slate-200 shadow-xs"
                           : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-normal"
                       )}
+                      title={`${grp.name || cleanGroupEmail} (${cleanGroupEmail}) · ${grp.member_emails?.length || 0} member(s)`}
                     >
-                      <div className="flex items-center gap-2.5 truncate">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <Users
                           className={cn(
                             "w-4 h-4 shrink-0 transition-colors",
                             isSelected ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
                           )}
                         />
-                        <span className="font-mono text-[11px] truncate" title={cleanGroupEmail}>
-                          {cleanGroupEmail}
-                        </span>
+                        <div className="min-w-0 text-left">
+                          <div className="text-[11px] font-medium truncate leading-tight">
+                            {grp.name || cleanGroupEmail}
+                          </div>
+                          {grp.name && (
+                            <div className="font-mono text-[10px] text-slate-400 truncate leading-tight">
+                              {cleanGroupEmail}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      {count > 0 && (
-                        <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded">
-                          {count}
+                      {unreadCount > 0 && (
+                        <span className="text-[10px] font-mono font-bold tabular-nums text-slate-800 bg-slate-200/80 px-1.5 py-0.5 rounded shrink-0">
+                          {unreadCount}
                         </span>
                       )}
                     </button>
@@ -3003,7 +3034,7 @@ export function JmapWebmailClient({
               </div>
             )}
 
-            {/* Gmail-Style Advanced Search Filter Dropdown Menu (Exact Parity with Google Mail) */}
+            {/* RevletMail Brand-Themed Advanced Search Filter Widget */}
             {isSearchFilterOpen && (
               <div
                 ref={searchFilterRef}
@@ -3011,110 +3042,115 @@ export function JmapWebmailClient({
                   if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'BUTTON') {
                     e.preventDefault();
                     handleApplyFilterSearch();
+                    setIsSearchFocused(false);
+                  } else if (e.key === 'Escape') {
+                    setIsSearchFilterOpen(false);
                   }
                 }}
-                className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-[#dadce0] rounded-lg shadow-[0_4px_16px_rgba(0,0,0,0.18)] p-6 space-y-3.5 min-w-[320px] sm:min-w-[580px] select-none text-[#202124]"
+                className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-xl p-5 sm:p-6 space-y-3.5 min-w-[320px] sm:min-w-[580px] select-none text-slate-900"
               >
                 {/* From */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">From</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">From</label>
                   <input
                     type="text"
                     value={filterFrom}
                     onChange={(e) => setFilterFrom(e.target.value)}
-                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
+                    placeholder="sender@domain.com"
+                    className="flex-1 bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 placeholder:text-slate-400 py-1.5 transition-colors"
                   />
                 </div>
 
                 {/* To */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">To</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">To</label>
                   <input
                     type="text"
                     value={filterTo}
                     onChange={(e) => setFilterTo(e.target.value)}
-                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
+                    placeholder="recipient@domain.com"
+                    className="flex-1 bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 placeholder:text-slate-400 py-1.5 transition-colors"
                   />
                 </div>
 
                 {/* Subject */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Subject</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">Subject</label>
                   <input
                     type="text"
                     value={filterSubject}
                     onChange={(e) => setFilterSubject(e.target.value)}
-                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
+                    className="flex-1 bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 transition-colors"
                   />
                 </div>
 
                 {/* Has the words */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Has the words</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">Has the words</label>
                   <input
                     type="text"
                     value={filterHasWords}
                     onChange={(e) => setFilterHasWords(e.target.value)}
-                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
+                    className="flex-1 bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 transition-colors"
                   />
                 </div>
 
                 {/* Doesn't have */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Doesn't have</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">Doesn&apos;t have</label>
                   <input
                     type="text"
                     value={filterDoesntHave}
                     onChange={(e) => setFilterDoesntHave(e.target.value)}
-                    className="flex-1 bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 transition-colors"
+                    className="flex-1 bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 transition-colors"
                   />
                 </div>
 
                 {/* Size */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Size</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">Size</label>
                   <div className="flex-1 flex items-center gap-4">
                     <div className="relative w-40 sm:w-44 flex items-center">
                       <select
                         value={filterSizeOp}
                         onChange={(e) => setFilterSizeOp(e.target.value as 'greater' | 'less')}
-                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
+                        className="w-full appearance-none bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 pl-1 pr-9 cursor-pointer"
                       >
                         <option value="greater">greater than</option>
                         <option value="less">less than</option>
                       </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                     <input
                       type="number"
                       value={filterSizeVal}
                       onChange={(e) => setFilterSizeVal(e.target.value)}
-                      className="flex-1 min-w-[60px] bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 text-left"
+                      className="flex-1 min-w-[60px] bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 text-left"
                     />
                     <div className="relative w-24 sm:w-28 flex items-center">
                       <select
                         value={filterSizeUnit}
                         onChange={(e) => setFilterSizeUnit(e.target.value as 'MB' | 'KB' | 'Bytes')}
-                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
+                        className="w-full appearance-none bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 pl-1 pr-9 cursor-pointer"
                       >
                         <option value="MB">MB</option>
                         <option value="KB">KB</option>
                         <option value="Bytes">Bytes</option>
                       </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                   </div>
                 </div>
 
                 {/* Date within */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Date within</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">Date within</label>
                   <div className="flex-1 flex items-center gap-4">
                     <div className="relative w-40 sm:w-44 flex items-center">
                       <select
                         value={filterDateWithin}
                         onChange={(e) => setFilterDateWithin(e.target.value)}
-                        className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
+                        className="w-full appearance-none bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 pl-1 pr-9 cursor-pointer"
                       >
                         <option value="1 day">1 day</option>
                         <option value="3 days">3 days</option>
@@ -3125,7 +3161,7 @@ export function JmapWebmailClient({
                         <option value="6 months">6 months</option>
                         <option value="1 year">1 year</option>
                       </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                     <div
                       className="relative flex-1 flex items-center cursor-pointer"
@@ -3144,21 +3180,21 @@ export function JmapWebmailClient({
                         type="date"
                         value={filterDate}
                         onChange={(e) => setFilterDate(e.target.value)}
-                        className="w-full bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pr-9 cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
+                        className="w-full bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 pr-9 cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
                       />
-                      <Calendar className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Calendar className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
                   </div>
                 </div>
 
                 {/* Search */}
                 <div className="flex items-center gap-4">
-                  <label className="w-28 sm:w-32 text-[14px] text-[#202124] shrink-0 font-normal">Search</label>
+                  <label className="w-28 sm:w-32 text-xs sm:text-[13px] text-slate-600 shrink-0 font-medium">Search</label>
                   <div className="relative flex-1 flex items-center">
                     <select
                       value={filterFolder}
                       onChange={(e) => setFilterFolder(e.target.value)}
-                      className="w-full appearance-none bg-transparent border-0 border-b border-[#dadce0] focus:border-b-2 focus:border-[#1a73e8] focus:outline-none text-[14px] text-[#202124] py-1 pl-1 pr-9 cursor-pointer"
+                      className="w-full appearance-none bg-transparent border-0 border-b border-slate-200 focus:border-b-2 focus:border-zinc-950 focus:outline-none text-xs sm:text-[13px] text-slate-900 py-1.5 pl-1 pr-9 cursor-pointer"
                     >
                       <option value="all">All Mail</option>
                       <option value="inbox">Inbox</option>
@@ -3170,44 +3206,47 @@ export function JmapWebmailClient({
                       <option value="spam">Spam</option>
                       <option value="trash">Trash</option>
                     </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#5f6368] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                 </div>
 
                 {/* Checkbox: Has attachment */}
-                <div className="pt-4 flex items-center">
-                  <label className="flex items-center gap-3 cursor-pointer select-none">
+                <div className="pt-3 flex items-center">
+                  <label className="flex items-center gap-2.5 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={filterHasAttachment}
                       onChange={(e) => setFilterHasAttachment(e.target.checked)}
-                      className="w-4 h-4 rounded-xs border-2 border-[#5f6368] text-[#1a73e8] focus:ring-0 focus:ring-offset-0 cursor-pointer accent-[#1a73e8]"
+                      className="w-4 h-4 rounded border-slate-300 text-zinc-950 focus:ring-0 focus:ring-offset-0 cursor-pointer accent-zinc-950"
                     />
-                    <span className="text-[14px] text-[#202124] font-normal">Has attachment</span>
+                    <span className="text-xs sm:text-[13px] text-slate-800 font-medium">Has attachment</span>
                   </label>
                 </div>
 
-                {/* Bottom Action Row (Reset, Create filter & Search pill) */}
-                <div className="pt-4 flex items-center justify-between gap-3">
+                {/* Bottom Action Row (Clear, Create filter & Search) */}
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={handleResetFilter}
-                    className="text-[14px] text-[#5f6368] hover:text-[#202124] font-normal px-3 py-2 rounded hover:bg-zinc-100 transition-colors"
+                    className="text-xs sm:text-[13px] text-slate-500 hover:text-slate-900 font-medium px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-colors"
                   >
                     Clear
                   </button>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={handleCreateFilterRule}
-                      className="text-[14px] text-[#5f6368] hover:text-[#202124] font-normal px-4 py-2 rounded hover:bg-zinc-100 transition-colors"
+                      className="text-xs sm:text-[13px] text-slate-700 hover:text-slate-950 font-medium px-3.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors"
                     >
                       Create filter
                     </button>
                     <button
                       type="button"
-                      onClick={handleApplyFilterSearch}
-                      className="h-9 px-7 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-[14px] font-medium transition-colors shadow-none hover:shadow-xs cursor-pointer"
+                      onClick={() => {
+                        handleApplyFilterSearch();
+                        setIsSearchFocused(false);
+                      }}
+                      className="h-8 sm:h-9 px-5 sm:px-6 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-xs sm:text-[13px] font-medium transition-colors shadow-2xs cursor-pointer"
                     >
                       Search
                     </button>
