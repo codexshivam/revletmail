@@ -124,6 +124,36 @@ export function getRecentSiemEvents(orgId: string): SiemAuditEvent[] {
   return siemRingBuffer.filter((e) => e.orgId === orgId);
 }
 
+export async function getPersistedSiemEvents(orgId: string): Promise<SiemAuditEvent[]> {
+  const localEvents = getRecentSiemEvents(orgId);
+  const { controlPlaneUrl, internalSecret } = getControlPlaneAuth();
+  if (!internalSecret || !orgId) return localEvents;
+
+  try {
+    const qs = new URLSearchParams({ orgId, auditLogs: '1' });
+    const res = await fetch(`${controlPlaneUrl}/api/mail/v1/governance?${qs.toString()}`, {
+      headers: { Authorization: `Bearer ${internalSecret}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return localEvents;
+    const data = await res.json();
+    const remoteEvents: SiemAuditEvent[] = Array.isArray(data.auditLogs) ? data.auditLogs : [];
+
+    const seen = new Set<string>();
+    const merged: SiemAuditEvent[] = [];
+    for (const ev of [...localEvents, ...remoteEvents]) {
+      const key = `${ev.id || ''}|${ev.action}|${ev.createdAt}|${ev.target}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(ev);
+    }
+    merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return merged;
+  } catch {
+    return localEvents;
+  }
+}
+
 async function reportQuarantinedMessage(params: {
   orgId: string;
   sender: string;
