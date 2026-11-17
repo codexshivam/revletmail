@@ -19,41 +19,26 @@ export interface DnsRecordRequirement {
 
 export class AwsSesDnsService {
   /**
-   * Generates 3 deterministic AWS SES v2 Easy DKIM CNAME tokens (2048-bit RSA)
-   * matching the output of AWS SES v2 `CreateEmailIdentity`.
+   * Generates a single BYODKIM selector token for AWS SES v2 (`revlet._domainkey.<domain>`).
    */
   public static generateSesDkimTokens(domainName: string, verified = false): SesDkimToken[] {
     const clean = domainName.trim().toLowerCase();
-    const seed = clean
-      .split('')
-      .reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 17), 104729);
-
-    const makeToken = (salt: number) => {
-      const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
-      let out = '';
-      let val = seed * salt;
-      for (let i = 0; i < 28; i++) {
-        val = (val * 1664525 + 1013904223) >>> 0;
-        out += alphabet[val % alphabet.length];
-      }
-      return out;
-    };
-
-    const rawTokens = [makeToken(13), makeToken(29), makeToken(47)];
-
-    return rawTokens.map((token) => ({
-      token,
-      name: `${token}._domainkey.${clean}`,
-      value: `${token}.dkim.amazonses.com`,
-      verified,
-    }));
+    return [
+      {
+        token: 'revlet',
+        name: `revlet._domainkey.${clean}`,
+        value: 'v=DKIM1; k=rsa; p=...',
+        verified,
+      },
+    ];
   }
 
   /**
-   * Returns all copyable DNS records required for Stalwart Inbound MX + AWS SES v2 Outbound Relay.
+   * Returns all copyable DNS records required for Stalwart Inbound MX + AWS SES v2 Outbound BYODKIM Relay.
    */
   public static getRequiredDnsRecords(domain: Domain): DnsRecordRequirement[] {
     const d = domain.domain_name;
+    const dkimEntry = domain.ses_dkim_tokens?.[0];
     const records: DnsRecordRequirement[] = [
       {
         id: `mx-${domain.id}`,
@@ -67,31 +52,31 @@ export class AwsSesDnsService {
         description: 'Stalwart Inbound Mail Exchanger (JMAP + Plus-Addressing + Catch-All)',
       },
       {
+        id: `dkim-${domain.id}-0`,
+        category: 'DKIM' as const,
+        type: 'TXT' as const,
+        host: dkimEntry?.name || `revlet._domainkey.${d}`,
+        value: dkimEntry?.value || 'v=DKIM1; k=rsa; p=...',
+        ttl: '3600 (1 hr)',
+        verified: domain.ses_verified && Boolean(dkimEntry?.verified),
+        description: 'AWS SES v2 Outbound BYODKIM Signing Key (2048-bit RSA)',
+      },
+      {
         id: `spf-${domain.id}`,
         category: 'SPF',
         type: 'TXT',
         host: d,
-        value: 'v=spf1 include:amazonses.com include:_spf.mx.revlet.me ~all',
+        value: 'v=spf1 mx include:_spf.mx.revlet.me include:amazonses.com ~all',
         ttl: '3600 (1 hr)',
         verified: domain.spf_verified,
         description: 'Authorizes AWS SES v2 outbound relay and Revlet Stalwart ingress',
       },
-      ...domain.ses_dkim_tokens.map((dkim, idx) => ({
-        id: `dkim-${domain.id}-${idx}`,
-        category: 'DKIM' as const,
-        type: 'CNAME' as const,
-        host: dkim.name,
-        value: dkim.value,
-        ttl: '3600 (1 hr)',
-        verified: domain.ses_verified && dkim.verified,
-        description: `AWS SES v2 Easy DKIM Token #${idx + 1} (2048-bit RSA signature)`,
-      })),
       {
         id: `dmarc-${domain.id}`,
         category: 'DMARC',
         type: 'TXT',
         host: `_dmarc.${d}`,
-        value: `v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc-reports@${d}`,
+        value: 'v=DMARC1; p=quarantine; pct=100;',
         ttl: '3600 (1 hr)',
         verified: domain.mx_verified && domain.spf_verified && domain.ses_verified,
         description: 'Domain-based Message Authentication, Reporting & Conformance policy',

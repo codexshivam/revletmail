@@ -77,7 +77,6 @@ import {
   Check,
   CheckCheck,
   Loader2,
-  Zap,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -250,7 +249,6 @@ export function JmapWebmailClient({
   // Collapsible sidebar sections
   const [isAliasesExpanded, setIsAliasesExpanded] = useState(true);
   const [isGroupsExpanded, setIsGroupsExpanded] = useState(true);
-  const [isAutomationView, setIsAutomationView] = useState(false);
 
   // Gmail-style advanced search filter popover
   const [isSearchFilterOpen, setIsSearchFilterOpen] = useState(false);
@@ -1513,8 +1511,8 @@ export function JmapWebmailClient({
 
   // Synchronize site title like "Inbox | Revlet Mail", "Spam | Revlet Mail"
   useEffect(() => {
-    document.title = isAutomationView ? 'Automations | Revlet Mail' : `${folderTitle} | Revlet Mail`;
-  }, [folderTitle, isAutomationView]);
+    document.title = `${folderTitle} | Revlet Mail`;
+  }, [folderTitle]);
 
   const formatChatListDate = (dateInput: string | Date | number): string => {
     if (!dateInput) return '';
@@ -2112,7 +2110,7 @@ export function JmapWebmailClient({
               { id: 'trash', label: 'Trash', icon: Trash2, count: folderCounts.trashCount },
             ] as const
           ).map((folder) => {
-            const isActive = !isAutomationView && activeFolder === folder.id && !selectedAliasFilter;
+            const isActive = activeFolder === folder.id && !selectedAliasFilter;
             const showBadge = folder.id !== 'sent' && folder.count > 0;
 
             return (
@@ -2142,7 +2140,6 @@ export function JmapWebmailClient({
                   }
                 }}
                 onClick={() => {
-                  setIsAutomationView(false);
                   setActiveFolder(folder.id);
                   setSelectedAliasFilter(null);
                   setSelectedEmailId(null);
@@ -2726,23 +2723,6 @@ export function JmapWebmailClient({
               <RefreshCw className={cn('w-4 h-4', isRefreshing && 'animate-spin text-slate-950')} />
             </button>
 
-            {/* Automation Button */}
-            <button
-              type="button"
-              onClick={() => setIsAutomationView((prev) => !prev)}
-              className={cn(
-                'h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-lg border transition-colors',
-                isAutomationView
-                  ? 'border-slate-950 bg-slate-950 text-white'
-                  : 'border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50'
-              )}
-              title="Automations"
-              aria-label="Automations"
-              aria-pressed={isAutomationView}
-            >
-              <Zap className="w-4 h-4" />
-            </button>
-
             {/* User Name & Organization Name Chip: Profile Icon Name | Organization Name */}
             <button
               type="button"
@@ -2766,12 +2746,6 @@ export function JmapWebmailClient({
           </div>
         </header>
 
-        {isAutomationView ? (
-          <div className="flex-1 flex items-center justify-center bg-white min-h-0 overflow-y-auto p-6">
-            <p className="text-sm font-medium text-slate-500">No automations set up</p>
-          </div>
-        ) : (
-          <>
         {/* Toolbar & Secondary Action Strip */}
         <div className="h-10 border-b border-slate-200 px-4 flex items-center justify-between text-xs text-slate-700 bg-slate-50/70 shrink-0">
           <div className="flex items-center gap-2">
@@ -4709,12 +4683,10 @@ export function JmapWebmailClient({
             )}
           </div>
         </div>
-          </>
-        )}
       </div>
 
       {/* Floating Compose Action Button (Mobile Only: visible when list is active) */}
-      {!selectedEmailId && !isAutomationView && (
+      {!selectedEmailId && (
         <button
           type="button"
           onClick={() => openComposeNew()}
