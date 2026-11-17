@@ -4779,45 +4779,6 @@ export function JmapWebmailClient({
                               </div>
                             )}
 
-                          {threadMsg.dispositionNotificationTo &&
-                            threadMsg.folder !== "sent" &&
-                            !threadMsg.readReceiptSent &&
-                            !mdnHandledIds.has(threadMsg.id) && (
-                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-zinc-100/90 border border-zinc-200 text-xs text-slate-700">
-                                <div className="flex items-center gap-2">
-                                  <CheckCheck className="w-4 h-4 text-zinc-900 shrink-0" />
-                                  <span>
-                                    The sender requested a read receipt for this message.
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={mdnSendingId === threadMsg.id}
-                                    onClick={() => handleReadReceiptAction(threadMsg, false)}
-                                    className="h-7 px-2.5 text-xs text-slate-600 hover:text-slate-900 hover:bg-zinc-200/70"
-                                  >
-                                    No thanks
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={mdnSendingId === threadMsg.id}
-                                    onClick={() => handleReadReceiptAction(threadMsg, true)}
-                                    className="h-7 px-3 text-xs bg-zinc-950 hover:bg-zinc-800 text-white"
-                                  >
-                                    {mdnSendingId === threadMsg.id ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      "Send receipt"
-                                    )}
-                                  </Button>
-                                </div>
-                              </div>
-                            )}
-
                           {/* Sandboxed Email Body with Auto-Height & Trim Toggle */}
                           <div className="pt-1">
                             <SandboxedEmailBody
