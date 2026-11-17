@@ -436,7 +436,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (action === 'destroy') {
-      await callStalwartJmap([
+      const destroyRes = await callStalwartJmap([
         [
           'Email/set',
           {
@@ -446,6 +446,14 @@ export async function PATCH(req: NextRequest) {
           '0',
         ],
       ]);
+      const setPayload = destroyRes.find((r: any) => r[0] === 'Email/set')?.[1];
+      if (setPayload?.notDestroyed && Object.keys(setPayload.notDestroyed).length > 0) {
+        const firstErr = Object.values(setPayload.notDestroyed)[0] as any;
+        return NextResponse.json(
+          { ok: false, error: firstErr?.description || 'Failed to permanently delete message(s).' },
+          { status: 400 }
+        );
+      }
       return NextResponse.json({ ok: true });
     }
 
