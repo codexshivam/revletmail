@@ -1499,6 +1499,44 @@ export function GmailSettingsModal({
                 </div>
               </div>
 
+              {/* Trusted Senders (Auto-load Remote Images) */}
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <div>
+                  <h4 className="font-bold text-slate-900 text-xs">Trusted Senders (Auto-load Images)</h4>
+                  <p className="text-[11px] text-slate-500">
+                    Remote images load automatically for senders you marked as &ldquo;Always trust sender&rdquo;.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 bg-white overflow-hidden shadow-2xs">
+                  {(userSettings?.trustedSenders || []).length === 0 ? (
+                    <div className="p-4 text-center text-slate-400 text-xs">
+                      No trusted senders yet. Click &ldquo;Always trust sender&rdquo; on any email with blocked images.
+                    </div>
+                  ) : (
+                    (userSettings?.trustedSenders || []).map((email) => (
+                      <div key={email} className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono text-slate-800 truncate">{email}</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            const nextTrusted = (userSettings?.trustedSenders || []).filter(
+                              (s) => s.toLowerCase() !== email.toLowerCase()
+                            );
+                            void updateUserSettings({ trustedSenders: nextTrusted }, true);
+                            toast({ title: `Removed ${email} from trusted senders` });
+                          }}
+                          className="h-7 px-2.5 text-[11px] text-slate-600 hover:text-rose-600 hover:bg-rose-50"
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
               {/* Filter Rules Section */}
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
                 <div>
