@@ -795,6 +795,14 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               ? { ...data.settings, ...cachedSettingsObj }
               : data.settings;
 
+          if (data.persisted === false && cachedSettingsObj) {
+            void fetch('/api/mail/settings', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ settings: baseSettings }),
+            }).catch(() => {});
+          }
+
           const nextSettings: UserMailSettings = {
             ...baseSettings,
             trustedSenders: mergedTrusted,
