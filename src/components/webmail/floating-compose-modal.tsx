@@ -440,6 +440,22 @@ export function FloatingComposeModal() {
     setActiveSuggestionIdx(0);
   }, [directorySuggestions.length, showDirectorySuggestions]);
 
+  const syncActiveFormats = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    try {
+      setActiveFormats({
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        underline: document.queryCommandState('underline'),
+        strikeThrough: document.queryCommandState('strikeThrough'),
+        insertUnorderedList: document.queryCommandState('insertUnorderedList'),
+        insertOrderedList: document.queryCommandState('insertOrderedList'),
+      });
+    } catch {
+      // Ignore queryCommandState errors when selection is outside editor
+    }
+  }, []);
+
   if (!composeState.isOpen || !selectedIdentity) return null;
 
   const isValidRecipientEmail = (email: string) =>
@@ -609,22 +625,6 @@ export function FloatingComposeModal() {
       setIsUploadingAttachment(false);
     }
   };
-
-  const syncActiveFormats = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    try {
-      setActiveFormats({
-        bold: document.queryCommandState('bold'),
-        italic: document.queryCommandState('italic'),
-        underline: document.queryCommandState('underline'),
-        strikeThrough: document.queryCommandState('strikeThrough'),
-        insertUnorderedList: document.queryCommandState('insertUnorderedList'),
-        insertOrderedList: document.queryCommandState('insertOrderedList'),
-      });
-    } catch {
-      // Ignore queryCommandState errors when selection is outside editor
-    }
-  }, []);
 
   const applyFormatCommand = (command: string, value?: string) => {
     const el = editorRef.current;
