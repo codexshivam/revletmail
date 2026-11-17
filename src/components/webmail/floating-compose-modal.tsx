@@ -50,7 +50,7 @@ import {
   Quote,
   RemoveFormatting,
   ImagePlus,
-  CheckCheck,
+  Type,
 } from 'lucide-react';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import { JmapAttachment } from '@/types/schema';
@@ -65,6 +65,8 @@ export function FloatingComposeModal() {
     orgMailboxes,
     orgEmailAliases,
     orgGroupAliases,
+    sharedMailboxes,
+    activeMailboxEmails,
     sendOutboundEmail,
     saveDraft,
     discardDraft,
@@ -73,16 +75,25 @@ export function FloatingComposeModal() {
 
   const [isMinimized, setIsMinimized] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [showCcBcc, setShowCcBcc] = useState(false);
+  const [showCc, setShowCc] = useState(false);
+  const [showBcc, setShowBcc] = useState(false);
   const [recipientInput, setRecipientInput] = useState('');
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
-  const [requestReadReceipt, setRequestReadReceipt] = useState(false);
+  const [showFormattingBar, setShowFormattingBar] = useState(true);
+  const [activeFormats, setActiveFormats] = useState<Record<string, boolean>>({});
+  const [showLinkPopover, setShowLinkPopover] = useState(false);
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const savedRangeRef = useRef<Range | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const inlineImageInputRef = useRef<HTMLInputElement | null>(null);
+  const toInputRef = useRef<HTMLInputElement | null>(null);
+  const ccInputRef = useRef<HTMLInputElement | null>(null);
+  const bccInputRef = useRef<HTMLInputElement | null>(null);
   const [ccInput, setCcInput] = useState('');
   const [bccInput, setBccInput] = useState('');
   const [attachments, setAttachments] = useState<JmapAttachment[]>([]);
   const [showDirectorySuggestions, setShowDirectorySuggestions] = useState<'to' | 'cc' | 'bcc' | null>(null);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
   const [isSending, setIsSending] = useState(false);
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [isDragging, setIsDragging] = useState(false);
@@ -194,9 +205,8 @@ export function FloatingComposeModal() {
   ]);
 
   useEffect(() => {
-    if (composeState.cc.length > 0 || composeState.bcc.length > 0) {
-      setShowCcBcc(true);
-    }
+    if (composeState.cc.length > 0) setShowCc(true);
+    if (composeState.bcc.length > 0) setShowBcc(true);
   }, [composeState.cc.length, composeState.bcc.length]);
 
   useEffect(() => {
@@ -215,7 +225,8 @@ export function FloatingComposeModal() {
       setBccInput('');
       setShowDirectorySuggestions(null);
       setIsMinimized(false);
-      setShowCcBcc(composeState.cc.length > 0 || composeState.bcc.length > 0);
+      setShowCc(composeState.cc.length > 0);
+      setShowBcc(composeState.bcc.length > 0);
       if (composeState.draftId) {
         const fullBody = composeState.quotedText?.trim()
           ? (composeState.bodyText.trim()
@@ -372,98 +383,103 @@ export function FloatingComposeModal() {
   ]);
 
   const directoryItems = useMemo(() => {
-    return [
-      ...orgMailboxes.map((m) => ({
-        label: `${m.display_name} (${m.department_group})`,
-        email: m.primary_email,
-        kind: 'MAILBOX' as const,
-      })),
-      ...orgEmailAliases.map((a) => ({
-        label: `${a.display_name}`,
-        email: a.alias_email,
-        kind: 'ALIAS' as const,
-      })),
-      ...orgGroupAliases.map((g) => ({
-        label: `${g.name} (${g.member_emails.length} members)`,
-        email: g.group_email,
-        kind: 'GROUP' as const,
-      })),
-    ];
-  }, [orgMailboxes, orgEmailAliases, orgGroupAliases]);
+    const seen = new Set<string>();
+    const items: Array<{ label: string; email: string; kind: 'MAILBOX' | 'ALIAS' | 'GROUP' | 'CONTACT' }> = [];
+    const pushUnique = (label: string, email: string, kind: 'MAILBOX' | 'ALIAS' | 'GROUP' | 'CONTACT') => {
+      const clean = (email || '').trim().toLowerCase();
+      if (!clean || !clean.includes('@') || seen.has(clean)) return;
+      seen.add(clean);
+      items.push({ label: (label || clean).trim(), email: clean, kind });
+    };
+
+    orgMailboxes.forEach((m) => pushUnique(`${m.display_name} (${m.department_group})`, m.primary_email, 'MAILBOX'));
+    orgEmailAliases.forEach((a) => pushUnique(a.display_name, a.alias_email, 'ALIAS'));
+    orgGroupAliases.forEach((g) => pushUnique(`${g.name} (${g.member_emails.length} members)`, g.group_email, 'GROUP'));
+    (sharedMailboxes || []).forEach((sm) => pushUnique(sm.displayName || sm.email, sm.email, 'MAILBOX'));
+    (activeMailboxEmails || []).slice(0, 150).forEach((em) => {
+      if (em.from?.email) pushUnique(em.from.name || em.from.email, em.from.email, 'CONTACT');
+      (em.to || []).forEach((t) => pushUnique(t.name || t.email, t.email, 'CONTACT'));
+      (em.cc || []).forEach((c) => pushUnique(c.name || c.email, c.email, 'CONTACT'));
+    });
+
+    return items;
+  }, [orgMailboxes, orgEmailAliases, orgGroupAliases, sharedMailboxes, activeMailboxEmails]);
+
+  const contactLabelByEmail = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of directoryItems) {
+      map.set(item.email, item.label);
+    }
+    return map;
+  }, [directoryItems]);
 
   const getDirectorySuggestions = useCallback(
-    (query: string) => {
+    (query: string, field: 'to' | 'cc' | 'bcc') => {
       const q = query.trim().toLowerCase();
       if (!q) return [];
+      const existingInField = new Set(composeState[field].map((e) => e.toLowerCase()));
       return directoryItems
         .filter(
           (item) =>
-            item.email.toLowerCase().includes(q) ||
-            item.label.toLowerCase().includes(q)
+            !existingInField.has(item.email) &&
+            (item.email.toLowerCase().includes(q) || item.label.toLowerCase().includes(q))
         )
         .slice(0, 8);
     },
-    [directoryItems]
+    [directoryItems, composeState.to, composeState.cc, composeState.bcc]
   );
 
   const directorySuggestions = useMemo(() => {
-    if (showDirectorySuggestions === 'to') return getDirectorySuggestions(recipientInput);
-    if (showDirectorySuggestions === 'cc') return getDirectorySuggestions(ccInput);
-    if (showDirectorySuggestions === 'bcc') return getDirectorySuggestions(bccInput);
+    if (showDirectorySuggestions === 'to') return getDirectorySuggestions(recipientInput, 'to');
+    if (showDirectorySuggestions === 'cc') return getDirectorySuggestions(ccInput, 'cc');
+    if (showDirectorySuggestions === 'bcc') return getDirectorySuggestions(bccInput, 'bcc');
     return [];
   }, [showDirectorySuggestions, recipientInput, ccInput, bccInput, getDirectorySuggestions]);
 
+  useEffect(() => {
+    setActiveSuggestionIdx(0);
+  }, [directorySuggestions.length, showDirectorySuggestions]);
+
   if (!composeState.isOpen || !selectedIdentity) return null;
 
-  const addRecipientChip = (input: string) => {
+  const isValidRecipientEmail = (email: string) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
+
+  const addChipsToField = (field: 'to' | 'cc' | 'bcc', input: string) => {
     const emails = extractEmailList(input);
     if (emails.length === 0) return;
-    const existing = new Set(composeState.to);
-    const toAdd = emails.filter((e) => !existing.has(e));
+    const current = composeState[field];
+    const existing = new Set(current.map((e) => e.toLowerCase()));
+    const toAdd = emails.filter((e) => !existing.has(e.toLowerCase()));
     if (toAdd.length > 0) {
-      updateComposeState({ to: [...composeState.to, ...toAdd] });
+      updateComposeState({ [field]: [...current, ...toAdd] });
     }
-    setRecipientInput('');
+    if (field === 'to') setRecipientInput('');
+    if (field === 'cc') setCcInput('');
+    if (field === 'bcc') setBccInput('');
     setShowDirectorySuggestions(null);
   };
 
-  const removeRecipientChip = (email: string) => {
+  const removeChipFromField = (field: 'to' | 'cc' | 'bcc', email: string) => {
     updateComposeState({
-      to: composeState.to.filter((t) => t !== email),
+      [field]: composeState[field].filter((item) => item !== email),
     });
   };
 
-  const addCcChip = (input: string) => {
-    const emails = extractEmailList(input);
-    if (emails.length === 0) return;
-    const existing = new Set(composeState.cc);
-    const toAdd = emails.filter((e) => !existing.has(e));
-    if (toAdd.length > 0) {
-      updateComposeState({ cc: [...composeState.cc, ...toAdd] });
-    }
-    setCcInput('');
-  };
-
-  const removeCcChip = (email: string) => {
+  const moveChipBetweenFields = (
+    email: string,
+    fromField: 'to' | 'cc' | 'bcc',
+    toField: 'to' | 'cc' | 'bcc'
+  ) => {
+    if (fromField === toField) return;
+    const nextFrom = composeState[fromField].filter((item) => item !== email);
+    const existingTarget = new Set(composeState[toField].map((e) => e.toLowerCase()));
+    const nextTo = existingTarget.has(email.toLowerCase())
+      ? composeState[toField]
+      : [...composeState[toField], email];
     updateComposeState({
-      cc: composeState.cc.filter((c) => c !== email),
-    });
-  };
-
-  const addBccChip = (input: string) => {
-    const emails = extractEmailList(input);
-    if (emails.length === 0) return;
-    const existing = new Set(composeState.bcc);
-    const toAdd = emails.filter((e) => !existing.has(e));
-    if (toAdd.length > 0) {
-      updateComposeState({ bcc: [...composeState.bcc, ...toAdd] });
-    }
-    setBccInput('');
-  };
-
-  const removeBccChip = (email: string) => {
-    updateComposeState({
-      bcc: composeState.bcc.filter((b) => b !== email),
+      [fromField]: nextFrom,
+      [toField]: nextTo,
     });
   };
 
@@ -594,6 +610,22 @@ export function FloatingComposeModal() {
     }
   };
 
+  const syncActiveFormats = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    try {
+      setActiveFormats({
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        underline: document.queryCommandState('underline'),
+        strikeThrough: document.queryCommandState('strikeThrough'),
+        insertUnorderedList: document.queryCommandState('insertUnorderedList'),
+        insertOrderedList: document.queryCommandState('insertOrderedList'),
+      });
+    } catch {
+      // Ignore queryCommandState errors when selection is outside editor
+    }
+  }, []);
+
   const applyFormatCommand = (command: string, value?: string) => {
     const el = editorRef.current;
     if (!el) return;
@@ -604,6 +636,45 @@ export function FloatingComposeModal() {
       bodyHtml: html,
       bodyText: el.innerText || '',
     });
+    syncActiveFormats();
+  };
+
+  const openInlineLinkPopover = () => {
+    if (typeof window !== 'undefined') {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+      }
+    }
+    setLinkUrlInput('https://');
+    setShowLinkPopover(true);
+  };
+
+  const applyInlineLink = () => {
+    const url = linkUrlInput.trim();
+    if (!url || !/^https?:\/\//i.test(url)) {
+      setShowLinkPopover(false);
+      return;
+    }
+    const el = editorRef.current;
+    if (el) {
+      el.focus();
+      if (savedRangeRef.current && typeof window !== 'undefined') {
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(savedRangeRef.current);
+        }
+      }
+      document.execCommand('createLink', false, url);
+      updateComposeState({
+        bodyHtml: sanitizeEmailHtml(el.innerHTML),
+        bodyText: el.innerText || '',
+      });
+    }
+    savedRangeRef.current = null;
+    setShowLinkPopover(false);
+    setLinkUrlInput('');
   };
 
   const handleInsertInlineImage = async (files: FileList | null) => {
@@ -815,7 +886,6 @@ export function FloatingComposeModal() {
           references: stashedReferences,
           threadId: stashedThreadId,
           attachments: stashedAttachments,
-          requestReadReceipt,
           draftId: stashedDraftId || undefined,
         });
 
@@ -1029,272 +1099,354 @@ export function FloatingComposeModal() {
             </div>
           </div>
 
-          {/* To: Recipient Chips + Directory Autocomplete */}
-          <div className="px-4 py-2 border-b border-zinc-200 relative">
-            <div className="flex items-start gap-2">
-              <span className="text-xs font-medium text-zinc-500 w-12 shrink-0 pt-1 flex items-center gap-1">
-                To
-                {composeState.to.length > 2 && (
-                  <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
-                    {composeState.to.length}
-                  </span>
-                )}
-              </span>
-              <div className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5">
-                {composeState.to.map((email) => (
-                  <span
-                    key={email}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200 shrink-0"
-                  >
-                    <span className="font-mono text-[11px] truncate max-w-[200px]" title={email}>
-                      {email}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeRecipientChip(email)}
-                      className="text-zinc-400 hover:text-zinc-700"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-                <input
-                  type="text"
-                  value={recipientInput}
-                  onFocus={() => setShowDirectorySuggestions('to')}
-                  onBlur={() => {
-                    if (recipientInput.trim()) {
-                      addRecipientChip(recipientInput);
-                    }
-                    setTimeout(() => setShowDirectorySuggestions((cur) => (cur === 'to' ? null : cur)), 180);
-                  }}
-                  onChange={(e) => {
-                    setRecipientInput(e.target.value);
-                    setShowDirectorySuggestions('to');
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',' || (e.key === 'Tab' && recipientInput.trim())) {
-                      e.preventDefault();
-                      addRecipientChip(recipientInput);
-                    } else if (e.key === 'Backspace' && !recipientInput && composeState.to.length > 0) {
-                      removeRecipientChip(composeState.to[composeState.to.length - 1]);
-                    }
-                  }}
-                  onPaste={(e) => {
-                    const pasteData = e.clipboardData.getData('text');
-                    if (
-                      pasteData &&
-                      (pasteData.includes(',') ||
-                        pasteData.includes(';') ||
-                        pasteData.includes('\n'))
-                    ) {
-                      e.preventDefault();
-                      addRecipientChip(pasteData);
-                    }
-                  }}
-                  placeholder={
-                    composeState.to.length === 0
-                      ? 'Enter recipient email or select contact...'
-                      : 'Add another...'
-                  }
-                  className="flex-1 min-w-[160px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-1 bg-transparent"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCcBcc(!showCcBcc)}
-                className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-1.5 py-0.5 rounded hover:bg-zinc-100 shrink-0 self-start mt-0.5"
-              >
-                Cc / Bcc
-              </button>
-            </div>
+          {/* To, Cc, and Bcc Recipient Rows (Gmail-style chips, drag-and-drop, keyboard-navigable autocomplete) */}
+          {(
+            [
+              {
+                field: 'to' as const,
+                label: 'To',
+                value: recipientInput,
+                setValue: setRecipientInput,
+                inputRef: toInputRef,
+                placeholder:
+                  composeState.to.length === 0
+                    ? 'Recipients'
+                    : 'Add another...',
+                visible: true,
+                rowBg: '',
+              },
+              {
+                field: 'cc' as const,
+                label: 'Cc',
+                value: ccInput,
+                setValue: setCcInput,
+                inputRef: ccInputRef,
+                placeholder:
+                  composeState.cc.length === 0
+                    ? 'Cc recipients'
+                    : 'Add another...',
+                visible: showCc,
+                rowBg: 'bg-zinc-50/50',
+              },
+              {
+                field: 'bcc' as const,
+                label: 'Bcc',
+                value: bccInput,
+                setValue: setBccInput,
+                inputRef: bccInputRef,
+                placeholder:
+                  composeState.bcc.length === 0
+                    ? 'Bcc recipients'
+                    : 'Add another...',
+                visible: showBcc,
+                rowBg: 'bg-zinc-50/50',
+              },
+            ] as const
+          )
+            .filter((cfg) => cfg.visible)
+            .map((cfg) => {
+              const list = composeState[cfg.field];
+              const isDropdownOpen =
+                showDirectorySuggestions === cfg.field &&
+                directorySuggestions.length > 0;
 
-            {/* Directory Autocomplete Dropdown */}
-            {showDirectorySuggestions && directorySuggestions.length > 0 && (
-              <div className="absolute left-16 right-4 top-full mt-1 bg-white border border-zinc-200 rounded-lg shadow-lg z-40 py-1 max-h-48 overflow-y-auto">
-                <div className="px-3 py-1 text-[10px] font-medium text-zinc-400 uppercase tracking-wider">
-                  Contacts &amp; Aliases
-                </div>
-                {directorySuggestions.map((item) => (
-                  <button
-                    key={`${item.kind}-${item.email}`}
-                    type="button"
-                    onMouseDown={(e) => {
+              return (
+                <div
+                  key={cfg.field}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-revlet-chip')) {
                       e.preventDefault();
-                      if (showDirectorySuggestions === 'cc') {
-                        addCcChip(item.email);
-                      } else if (showDirectorySuggestions === 'bcc') {
-                        addBccChip(item.email);
-                      } else {
-                        addRecipientChip(item.email);
+                      e.dataTransfer.dropEffect = 'move';
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const raw = e.dataTransfer.getData('application/x-revlet-chip');
+                    if (!raw) return;
+                    e.preventDefault();
+                    try {
+                      const parsed = JSON.parse(raw);
+                      if (parsed?.email && parsed?.fromField) {
+                        moveChipBetweenFields(parsed.email, parsed.fromField, cfg.field);
                       }
-                      setShowDirectorySuggestions(null);
-                    }}
-                    className="w-full px-3 py-1.5 text-left hover:bg-zinc-950 hover:text-white flex items-center justify-between gap-2 text-xs group transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {item.kind === 'MAILBOX' && (
-                        <UserCheck className="w-3.5 h-3.5 text-zinc-500 group-hover:text-white shrink-0" />
+                    } catch {}
+                  }}
+                  className={cn(
+                    'px-4 py-1.5 border-b border-zinc-200 relative',
+                    cfg.rowBg
+                  )}
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1.5 flex items-center gap-1">
+                      {cfg.label}
+                      {list.length > 2 && (
+                        <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
+                          {list.length}
+                        </span>
                       )}
-                      {item.kind === 'ALIAS' && (
-                        <AtSign className="w-3.5 h-3.5 text-zinc-500 group-hover:text-white shrink-0" />
-                      )}
-                      {item.kind === 'GROUP' && (
-                        <Users className="w-3.5 h-3.5 text-zinc-500 group-hover:text-white shrink-0" />
-                      )}
-                      <span className="font-medium text-zinc-900 group-hover:!text-white truncate">
-                        {item.label}
-                      </span>
+                    </span>
+
+                    <div
+                      onClick={() => cfg.inputRef.current?.focus()}
+                      className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5 cursor-text"
+                    >
+                      {list.map((email) => {
+                        const valid = isValidRecipientEmail(email);
+                        const contactName = contactLabelByEmail.get(email.toLowerCase());
+                        const chipLabel =
+                          contactName && contactName.toLowerCase() !== email.toLowerCase()
+                            ? contactName
+                            : email;
+                        return (
+                          <span
+                            key={email}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData(
+                                'application/x-revlet-chip',
+                                JSON.stringify({ email, fromField: cfg.field })
+                              );
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDoubleClick={() => {
+                              removeChipFromField(cfg.field, email);
+                              cfg.setValue(email);
+                              setTimeout(() => cfg.inputRef.current?.focus(), 0);
+                            }}
+                            title={`${email}${valid ? ' (double-click to edit, drag to move)' : ' (invalid email address)'}`}
+                            className={cn(
+                              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing select-none',
+                              valid
+                                ? 'bg-zinc-100 text-zinc-900 border-zinc-200 hover:bg-zinc-200/70'
+                                : 'bg-red-50 text-red-800 border-red-300'
+                            )}
+                          >
+                            <span className="text-[11px] truncate max-w-[200px]">
+                              {chipLabel}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeChipFromField(cfg.field, email);
+                              }}
+                              className={cn(
+                                'rounded-full p-0.5 transition-colors',
+                                valid
+                                  ? 'text-zinc-400 hover:text-zinc-800 hover:bg-zinc-300/60'
+                                  : 'text-red-500 hover:text-red-800 hover:bg-red-100'
+                              )}
+                              aria-label={`Remove ${email}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        );
+                      })}
+
+                      <input
+                        ref={cfg.inputRef}
+                        type="text"
+                        value={cfg.value}
+                        onFocus={() => setShowDirectorySuggestions(cfg.field)}
+                        onBlur={() => {
+                          if (cfg.value.trim()) {
+                            addChipsToField(cfg.field, cfg.value);
+                          }
+                          setTimeout(
+                            () =>
+                              setShowDirectorySuggestions((cur) =>
+                                cur === cfg.field ? null : cur
+                              ),
+                            180
+                          );
+                        }}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val.includes(',') || val.includes(';')) {
+                            const parts = val.split(/[;,]/);
+                            const committed = parts.slice(0, -1).join(',');
+                            const trailing = parts[parts.length - 1] || '';
+                            if (committed.trim()) {
+                              addChipsToField(cfg.field, committed);
+                            }
+                            cfg.setValue(trailing);
+                          } else {
+                            cfg.setValue(val);
+                          }
+                          setShowDirectorySuggestions(cfg.field);
+                        }}
+                        onKeyDown={(e) => {
+                          if (isDropdownOpen) {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              setActiveSuggestionIdx((prev) =>
+                                (prev + 1) % directorySuggestions.length
+                              );
+                              return;
+                            }
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              setActiveSuggestionIdx((prev) =>
+                                (prev - 1 + directorySuggestions.length) %
+                                directorySuggestions.length
+                              );
+                              return;
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setShowDirectorySuggestions(null);
+                              return;
+                            }
+                            if (e.key === 'Enter' || e.key === 'Tab') {
+                              const picked =
+                                directorySuggestions[activeSuggestionIdx] ||
+                                directorySuggestions[0];
+                              if (picked) {
+                                e.preventDefault();
+                                addChipsToField(cfg.field, picked.email);
+                                return;
+                              }
+                            }
+                          }
+                          if (
+                            e.key === 'Enter' ||
+                            e.key === ',' ||
+                            e.key === ';' ||
+                            (e.key === 'Tab' && cfg.value.trim())
+                          ) {
+                            e.preventDefault();
+                            addChipsToField(cfg.field, cfg.value);
+                          } else if (
+                            e.key === 'Backspace' &&
+                            !cfg.value &&
+                            list.length > 0
+                          ) {
+                            removeChipFromField(cfg.field, list[list.length - 1]);
+                          }
+                        }}
+                        onPaste={(e) => {
+                          const pasteData = e.clipboardData.getData('text');
+                          if (
+                            pasteData &&
+                            (pasteData.includes(',') ||
+                              pasteData.includes(';') ||
+                              pasteData.includes('\n') ||
+                              /\s/.test(pasteData.trim()))
+                          ) {
+                            e.preventDefault();
+                            addChipsToField(cfg.field, pasteData);
+                          }
+                        }}
+                        placeholder={cfg.placeholder}
+                        className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-1 bg-transparent"
+                      />
                     </div>
-                    <span className="font-mono text-[11px] text-zinc-500 group-hover:!text-white/80 shrink-0">
-                      {item.email}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
 
-          {/* Optional Cc / Bcc Row */}
-          {showCcBcc && (
-            <div className="px-4 py-2 border-b border-zinc-200 bg-zinc-50/50 space-y-2">
-              <div className="flex items-start gap-2">
-                <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1 flex items-center gap-1">
-                  Cc
-                  {composeState.cc.length > 2 && (
-                    <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
-                      {composeState.cc.length}
-                    </span>
-                  )}
-                </span>
-                <div className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5">
-                  {composeState.cc.map((email) => (
-                    <span
-                      key={email}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200 shrink-0"
-                    >
-                      <span className="font-mono text-[11px] truncate max-w-[200px]" title={email}>
-                        {email}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removeCcChip(email)}
-                        className="text-zinc-400 hover:text-zinc-700"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    type="text"
-                    value={ccInput}
-                    onFocus={() => setShowDirectorySuggestions('cc')}
-                    onChange={(e) => {
-                      setCcInput(e.target.value);
-                      setShowDirectorySuggestions('cc');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ',' || (e.key === 'Tab' && ccInput.trim())) {
-                        e.preventDefault();
-                        addCcChip(ccInput);
-                        setShowDirectorySuggestions(null);
-                      } else if (e.key === 'Backspace' && !ccInput && composeState.cc.length > 0) {
-                        removeCcChip(composeState.cc[composeState.cc.length - 1]);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (ccInput.trim()) addCcChip(ccInput);
-                      setTimeout(() => setShowDirectorySuggestions((cur) => (cur === 'cc' ? null : cur)), 180);
-                    }}
-                    onPaste={(e) => {
-                      const pasteData = e.clipboardData.getData('text');
-                      if (
-                        pasteData &&
-                        (pasteData.includes(',') ||
-                          pasteData.includes(';') ||
-                          pasteData.includes('\n'))
-                      ) {
-                        e.preventDefault();
-                        addCcChip(pasteData);
-                      }
-                    }}
-                    placeholder={
-                      composeState.cc.length === 0 ? 'Add Cc recipient...' : 'Add another...'
-                    }
-                    className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
-                  />
-                </div>
-              </div>
+                    {cfg.field === 'to' && (!showCc || !showBcc) && (
+                      <div className="flex items-center gap-1 shrink-0 self-start mt-1">
+                        {!showCc && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowCc(true);
+                              setTimeout(() => ccInputRef.current?.focus(), 0);
+                            }}
+                            className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-1.5 py-0.5 rounded hover:bg-zinc-100 transition-colors"
+                          >
+                            Cc
+                          </button>
+                        )}
+                        {!showBcc && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowBcc(true);
+                              setTimeout(() => bccInputRef.current?.focus(), 0);
+                            }}
+                            className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-1.5 py-0.5 rounded hover:bg-zinc-100 transition-colors"
+                          >
+                            Bcc
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
-              <div className="flex items-start gap-2">
-                <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1 flex items-center gap-1">
-                  Bcc
-                  {composeState.bcc.length > 2 && (
-                    <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
-                      {composeState.bcc.length}
-                    </span>
+                  {/* Anchored Directory & Recent Contacts Autocomplete Dropdown */}
+                  {isDropdownOpen && (
+                    <div className="absolute left-14 right-4 top-full mt-1 bg-white border border-zinc-200 rounded-lg shadow-lg z-40 py-1 max-h-52 overflow-y-auto">
+                      <div className="px-3 py-1 text-[10px] font-medium text-zinc-400 uppercase tracking-wider">
+                        Contacts &amp; Directory
+                      </div>
+                      {directorySuggestions.map((item, idx) => {
+                        const isHighlighted = idx === activeSuggestionIdx;
+                        return (
+                          <button
+                            key={`${item.kind}-${item.email}`}
+                            type="button"
+                            onMouseEnter={() => setActiveSuggestionIdx(idx)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              addChipsToField(cfg.field, item.email);
+                            }}
+                            className={cn(
+                              'w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer',
+                              isHighlighted
+                                ? 'bg-zinc-950 text-white'
+                                : 'hover:bg-zinc-100 text-zinc-900'
+                            )}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {item.kind === 'MAILBOX' && (
+                                <UserCheck
+                                  className={cn(
+                                    'w-3.5 h-3.5 shrink-0',
+                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                  )}
+                                />
+                              )}
+                              {item.kind === 'ALIAS' && (
+                                <AtSign
+                                  className={cn(
+                                    'w-3.5 h-3.5 shrink-0',
+                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                  )}
+                                />
+                              )}
+                              {item.kind === 'GROUP' && (
+                                <Users
+                                  className={cn(
+                                    'w-3.5 h-3.5 shrink-0',
+                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                  )}
+                                />
+                              )}
+                              {item.kind === 'CONTACT' && (
+                                <User
+                                  className={cn(
+                                    'w-3.5 h-3.5 shrink-0',
+                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                  )}
+                                />
+                              )}
+                              <span className="font-medium truncate">{item.label}</span>
+                            </div>
+                            <span
+                              className={cn(
+                                'font-mono text-[11px] shrink-0',
+                                isHighlighted ? 'text-white/80' : 'text-zinc-500'
+                              )}
+                            >
+                              {item.email}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </span>
-                <div className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5">
-                  {composeState.bcc.map((email) => (
-                    <span
-                      key={email}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-zinc-100 text-zinc-900 border border-zinc-200 shrink-0"
-                    >
-                      <span className="font-mono text-[11px] truncate max-w-[200px]" title={email}>
-                        {email}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removeBccChip(email)}
-                        className="text-zinc-400 hover:text-zinc-700"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    type="text"
-                    value={bccInput}
-                    onFocus={() => setShowDirectorySuggestions('bcc')}
-                    onChange={(e) => {
-                      setBccInput(e.target.value);
-                      setShowDirectorySuggestions('bcc');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ',' || (e.key === 'Tab' && bccInput.trim())) {
-                        e.preventDefault();
-                        addBccChip(bccInput);
-                        setShowDirectorySuggestions(null);
-                      } else if (e.key === 'Backspace' && !bccInput && composeState.bcc.length > 0) {
-                        removeBccChip(composeState.bcc[composeState.bcc.length - 1]);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (bccInput.trim()) addBccChip(bccInput);
-                      setTimeout(() => setShowDirectorySuggestions((cur) => (cur === 'bcc' ? null : cur)), 180);
-                    }}
-                    onPaste={(e) => {
-                      const pasteData = e.clipboardData.getData('text');
-                      if (
-                        pasteData &&
-                        (pasteData.includes(',') ||
-                          pasteData.includes(';') ||
-                          pasteData.includes('\n'))
-                      ) {
-                        e.preventDefault();
-                        addBccChip(pasteData);
-                      }
-                    }}
-                    placeholder={
-                      composeState.bcc.length === 0 ? 'Add Bcc recipient...' : 'Add another...'
-                    }
-                    className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-0.5 bg-transparent"
-                  />
                 </div>
-              </div>
-            </div>
-          )}
+              );
+            })}
 
           {/* Subject Row */}
           <div className="px-4 py-2 border-b border-zinc-200 flex items-center gap-3">
@@ -1334,83 +1486,6 @@ export function FloatingComposeModal() {
               </div>
             )}
 
-            {/* Compact WYSIWYG Formatting Toolbar */}
-            <div className="flex items-center gap-0.5 flex-wrap pb-2 mb-2 border-b border-zinc-100">
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Bold" onClick={() => applyFormatCommand('bold')}>
-                <Bold className="w-3.5 h-3.5" />
-              </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Italic" onClick={() => applyFormatCommand('italic')}>
-                <Italic className="w-3.5 h-3.5" />
-              </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Underline" onClick={() => applyFormatCommand('underline')}>
-                <Underline className="w-3.5 h-3.5" />
-              </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Strikethrough" onClick={() => applyFormatCommand('strikeThrough')}>
-                <Strikethrough className="w-3.5 h-3.5" />
-              </Button>
-              <div className="w-px h-4 bg-zinc-200 mx-1" />
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Bulleted list" onClick={() => applyFormatCommand('insertUnorderedList')}>
-                <List className="w-3.5 h-3.5" />
-              </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Numbered list" onClick={() => applyFormatCommand('insertOrderedList')}>
-                <ListOrdered className="w-3.5 h-3.5" />
-              </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Quote" onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
-                <Quote className="w-3.5 h-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900"
-                title="Insert link"
-                onClick={() => {
-                  const url = typeof window !== 'undefined' ? window.prompt('Enter URL (https://...):') : null;
-                  if (url && /^https?:\/\//i.test(url.trim())) {
-                    applyFormatCommand('createLink', url.trim());
-                  }
-                }}
-              >
-                <Link2 className="w-3.5 h-3.5" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900"
-                title="Insert inline image"
-                onClick={() => inlineImageInputRef.current?.click()}
-              >
-                <ImagePlus className="w-3.5 h-3.5" />
-              </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Clear formatting" onClick={() => applyFormatCommand('removeFormat')}>
-                <RemoveFormatting className="w-3.5 h-3.5" />
-              </Button>
-              <div className="ml-auto flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setRequestReadReceipt((v) => !v)}
-                  className={cn(
-                    'inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors',
-                    requestReadReceipt
-                      ? 'bg-zinc-100 text-zinc-900 border border-zinc-300'
-                      : 'text-zinc-500 hover:bg-zinc-100'
-                  )}
-                  title="Request Read Receipt (Disposition-Notification-To)"
-                >
-                  <CheckCheck className="w-3 h-3" />
-                  <span>Read receipt</span>
-                </button>
-              </div>
-              <input
-                type="file"
-                ref={inlineImageInputRef}
-                accept="image/png,image/jpeg,image/gif,image/webp"
-                className="hidden"
-                onChange={(e) => handleInsertInlineImage(e.target.files)}
-              />
-            </div>
-
             <div
               ref={editorRef}
               contentEditable
@@ -1419,12 +1494,26 @@ export function FloatingComposeModal() {
               aria-multiline="true"
               aria-label="Message body"
               data-placeholder="Write your message... (Press Cmd/Ctrl + Enter to send)"
+              onKeyUp={syncActiveFormats}
+              onMouseUp={syncActiveFormats}
+              onKeyDown={(e) => {
+                if (e.key === 'Tab') {
+                  e.preventDefault();
+                  applyFormatCommand(e.shiftKey ? 'outdent' : 'indent');
+                  return;
+                }
+                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                  e.preventDefault();
+                  openInlineLinkPopover();
+                }
+              }}
               onInput={(e) => {
                 const el = e.currentTarget;
                 updateComposeState({
                   bodyHtml: sanitizeEmailHtml(el.innerHTML),
                   bodyText: el.innerText || '',
                 });
+                syncActiveFormats();
               }}
               onPaste={(e) => {
                 const items = e.clipboardData?.items;
@@ -1442,8 +1531,19 @@ export function FloatingComposeModal() {
                     }
                   }
                 }
+                const htmlPaste = e.clipboardData?.getData('text/html');
+                if (htmlPaste) {
+                  e.preventDefault();
+                  const cleanHtml = sanitizeEmailHtml(htmlPaste);
+                  document.execCommand('insertHTML', false, cleanHtml);
+                  const el = e.currentTarget;
+                  updateComposeState({
+                    bodyHtml: sanitizeEmailHtml(el.innerHTML),
+                    bodyText: el.innerText || '',
+                  });
+                }
               }}
-              className="flex-1 min-h-[160px] bg-white outline-none text-xs sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+              className="flex-1 min-h-[180px] bg-white outline-none text-xs sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
             />
             {isUploadingAttachment && (
               <div className="flex items-center gap-1.5 text-xs text-zinc-900 pt-1">
@@ -1517,6 +1617,80 @@ export function FloatingComposeModal() {
             )}
           </div>
 
+          {/* Docked Gmail-Style Formatting Toolbar & Inline Link Popover */}
+          {showFormattingBar && (
+            <div className="px-4 py-1.5 border-t border-zinc-100 bg-white flex flex-col gap-1.5 shrink-0">
+              {showLinkPopover && (
+                <div className="flex items-center gap-1.5 p-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs">
+                  <Link2 className="w-3.5 h-3.5 text-zinc-500 shrink-0 ml-1" />
+                  <input
+                    type="url"
+                    value={linkUrlInput}
+                    onChange={(e) => setLinkUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        applyInlineLink();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setShowLinkPopover(false);
+                      }
+                    }}
+                    placeholder="https://example.com"
+                    autoFocus
+                    className="flex-1 bg-white border border-zinc-200 rounded px-2 py-1 text-xs text-zinc-900 focus:outline-none focus:border-zinc-900"
+                  />
+                  <Button type="button" size="sm" onClick={applyInlineLink} className="h-7 px-2.5 text-xs bg-zinc-950 text-white hover:bg-zinc-800">
+                    Apply
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setShowLinkPopover(false)} className="h-7 px-2 text-xs text-zinc-600">
+                    Cancel
+                  </Button>
+                </div>
+              )}
+              <div className="flex items-center gap-0.5 flex-wrap">
+                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.bold ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
+                  <Bold className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.italic ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
+                  <Italic className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.underline ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
+                  <Underline className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.strikeThrough ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
+                  <Strikethrough className="w-3.5 h-3.5" />
+                </Button>
+                <div className="w-px h-4 bg-zinc-200 mx-1" />
+                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.insertUnorderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
+                  <List className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.insertOrderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
+                  <ListOrdered className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
+                  <Quote className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
+                  <Link2 className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
+                  <ImagePlus className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
+                  <RemoveFormatting className="w-3.5 h-3.5" />
+                </Button>
+                <input
+                  type="file"
+                  ref={inlineImageInputRef}
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  className="hidden"
+                  onChange={(e) => handleInsertInlineImage(e.target.files)}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Bottom Action Footer */}
           <div className="px-4 py-2.5 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -1586,6 +1760,23 @@ export function FloatingComposeModal() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
+
+              {/* Formatting Toolbar Toggle (Gmail-style 'A') */}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowFormattingBar((v) => !v)}
+                className={cn(
+                  'h-8 w-8 p-0 rounded-md transition-colors',
+                  showFormattingBar
+                    ? 'bg-zinc-200/80 text-zinc-950'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                )}
+                title="Formatting options"
+              >
+                <Type className="w-3.5 h-3.5" />
+              </Button>
 
               {/* Snippet Templates Dropdown */}
               <DropdownMenu>
