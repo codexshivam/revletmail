@@ -24,6 +24,7 @@ export interface PersistedUserState {
   }>;
   customLabels: Array<{ id: string; name: string; color: string }>;
   snoozedUntilMap: Record<string, string>;
+  persisted?: boolean;
 }
 
 const DEFAULT_SETTINGS: MailSettings = {
@@ -63,6 +64,7 @@ export function getOrInitUserState(email: string): PersistedUserState {
     rules: [],
     customLabels: [],
     snoozedUntilMap: {},
+    persisted: false,
   };
   userStateStore.set(key, fresh);
   return fresh;
@@ -116,6 +118,7 @@ export async function fetchPersistedUserState(
         data.snoozedUntilMap && typeof data.snoozedUntilMap === 'object'
           ? data.snoozedUntilMap
           : fallback.snoozedUntilMap,
+      persisted: true,
     };
 
     userStateStore.set(email.toLowerCase(), merged);
@@ -130,6 +133,7 @@ export async function savePersistedUserState(
   email: string,
   state: PersistedUserState
 ): Promise<void> {
+  state.persisted = true;
   userStateStore.set(email.toLowerCase(), state);
   if (!orgId) return;
 
