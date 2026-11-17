@@ -88,7 +88,7 @@ export function GmailSettingsModal({
       .then(setMfaTotpQr)
       .catch(() => setMfaTotpQr(null));
   }, [mfaTotpUri]);
-  const [mfaPasskeys, setMfaPasskeys] = useState<Array<{ id: string; label: string }>>([]);
+  const [mfaPasskeys, setMfaPasskeys] = useState<Array<{ id: string; label: string; createdAt?: string }>>([]);
   const [mfaPasskeyLabel, setMfaPasskeyLabel] = useState('');
   const [mfaShowAddPasskey, setMfaShowAddPasskey] = useState(false);
   const [mfaLoading, setMfaLoading] = useState(true);
@@ -96,6 +96,11 @@ export function GmailSettingsModal({
   const [mfaSecondaryVerified, setMfaSecondaryVerified] = useState(false);
   const [mfaEmailSent, setMfaEmailSent] = useState(false);
   const [mfaEmailCode, setMfaEmailCode] = useState('');
+  const [mfaEnforced, setMfaEnforced] = useState(false);
+  const [mfaBackupRemaining, setMfaBackupRemaining] = useState(0);
+  const [mfaBackupCodes, setMfaBackupCodes] = useState<string[] | null>(null);
+  const [mfaTotpDisableMode, setMfaTotpDisableMode] = useState(false);
+  const [mfaTotpDisableCode, setMfaTotpDisableCode] = useState('');
   const [isStepUpOpen, setIsStepUpOpen] = useState(false);
 
   const loadMfa = () => {
@@ -104,10 +109,12 @@ export function GmailSettingsModal({
       .then((r) => r.json())
       .then((d) => {
         if (d?.ok && d.mfa) {
+          setMfaEnforced(Boolean(d.enforceMfa));
           setMfaTotpEnabled(Boolean(d.mfa.totpEnabled));
           setMfaPasskeys(Array.isArray(d.mfa.passkeys) ? d.mfa.passkeys : []);
           setMfaSecondaryEmail(d.mfa.secondaryEmail || '');
           setMfaSecondaryVerified(Boolean(d.mfa.secondaryEmailVerified));
+          setMfaBackupRemaining(Number(d.mfa.backupCodesRemaining || 0));
         }
       })
       .catch(() => {})
@@ -1496,6 +1503,37 @@ export function GmailSettingsModal({
                 </div>
               ) : (
                 <>
+              {/* 2-Step Verification Overview Banner */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-zinc-900" />
+                    <span className="font-semibold text-xs text-slate-900">2-Step Verification</span>
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[10px] font-semibold',
+                        mfaTotpEnabled || mfaPasskeys.length > 0 || mfaSecondaryVerified
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-200 text-slate-700'
+                      )}
+                    >
+                      {mfaTotpEnabled || mfaPasskeys.length > 0 || mfaSecondaryVerified ? 'On' : 'Off'}
+                    </span>
+                    {mfaEnforced && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800">
+                        Required by Organization
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Protect your RevletMail account with an authenticator app, passkeys, recovery email, and single-use backup codes.
+                  </p>
+                </div>
+                <div className="text-[11px] font-medium text-slate-600">
+                  {[mfaTotpEnabled, mfaPasskeys.length > 0, mfaSecondaryVerified].filter(Boolean).length} active method(s)
+                </div>
+              </div>
+
               {/* Authenticator App */}
               <div className="p-4 rounded-xl border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1503,10 +1541,81 @@ export function GmailSettingsModal({
                     <Smartphone className="w-4 h-4 text-slate-700" />
                     <span className="font-semibold text-xs text-slate-900">Authenticator App</span>
                   </div>
-                  <span className="text-[11px] font-medium text-slate-600">
+                  <span
+                    className={cn(
+                      'text-[11px] font-medium px-2 py-0.5 rounded-full',
+                      mfaTotpEnabled ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'
+                    )}
+                  >
                     {mfaTotpEnabled ? 'Enrolled' : 'Not enrolled'}
                   </span>
                 </div>
+                {mfaTotpEnabled && !mfaTotpDisableMode && (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-slate-500">
+                      6-digit time-based verification codes are active.
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setMfaTotpDisableCode('');
+                        setMfaTotpDisableMode(true);
+                      }}
+                      className="h-7 px-2.5 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
+                    >
+                      Disable Authenticator
+                    </Button>
+                  </div>
+                )}
+                {mfaTotpEnabled && mfaTotpDisableMode && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    <Input
+                      value={mfaTotpDisableCode}
+                      onChange={(e) => setMfaTotpDisableCode(e.target.value)}
+                      placeholder="Enter 6-digit code to confirm"
+                      maxLength={6}
+                      className="h-8 w-48 font-mono text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={async () => {
+                        const res = await fetch('/api/auth/mfa', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ action: 'totp_disable', code: mfaTotpDisableCode }),
+                        });
+                        const d = await res.json();
+                        if (d.ok) {
+                          setMfaTotpDisableMode(false);
+                          setMfaTotpDisableCode('');
+                          toast({ title: 'Authenticator App disabled' });
+                          loadMfa();
+                        } else {
+                          toast({ title: sanitizeUserError(d.error, 'Could not disable Authenticator'), variant: 'destructive' });
+                        }
+                      }}
+                      className="h-8 text-xs"
+                    >
+                      Confirm Disable
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setMfaTotpDisableMode(false);
+                        setMfaTotpDisableCode('');
+                      }}
+                      className="h-8 text-xs"
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
                 {!mfaTotpEnabled && !mfaTotpSecret && (
                   <Button
                     type="button"
@@ -1591,6 +1700,47 @@ export function GmailSettingsModal({
                   </div>
                   <span className="text-[11px] font-medium text-slate-600">{mfaPasskeys.length} registered</span>
                 </div>
+                {mfaPasskeys.length > 0 && (
+                  <div className="space-y-1.5">
+                    {mfaPasskeys.map((pk) => (
+                      <div
+                        key={pk.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/70"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-800 truncate">{pk.label || 'Passkey'}</div>
+                          {pk.createdAt && (
+                            <div className="text-[10px] text-slate-500">
+                              Added {new Date(pk.createdAt).toLocaleDateString()}
+                            </div>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            const res = await fetch('/api/auth/mfa', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ action: 'passkey_remove', credentialId: pk.id }),
+                            });
+                            const d = await res.json();
+                            if (d.ok) {
+                              toast({ title: 'Passkey removed' });
+                              loadMfa();
+                            } else {
+                              toast({ title: sanitizeUserError(d.error, 'Could not remove passkey'), variant: 'destructive' });
+                            }
+                          }}
+                          className="h-7 px-2 text-[11px] text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {!mfaShowAddPasskey ? (
                   <Button
                     type="button"
@@ -1700,9 +1850,38 @@ export function GmailSettingsModal({
                     <Mail className="w-4 h-4 text-slate-700" />
                     <span className="font-semibold text-xs text-slate-900">Secondary Recovery Email</span>
                   </div>
-                  <span className="text-[11px] font-medium text-slate-600">
-                    {mfaSecondaryVerified ? 'Verified' : 'Not verified'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-medium text-slate-600">
+                      {mfaSecondaryVerified ? 'Verified' : 'Not verified'}
+                    </span>
+                    {mfaSecondaryEmail && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          const res = await fetch('/api/auth/mfa', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'secondary_email_remove' }),
+                          });
+                          const d = await res.json();
+                          if (d.ok) {
+                            setMfaSecondaryEmail('');
+                            setMfaSecondaryVerified(false);
+                            setMfaEmailSent(false);
+                            toast({ title: 'Recovery email removed' });
+                            loadMfa();
+                          } else {
+                            toast({ title: sanitizeUserError(d.error, 'Could not remove recovery email'), variant: 'destructive' });
+                          }
+                        }}
+                        className="h-6 px-2 text-[11px] text-rose-600 hover:bg-rose-50"
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <Input
@@ -1765,6 +1944,93 @@ export function GmailSettingsModal({
                     >
                       Verify Email
                     </Button>
+                  </div>
+                )}
+              </div>
+
+              {/* Single-Use Backup Codes */}
+              <div className="p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-slate-700" />
+                    <span className="font-semibold text-xs text-slate-900">Backup Codes</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-600">
+                    {mfaBackupRemaining} unused
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Save single-use recovery codes in a safe place so you can sign in if you lose access to your authenticator or passkey.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!mfaTotpEnabled && mfaPasskeys.length === 0 && !mfaSecondaryVerified}
+                    onClick={async () => {
+                      const res = await fetch('/api/auth/mfa', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'backup_codes_generate' }),
+                      });
+                      const d = await res.json();
+                      if (d.ok && Array.isArray(d.codes)) {
+                        setMfaBackupCodes(d.codes);
+                        toast({ title: 'New backup codes generated' });
+                        loadMfa();
+                      } else {
+                        toast({ title: sanitizeUserError(d.error, 'Could not generate backup codes'), variant: 'destructive' });
+                      }
+                    }}
+                  >
+                    {mfaBackupRemaining > 0 ? 'Regenerate Backup Codes' : 'Generate Backup Codes'}
+                  </Button>
+                  {mfaBackupCodes && mfaBackupCodes.length > 0 && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(mfaBackupCodes.join('\n'));
+                          toast({ title: 'Backup codes copied' });
+                        }}
+                        className="text-xs"
+                      >
+                        Copy All
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          const blob = new Blob(
+                            [`RevletMail Backup Codes (${currentUser?.email || ''})\n\n${mfaBackupCodes.join('\n')}\n`],
+                            { type: 'text/plain;charset=utf-8' }
+                          );
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = 'revletmail-backup-codes.txt';
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="text-xs gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download
+                      </Button>
+                    </>
+                  )}
+                </div>
+                {mfaBackupCodes && mfaBackupCodes.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-xs text-slate-800">
+                    {mfaBackupCodes.map((code) => (
+                      <div key={code} className="px-2 py-1 rounded bg-white border border-slate-200 text-center select-all">
+                        {code}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
