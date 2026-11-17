@@ -57,14 +57,16 @@ export function StepUpMfaModal({
   actionLabel = 'Verify your identity to continue.',
   onVerified,
 }: StepUpMfaModalProps) {
-  const [tab, setTab] = useState<'totp' | 'passkey' | 'email'>('totp');
+  const [tab, setTab] = useState<'totp' | 'passkey' | 'email' | 'backup'>('totp');
   const [totpEnabled, setTotpEnabled] = useState(false);
   const [passkeyCount, setPasskeyCount] = useState(0);
   const [secondaryEmail, setSecondaryEmail] = useState('');
   const [secondaryVerified, setSecondaryVerified] = useState(false);
+  const [backupRemaining, setBackupRemaining] = useState(0);
 
   const [totpCode, setTotpCode] = useState('');
   const [emailCode, setEmailCode] = useState('');
+  const [backupCode, setBackupCode] = useState('');
   const [emailSent, setEmailSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +76,7 @@ export function StepUpMfaModal({
     setError(null);
     setTotpCode('');
     setEmailCode('');
+    setBackupCode('');
     setEmailSent(false);
     fetch('/api/auth/mfa')
       .then((r) => r.json())
@@ -83,9 +86,11 @@ export function StepUpMfaModal({
           setPasskeyCount(Array.isArray(d.mfa.passkeys) ? d.mfa.passkeys.length : 0);
           setSecondaryEmail(d.mfa.secondaryEmail || '');
           setSecondaryVerified(Boolean(d.mfa.secondaryEmailVerified));
+          setBackupRemaining(Number(d.mfa.backupCodesRemaining || 0));
           if (d.mfa.totpEnabled) setTab('totp');
           else if ((d.mfa.passkeys || []).length > 0) setTab('passkey');
           else if (d.mfa.secondaryEmailVerified) setTab('email');
+          else if (Number(d.mfa.backupCodesRemaining || 0) > 0) setTab('backup');
         }
       })
       .catch(() => {});
@@ -202,6 +207,26 @@ export function StepUpMfaModal({
     }
   };
 
+  const verifyBackupCode = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/auth/mfa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'step_up_verify', method: 'backup_code', code: backupCode }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) throw new Error(d.error || 'Invalid backup code');
+      onVerified(d.stepUpToken);
+      onClose();
+    } catch (e: any) {
+      setError(sanitizeMfaError(e, 'Invalid backup code'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <Dialog open={isOpen} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md bg-white">
@@ -214,15 +239,18 @@ export function StepUpMfaModal({
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={(v) => setTab(v as any)}>
-          <TabsList className="grid grid-cols-3 w-full">
-            <TabsTrigger value="totp" className="text-xs gap-1">
-              <Smartphone className="w-3.5 h-3.5" /> Authenticator
+          <TabsList className="grid grid-cols-4 w-full">
+            <TabsTrigger value="totp" className="text-[11px] gap-1 px-1.5">
+              <Smartphone className="w-3 h-3" /> App
             </TabsTrigger>
-            <TabsTrigger value="passkey" className="text-xs gap-1">
-              <KeyRound className="w-3.5 h-3.5" /> Passkey
+            <TabsTrigger value="passkey" className="text-[11px] gap-1 px-1.5">
+              <KeyRound className="w-3 h-3" /> Passkey
             </TabsTrigger>
-            <TabsTrigger value="email" className="text-xs gap-1">
-              <Mail className="w-3.5 h-3.5" /> Backup Email
+            <TabsTrigger value="email" className="text-[11px] gap-1 px-1.5">
+              <Mail className="w-3 h-3" /> Email
+            </TabsTrigger>
+            <TabsTrigger value="backup" className="text-[11px] gap-1 px-1.5">
+              <ShieldCheck className="w-3 h-3" /> Backup
             </TabsTrigger>
           </TabsList>
 
@@ -281,6 +309,26 @@ export function StepUpMfaModal({
                 />
                 <Button type="button" onClick={verifyEmailCode} disabled={submitting} className="w-full">
                   Verify Email Code
+                </Button>
+              </>
+            )}
+          </TabsContent>
+
+          <TabsContent value="backup" className="space-y-3 pt-3">
+            {backupRemaining === 0 ? (
+              <p className="text-xs text-slate-500">Generate Backup Codes in Settings → Security &amp; MFA first.</p>
+            ) : (
+              <>
+                <Label className="text-xs">Single-Use Backup Code ({backupRemaining} remaining)</Label>
+                <Input
+                  value={backupCode}
+                  onChange={(e) => setBackupCode(e.target.value)}
+                  placeholder="XXXX-XXXX"
+                  maxLength={9}
+                  className="font-mono text-center uppercase"
+                />
+                <Button type="button" onClick={verifyBackupCode} disabled={submitting} className="w-full">
+                  {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Verify Backup Code
                 </Button>
               </>
             )}
