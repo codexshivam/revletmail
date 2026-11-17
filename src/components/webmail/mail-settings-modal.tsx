@@ -548,8 +548,18 @@ export function GmailSettingsModal({
       return;
     }
 
-    if (newPassword.length < 8) {
-      setPasswordError('New password must be at least 8 characters long.');
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      setPasswordError('New password must be between 8 and 128 characters long.');
+      return;
+    }
+
+    if (!/[A-Za-z]/.test(newPassword) || !/[\d\W_]/.test(newPassword)) {
+      setPasswordError('New password must include at least one letter and one number or symbol.');
+      return;
+    }
+
+    if (newPassword === currentPassword) {
+      setPasswordError('New password must be different from your current password.');
       return;
     }
 
@@ -1327,6 +1337,19 @@ export function GmailSettingsModal({
                     >
                       {showNewPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
+                  </div>
+                  <div className="pt-1 space-y-1 text-[11px]">
+                    <div className={cn('flex items-center gap-1.5', newPassword.length >= 8 && newPassword.length <= 128 ? 'text-emerald-600' : 'text-slate-400')}>
+                      <Check className="w-3 h-3" />
+                      <span>8–128 characters</span>
+                    </div>
+                    <div className={cn('flex items-center gap-1.5', /[A-Za-z]/.test(newPassword) && /[\d\W_]/.test(newPassword) ? 'text-emerald-600' : 'text-slate-400')}>
+                      <Check className="w-3 h-3" />
+                      <span>At least one letter and one number or symbol</span>
+                    </div>
+                    {newPassword.length > 0 && currentPassword.length > 0 && newPassword === currentPassword && (
+                      <div className="text-rose-600">Must be different from your current password</div>
+                    )}
                   </div>
                 </div>
 
