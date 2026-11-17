@@ -41,6 +41,14 @@ function splitQuotedContent(
       };
     }
 
+    const gmailQuoteDivIdx = trimmedHtml.search(/<div[^>]*class=["'][^"']*gmail_quote[^"']*["'][^>]*>/i);
+    if (gmailQuoteDivIdx > 0) {
+      return {
+        mainHtml: trimmedHtml.slice(0, gmailQuoteDivIdx).trim(),
+        quotedHtml: trimmedHtml.slice(gmailQuoteDivIdx).trim(),
+      };
+    }
+
     const blockquoteIdx = trimmedHtml.search(/<blockquote[^>]*class=["'][^"']*gmail_quote[^"']*["'][^>]*>/i);
     if (blockquoteIdx > 0) {
       // Also capture preceding "On ... wrote:" line if inside a nearby <div class="gmail_attr">
@@ -141,6 +149,7 @@ export function SandboxedEmailBody({
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base target="_blank" />
     <style>
       *, *:before, *:after { box-sizing: border-box; }
       html, body {
@@ -150,13 +159,35 @@ export function SandboxedEmailBody({
         overflow-x: hidden;
       }
       body {
-        padding: 4px 2px 8px 2px;
+        padding: 4px 2px 10px 2px;
         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
         line-height: 1.6;
         color: #0f172a;
         word-break: break-word;
         overflow-wrap: break-word;
+      }
+      p {
+        margin: 0 0 10px 0;
+      }
+      p:last-child {
+        margin-bottom: 0;
+      }
+      h1, h2, h3, h4 {
+        margin: 14px 0 6px 0;
+        line-height: 1.3;
+      }
+      ul, ol {
+        margin: 8px 0;
+        padding-left: 24px;
+      }
+      li {
+        margin: 2px 0;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid #e2e8f0;
+        margin: 14px 0;
       }
       a {
         color: #2563eb;
@@ -178,12 +209,19 @@ export function SandboxedEmailBody({
         border-left: 2px solid #cbd5e1;
         color: #475569;
       }
+      .gmail_attr {
+        font-size: 13px;
+        color: #64748b;
+        margin-bottom: 4px;
+      }
       pre, code {
         white-space: pre-wrap;
-        font-family: inherit;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
       }
       table {
         max-width: 100% !important;
+        border-collapse: collapse;
       }
     </style>
   </head>
@@ -192,6 +230,8 @@ export function SandboxedEmailBody({
   </body>
 </html>`;
   }, [activeHtml]);
+
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
   const syncHeight = useCallback(() => {
     const iframe = iframeRef.current;
@@ -209,6 +249,14 @@ export function SandboxedEmailBody({
           setIframeHeight(Math.min(nextHeight + 8, 8000));
         };
         measure();
+        if (resizeObserverRef.current) {
+          resizeObserverRef.current.disconnect();
+        }
+        if (typeof ResizeObserver !== 'undefined') {
+          const ro = new ResizeObserver(measure);
+          ro.observe(doc.body);
+          resizeObserverRef.current = ro;
+        }
         const imgs = doc.querySelectorAll('img');
         imgs.forEach((img) => {
           if (!img.complete) {
@@ -220,6 +268,12 @@ export function SandboxedEmailBody({
     } catch {
       // Fallback if cross-origin
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      resizeObserverRef.current?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
