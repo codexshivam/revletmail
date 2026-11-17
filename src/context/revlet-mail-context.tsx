@@ -739,6 +739,19 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
   }, [fetchLiveEmails, syncAuthAndDirectory]);
 
+  // Re-sync directory & shared mailbox delegations when user returns to the tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let lastSync = Date.now();
+    const handleFocus = () => {
+      if (Date.now() - lastSync < 15_000) return;
+      lastSync = Date.now();
+      void syncAuthAndDirectory();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [syncAuthAndDirectory]);
+
   // Real-time SSE push via /api/mail/events + fallback sync
   useEffect(() => {
     if (!currentUser) return;
