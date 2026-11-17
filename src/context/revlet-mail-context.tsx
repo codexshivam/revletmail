@@ -759,11 +759,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
     // Hydrate cached settings immediately, then load authoritative server-synced settings
     const settingsStorageKey = `revletmail_user_settings_${currentUser.email.toLowerCase()}`;
+    const trustedStorageKey = `revlet_trusted_senders_${currentUser.email.toLowerCase()}`;
+    const normalizeEmailToken = (raw: unknown) => {
+      const s = String(raw || '').toLowerCase().trim();
+      return (s.match(/<([^>]+)>/)?.[1] || s).trim();
+    };
     let cachedSettingsObj: Partial<UserMailSettings> | null = null;
     try {
       const cachedSettingsRaw = localStorage.getItem(settingsStorageKey);
-      const legacyTrustedRaw = localStorage.getItem('revlet_trusted_senders');
-      const legacyTrusted: string[] = legacyTrustedRaw ? JSON.parse(legacyTrustedRaw) : [];
+      const scopedTrustedRaw = localStorage.getItem(trustedStorageKey);
+      const scopedTrusted: string[] = scopedTrustedRaw ? JSON.parse(scopedTrustedRaw) : [];
       if (cachedSettingsRaw) {
         const parsed = JSON.parse(cachedSettingsRaw);
         if (parsed && typeof parsed === 'object') {
@@ -771,8 +776,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           const mergedTrusted = Array.from(
             new Set([
               ...(Array.isArray(parsed.trustedSenders) ? parsed.trustedSenders : []),
-              ...(Array.isArray(legacyTrusted) ? legacyTrusted : []),
-            ].map((s) => String(s).toLowerCase().trim()).filter(Boolean))
+              ...(Array.isArray(scopedTrusted) ? scopedTrusted : []),
+            ].map(normalizeEmailToken).filter((s) => s.includes('@')))
           );
           const mergedCached = {
             ...userSettingsRef.current,
@@ -791,15 +796,20 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         if (data?.ok && data.settings) {
           let localTrusted: string[] = [];
           try {
-            const rawT = localStorage.getItem('revlet_trusted_senders');
+            const rawT = localStorage.getItem(trustedStorageKey);
             if (rawT) localTrusted = JSON.parse(rawT);
           } catch {}
+          const serverTrusted = Array.isArray(data.settings.trustedSenders)
+            ? data.settings.trustedSenders.map(normalizeEmailToken).filter((s: string) => s.includes('@'))
+            : [];
           const mergedTrusted = Array.from(
             new Set([
-              ...(Array.isArray(data.settings.trustedSenders) ? data.settings.trustedSenders : []),
-              ...(Array.isArray(cachedSettingsObj?.trustedSenders) ? cachedSettingsObj!.trustedSenders! : []),
-              ...(Array.isArray(localTrusted) ? localTrusted : []),
-            ].map((s) => String(s).toLowerCase().trim()).filter(Boolean))
+              ...serverTrusted,
+              ...(data.persisted === false && Array.isArray(cachedSettingsObj?.trustedSenders)
+                ? cachedSettingsObj!.trustedSenders!
+                : []),
+              ...(data.persisted === false && Array.isArray(localTrusted) ? localTrusted : []),
+            ].map(normalizeEmailToken).filter((s) => s.includes('@')))
           );
 
           // If server returned unpersisted cold-start defaults, preserve cached local settings
@@ -812,7 +822,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             void fetch('/api/mail/settings', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ settings: baseSettings }),
+              body: JSON.stringify({ settings: { ...baseSettings, trustedSenders: mergedTrusted } }),
             }).catch(() => {});
           }
 
@@ -830,6 +840,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           setUserSettings(nextSettings);
           try {
             localStorage.setItem(settingsStorageKey, JSON.stringify(nextSettings));
+            localStorage.setItem(trustedStorageKey, JSON.stringify(mergedTrusted));
             localStorage.setItem('revlet_trusted_senders', JSON.stringify(mergedTrusted));
             localStorage.setItem('revlet_setting_pagesize', String(nextSettings.pageSize || 50));
             localStorage.setItem('revlet_setting_undosend', String(nextSettings.undoSendSeconds ?? 5));
