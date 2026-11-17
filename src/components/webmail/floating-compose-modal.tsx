@@ -789,10 +789,12 @@ export function FloatingComposeModal() {
     // Close compose immediately to provide seamless instant UX
     closeCompose();
 
-    // User-configured cancellable Undo Send queue window (default 10s)
-    const undoSeconds = typeof window !== 'undefined'
-      ? parseInt(localStorage.getItem('revlet_setting_undosend') || '10', 10) || 10
-      : 10;
+    // User-configured cancellable Undo Send queue window (default 5s)
+    const rawUndo = typeof window !== 'undefined'
+      ? localStorage.getItem('revlet_setting_undosend')
+      : null;
+    const parsedUndo = rawUndo !== null ? parseInt(rawUndo, 10) : NaN;
+    const undoSeconds = Number.isFinite(parsedUndo) && parsedUndo >= 0 ? parsedUndo : 5;
     const undoDelayMs = undoSeconds * 1000;
 
     let isCancelled = false;
