@@ -1069,21 +1069,26 @@ export function JmapWebmailClient({
         return;
       }
 
-      // 'Shift+I' -> Mark conversation as read
+      // 'Shift+I' -> Mark selected or active conversation as read
       if (e.shiftKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
-        if (activeThreadIds.length > 0) {
+        if (checkedIds.size > 0) {
+          handleBatch('read');
+        } else if (activeThreadIds.length > 0) {
           batchActionEmails(activeThreadIds, 'read');
           toast({ title: 'Marked conversation as read' });
         }
         return;
       }
 
-      // 'Shift+U' -> Mark conversation as unread
+      // 'Shift+U' -> Mark selected or active conversation as unread
       if (e.shiftKey && e.key.toLowerCase() === 'u') {
         e.preventDefault();
-        if (activeThreadIds.length > 0) {
+        if (checkedIds.size > 0) {
+          handleBatch('unread');
+        } else if (activeThreadIds.length > 0) {
           batchActionEmails(activeThreadIds, 'unread');
+          setSelectedEmailId(null);
           toast({ title: 'Marked conversation as unread' });
         }
         return;
@@ -1177,16 +1182,33 @@ export function JmapWebmailClient({
     return () => window.removeEventListener('revlet_settings_updated', handleSettingsUpdated);
   }, []);
 
-  // Re-read page size & preferences whenever settings modal closes
+  // Re-read page size & preferences whenever userSettings hydrates or settings modal updates
   useEffect(() => {
-    if (!isSettingsModalOpen && typeof window !== 'undefined') {
+    if (userSettings?.pageSize) {
+      setPageSize(userSettings.pageSize);
+    }
+    if (userSettings?.defaultReplyMode) {
+      setDefaultReplyPref(userSettings.defaultReplyMode);
+    }
+  }, [userSettings?.pageSize, userSettings?.defaultReplyMode]);
+
+  useEffect(() => {
+    const syncFromStorage = () => {
+      if (typeof window === 'undefined') return;
       const saved = localStorage.getItem('revlet_setting_pagesize');
-      if (saved) setPageSize(parseInt(saved, 10) || 25);
+      if (saved) setPageSize(parseInt(saved, 10) || 50);
       const savedReply = localStorage.getItem('revlet_setting_default_reply');
       if (savedReply === 'reply' || savedReply === 'reply_all') {
         setDefaultReplyPref(savedReply);
       }
       setSettingsVersion((v) => v + 1);
+    };
+    if (!isSettingsModalOpen) {
+      syncFromStorage();
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('revlet_settings_updated', syncFromStorage);
+      return () => window.removeEventListener('revlet_settings_updated', syncFromStorage);
     }
   }, [isSettingsModalOpen]);
 
@@ -1215,23 +1237,32 @@ export function JmapWebmailClient({
     return filteredEmails.slice(start, start + pageSize);
   }, [filteredEmails, safePage, pageSize]);
 
-  const goToPage = (nextPage: number) => {
+  const goToPage = async (nextPage: number) => {
+    if (nextPage > totalPages && hasMoreEmails && !isLoadingMore) {
+      await loadMoreEmails();
+      setCurrentPage(nextPage);
+      setCheckedIds(new Set());
+      listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const clamped = Math.max(1, Math.min(totalPages, nextPage));
     setCurrentPage(clamped);
     setCheckedIds(new Set());
     listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Precompute thread message counts across email store for reply and conversation indicators
+  // Precompute thread message counts across email store (excluding Trash/Spam unless viewing them)
   const threadCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of activeMailboxEmails) {
-      if (e.threadId) {
-        map.set(e.threadId, (map.get(e.threadId) || 0) + 1);
+      if (!e.threadId) continue;
+      if (activeFolder !== 'trash' && activeFolder !== 'spam' && (e.folder === 'trash' || e.folder === 'spam')) {
+        continue;
       }
+      map.set(e.threadId, (map.get(e.threadId) || 0) + 1);
     }
     return map;
-  }, [activeMailboxEmails]);
+  }, [activeMailboxEmails, activeFolder]);
 
   // Messages belonging to the same thread as the currently selected email
   const activeThreadEmails = useMemo(() => {
@@ -1240,10 +1271,20 @@ export function JmapWebmailClient({
       return [selectedEmail];
     }
     const msgs = activeMailboxEmails
-      .filter((e) => e.threadId === selectedEmail.threadId)
+      .filter((e) => {
+        if (e.threadId !== selectedEmail.threadId) return false;
+        if (
+          activeFolder !== 'trash' &&
+          activeFolder !== 'spam' &&
+          (e.folder === 'trash' || e.folder === 'spam')
+        ) {
+          return false;
+        }
+        return true;
+      })
       .sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
     return userSettings?.newestOnTop ? [...msgs].reverse() : msgs;
-  }, [activeMailboxEmails, selectedEmail, userSettings?.conversationView, userSettings?.newestOnTop]);
+  }, [activeMailboxEmails, selectedEmail, activeFolder, userSettings?.conversationView, userSettings?.newestOnTop]);
 
   // Check if current message is a reply to an earlier thread message or has Re: in subject
   const isCurrentEmailReply = useMemo(() => {
@@ -1257,10 +1298,12 @@ export function JmapWebmailClient({
 
   const latestThreadMessage = useMemo(() => {
     if (activeThreadEmails.length > 0) {
-      return activeThreadEmails[activeThreadEmails.length - 1];
+      return userSettings?.newestOnTop
+        ? activeThreadEmails[0]
+        : activeThreadEmails[activeThreadEmails.length - 1];
     }
     return selectedEmail;
-  }, [activeThreadEmails, selectedEmail]);
+  }, [activeThreadEmails, selectedEmail, userSettings?.newestOnTop]);
 
   // Execute active Sieve filter rules against Inbox emails and persist actions to Stalwart JMAP
   const appliedSieveKeysRef = React.useRef<Set<string>>(new Set());
@@ -1384,14 +1427,28 @@ export function JmapWebmailClient({
     if (!selectedEmail) return;
     if (isThreadStarred) {
       const starredIds = activeThreadEmails.filter((m) => m.isFlagged).map((m) => m.id);
-      if (starredIds.length > 1) {
-        batchActionEmails(starredIds, 'unstar');
-      } else if (starredIds.length === 1) {
-        toggleEmailStar(starredIds[0], false);
+      const targetIds = starredIds.length > 0 ? starredIds : [selectedEmail.id];
+      if (targetIds.length > 1) {
+        batchActionEmails(targetIds, 'unstar');
       } else {
-        toggleEmailStar(selectedEmail.id, false);
+        toggleEmailStar(targetIds[0], false);
       }
-      toast({ title: 'Removed from starred' });
+      toast({
+        title: 'Removed from starred',
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              if (targetIds.length > 1) batchActionEmails(targetIds, 'star');
+              else toggleEmailStar(targetIds[0], true);
+              toast({ title: 'Action undone' });
+            }}
+            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          >
+            Undo
+          </button>
+        ),
+      });
     } else {
       const target = latestThreadMessage || selectedEmail;
       toggleEmailStar(target.id, true);
@@ -1401,12 +1458,43 @@ export function JmapWebmailClient({
 
   const handleThreadReadToggle = () => {
     if (activeThreadIds.length === 0) return;
+    const targetIds = [...activeThreadIds];
     if (isThreadUnread) {
-      batchActionEmails(activeThreadIds, 'read');
-      toast({ title: 'Marked conversation as read' });
+      const previouslyUnreadIds = activeThreadEmails.filter((m) => m.isUnread).map((m) => m.id);
+      batchActionEmails(targetIds, 'read');
+      toast({
+        title: 'Marked conversation as read',
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              batchActionEmails(previouslyUnreadIds.length > 0 ? previouslyUnreadIds : targetIds, 'unread');
+              toast({ title: 'Action undone' });
+            }}
+            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          >
+            Undo
+          </button>
+        ),
+      });
     } else {
-      batchActionEmails(activeThreadIds, 'unread');
-      toast({ title: 'Marked conversation as unread' });
+      batchActionEmails(targetIds, 'unread');
+      setSelectedEmailId(null);
+      toast({
+        title: 'Marked conversation as unread',
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              batchActionEmails(targetIds, 'read');
+              toast({ title: 'Action undone' });
+            }}
+            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          >
+            Undo
+          </button>
+        ),
+      });
     }
   };
 
@@ -1691,6 +1779,84 @@ export function JmapWebmailClient({
             onClick={() => {
               batchActionEmails(ids, 'inbox');
               toast({ title: 'Moved back to inbox' });
+            }}
+            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          >
+            Undo
+          </button>
+        ),
+      });
+    } else if (action === 'read' || action === 'unread') {
+      const selectedThreadIds = new Set(
+        ids
+          .map((id) => activeMailboxEmails.find((e) => e.id === id)?.threadId)
+          .filter((tid): tid is string => Boolean(tid))
+      );
+      const threadMsgIds = Array.from(
+        new Set([
+          ...ids,
+          ...activeMailboxEmails
+            .filter((e) => e.threadId && selectedThreadIds.has(e.threadId))
+            .map((e) => e.id),
+        ])
+      );
+      const undoTargetIds =
+        action === 'read'
+          ? activeMailboxEmails
+              .filter((e) => threadMsgIds.includes(e.id) && e.isUnread)
+              .map((e) => e.id)
+          : threadMsgIds;
+      batchActionEmails(threadMsgIds, action);
+      toast({
+        title:
+          action === 'read'
+            ? `Marked ${ids.length} conversation${ids.length === 1 ? '' : 's'} as read`
+            : `Marked ${ids.length} conversation${ids.length === 1 ? '' : 's'} as unread`,
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              batchActionEmails(
+                undoTargetIds.length > 0 ? undoTargetIds : threadMsgIds,
+                action === 'read' ? 'unread' : 'read'
+              );
+              toast({ title: 'Action undone' });
+            }}
+            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
+          >
+            Undo
+          </button>
+        ),
+      });
+    } else if (action === 'star' || action === 'unstar') {
+      const selectedThreadIds = new Set(
+        ids
+          .map((id) => activeMailboxEmails.find((e) => e.id === id)?.threadId)
+          .filter((tid): tid is string => Boolean(tid))
+      );
+      const targetIds =
+        action === 'unstar'
+          ? Array.from(
+              new Set([
+                ...ids,
+                ...activeMailboxEmails
+                  .filter((e) => e.isFlagged && e.threadId && selectedThreadIds.has(e.threadId))
+                  .map((e) => e.id),
+              ])
+            )
+          : ids;
+      batchActionEmails(targetIds, action);
+      toast({
+        title:
+          action === 'star'
+            ? `Starred ${ids.length} conversation${ids.length === 1 ? '' : 's'}`
+            : `Removed star from ${ids.length} conversation${ids.length === 1 ? '' : 's'}`,
+        action: (
+          <button
+            type="button"
+            onClick={() => {
+              batchActionEmails(targetIds, action === 'star' ? 'unstar' : 'star');
+              toast({ title: 'Action undone' });
             }}
             className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
           >
@@ -3095,8 +3261,8 @@ export function JmapWebmailClient({
               </button>
               <button
                 type="button"
-                onClick={() => goToPage(safePage + 1)}
-                disabled={safePage >= totalPages}
+                onClick={() => void goToPage(safePage + 1)}
+                disabled={(safePage >= totalPages && !hasMoreEmails) || isLoadingMore}
                 className="h-6 w-6 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-slate-700 transition-colors shadow-2xs"
                 title="Older (Next page)"
                 aria-label="Next page"
@@ -3614,18 +3780,18 @@ export function JmapWebmailClient({
                       />
                     </button>
 
-                    {/* Mark Unread */}
+                    {/* Mark Read / Unread */}
                     <button
                       type="button"
-                      onClick={() => {
-                        toggleEmailRead(selectedEmail.id, false);
-                        setSelectedEmailId(null);
-                        toast({ title: 'Marked as unread' });
-                      }}
+                      onClick={handleThreadReadToggle}
                       className="p-1.5 rounded-lg text-slate-600 hover:text-slate-950 hover:bg-slate-100 transition-colors"
-                      title="Mark as unread"
+                      title={isThreadUnread ? 'Mark as read' : 'Mark as unread'}
                     >
-                      <Mail className="w-4 h-4" />
+                      {isThreadUnread ? (
+                        <MailOpen className="w-4 h-4" />
+                      ) : (
+                        <Mail className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -4470,6 +4636,17 @@ export function JmapWebmailClient({
                                     >
                                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                                       <span>Show security details</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        toggleEmailRead(threadMsg.id, false);
+                                        setSelectedEmailId(null);
+                                        toast({ title: "Marked unread from here" });
+                                      }}
+                                      className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                                    >
+                                      <Mail className="w-3.5 h-3.5 text-slate-500" />
+                                      <span>Mark unread from here</span>
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                       onClick={() => downloadMessageAsEml(threadMsg)}
