@@ -229,7 +229,7 @@ export async function PUT(req: NextRequest) {
 
     if (body.settings && typeof body.settings === 'object') {
       const s = body.settings;
-      if (typeof s.pageSize === 'number' && [25, 50, 100].includes(s.pageSize)) {
+      if (typeof s.pageSize === 'number' && [15, 25, 50, 100].includes(s.pageSize)) {
         state.settings.pageSize = s.pageSize;
       }
       if (typeof s.undoSendSeconds === 'number' && [0, 5, 10, 20, 30].includes(s.undoSendSeconds)) {
