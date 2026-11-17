@@ -2257,8 +2257,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             }
           : null,
         subject: input.subject || '(No Subject)',
-        snippet: input.bodyText.slice(0, 140),
-        bodyText: input.bodyText,
+        snippet: cleanBodyText.slice(0, 140),
+        bodyText: fullPlainText,
         bodyHtml: composedBodyHtml,
         receivedAt: new Date().toISOString(),
         isUnread: false,
@@ -2268,6 +2268,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         sizeBytes: 18400 + (input.attachments || []).reduce((s, a) => s + a.size, 0),
         headers: {
           messageId: `<${Date.now()}.${selectedIdentity.email}>`,
+          ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
+          ...(input.references?.length ? { references: input.references } : {}),
           sesConfigurationSet: relayResult.sesConfigurationSet,
           dkimResult: 'PASS',
           spfResult: 'PASS',
