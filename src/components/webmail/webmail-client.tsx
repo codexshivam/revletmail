@@ -162,6 +162,7 @@ export function JmapWebmailClient({
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'mfa'>('general');
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -863,7 +864,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, settingsVersion, userSettings?.conversationView, userSettings?.blockedSenders, currentUser?.email, activeMailbox?.primary_email]);
 
   // Keep selected email in sync
   const selectedEmail: JmapEmail | null = useMemo(() => {
@@ -1148,39 +1149,17 @@ export function JmapWebmailClient({
   };
 
   const [pageSize, setPageSize] = useState<number>(() => {
+    if (userSettings?.pageSize) return userSettings.pageSize;
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('revlet_setting_pagesize');
-      if (saved) return parseInt(saved, 10) || 25;
+      if (saved) return parseInt(saved, 10) || 50;
     }
-    return 25;
+    return 50;
   });
 
-  const [defaultReplyPref, setDefaultReplyPref] = useState<'reply' | 'reply_all'>('reply');
-
-  useEffect(() => {
-    const handleSettingsUpdated = () => {
-      if (typeof window !== 'undefined') {
-        const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
-        if (savedPageSize) setPageSize(parseInt(savedPageSize, 10) || 25);
-
-        const savedReply = localStorage.getItem('revlet_setting_default_reply');
-        if (savedReply === 'reply' || savedReply === 'reply_all') {
-          setDefaultReplyPref(savedReply);
-        }
-      }
-      setSettingsVersion((v) => v + 1);
-    };
-
-    if (typeof window !== 'undefined') {
-      const savedReply = localStorage.getItem('revlet_setting_default_reply');
-      if (savedReply === 'reply' || savedReply === 'reply_all') {
-        setDefaultReplyPref(savedReply);
-      }
-    }
-
-    window.addEventListener('revlet_settings_updated', handleSettingsUpdated);
-    return () => window.removeEventListener('revlet_settings_updated', handleSettingsUpdated);
-  }, []);
+  const [defaultReplyPref, setDefaultReplyPref] = useState<'reply' | 'reply_all'>(
+    () => userSettings?.defaultReplyMode || 'reply'
+  );
 
   // Re-read page size & preferences whenever userSettings hydrates or settings modal updates
   useEffect(() => {
@@ -1193,24 +1172,34 @@ export function JmapWebmailClient({
   }, [userSettings?.pageSize, userSettings?.defaultReplyMode]);
 
   useEffect(() => {
-    const syncFromStorage = () => {
-      if (typeof window === 'undefined') return;
-      const saved = localStorage.getItem('revlet_setting_pagesize');
-      if (saved) setPageSize(parseInt(saved, 10) || 50);
-      const savedReply = localStorage.getItem('revlet_setting_default_reply');
-      if (savedReply === 'reply' || savedReply === 'reply_all') {
-        setDefaultReplyPref(savedReply);
+    const syncFromSettings = () => {
+      if (typeof window !== 'undefined') {
+        const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
+        if (savedPageSize) setPageSize(parseInt(savedPageSize, 10) || 50);
+
+        const savedReply = localStorage.getItem('revlet_setting_default_reply');
+        if (savedReply === 'reply' || savedReply === 'reply_all') {
+          setDefaultReplyPref(savedReply);
+        }
       }
       setSettingsVersion((v) => v + 1);
     };
-    if (!isSettingsModalOpen) {
-      syncFromStorage();
-    }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('revlet_settings_updated', syncFromStorage);
-      return () => window.removeEventListener('revlet_settings_updated', syncFromStorage);
-    }
-  }, [isSettingsModalOpen]);
+
+    const handleOpenSettingsTab = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'mfa'].includes(detail)) {
+        setSettingsInitialTab(detail as 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'mfa');
+      }
+      setIsSettingsModalOpen(true);
+    };
+
+    window.addEventListener('revlet_settings_updated', syncFromSettings);
+    window.addEventListener('revlet_open_settings_tab', handleOpenSettingsTab);
+    return () => {
+      window.removeEventListener('revlet_settings_updated', syncFromSettings);
+      window.removeEventListener('revlet_open_settings_tab', handleOpenSettingsTab);
+    };
+  }, []);
 
   const [currentPage, setCurrentPage] = useState(1);
   const listScrollRef = React.useRef<HTMLDivElement>(null);
@@ -5036,7 +5025,11 @@ export function JmapWebmailClient({
       {/* Google Mail-Style Comprehensive Settings Modal */}
       <GmailSettingsModal
         isOpen={isSettingsModalOpen}
-        onClose={() => setIsSettingsModalOpen(false)}
+        initialTab={settingsInitialTab}
+        onClose={() => {
+          setIsSettingsModalOpen(false);
+          setSettingsInitialTab('general');
+        }}
         onOpenRules={() => setIsRulesModalOpen(true)}
       />
 
