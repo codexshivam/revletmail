@@ -43,6 +43,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (newPassword.length > 128) {
+      return NextResponse.json(
+        { ok: false, error: 'New password must not exceed 128 characters.' },
+        { status: 400 }
+      );
+    }
+
+    if (!/[A-Za-z]/.test(newPassword) || !/[\d\W_]/.test(newPassword)) {
+      return NextResponse.json(
+        { ok: false, error: 'New password must include at least one letter and one number or symbol.' },
+        { status: 400 }
+      );
+    }
+
+    if (newPassword === currentPassword) {
+      return NextResponse.json(
+        { ok: false, error: 'New password must be different from your current password.' },
+        { status: 400 }
+      );
+    }
+
     const controlPlaneUrl = (
       process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
     ).replace(/\/$/, '');
