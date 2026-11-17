@@ -28,7 +28,7 @@ export interface PersistedUserState {
 
 const DEFAULT_SETTINGS: MailSettings = {
   pageSize: 50,
-  undoSendSeconds: 10,
+  undoSendSeconds: 5,
   defaultReplyMode: 'reply',
   keyboardShortcuts: true,
   conversationView: true,
