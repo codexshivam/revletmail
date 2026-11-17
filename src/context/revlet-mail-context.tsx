@@ -952,17 +952,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     };
   }, [currentUser, fetchLiveEmails, syncAuthAndDirectory]);
 
-  // Initial authentication & directory load from /api/auth/me
+  // Initial authentication & directory load from /api/auth/me (parallelized with email fetch)
   useEffect(() => {
     async function loadInitialSession() {
+      const emailsPromise = fetchLiveEmails();
       try {
         await syncAuthAndDirectory();
-        await fetchLiveEmails();
       } finally {
         setIsAuthLoading(false);
       }
+      await emailsPromise;
     }
-    loadInitialSession();
+    void loadInitialSession();
   }, [syncAuthAndDirectory, fetchLiveEmails]);
 
   const logout = useCallback(async () => {
@@ -2647,12 +2648,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const openSmartReply = useCallback(
     (email: JmapEmail, mode?: 'reply' | 'reply_all') => {
       // PRD 5.2.3: Smart Reply-From Matching!
-      // When replying to an email sent to an alias (e.g. admissions@apex.edu.np),
-      // automatically pre-select that alias's JMAP Identity as "From" instead of primary_email.
+      // When replying to an email sent to an alias or send-as shared mailbox,
+      // automatically pre-select that identity as "From" instead of primary_email.
       const matchedIdentity = StalwartAdminService.matchReplyFromIdentity(
         sortedJmapIdentities,
         email.deliveredTo,
-        email.to
+        [...(email.to || []), ...(email.cc || [])]
       );
 
       const cleanSubj = (email.subject || '(No Subject)').trim();
@@ -2720,7 +2721,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const matchedIdentity = StalwartAdminService.matchReplyFromIdentity(
         sortedJmapIdentities,
         email.deliveredTo,
-        email.to
+        [...(email.to || []), ...(email.cc || [])]
       );
 
       const cleanSubj = (email.subject || '(No Subject)').trim();
