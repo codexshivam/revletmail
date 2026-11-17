@@ -159,6 +159,9 @@ export function JmapWebmailClient({
   const [dragOverFolder, setDragOverFolder] = useState<JmapFolderRole | null>(null);
   const [selectedAliasFilter, setSelectedAliasFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [isSearchingServer, setIsSearchingServer] = useState(false);
+  const searchContainerRef = React.useRef<HTMLDivElement>(null);
   const lastServerSearchRef = React.useRef('');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
@@ -173,14 +176,29 @@ export function JmapWebmailClient({
     const trimmed = searchQuery.trim();
     if (!trimmed && !lastServerSearchRef.current) return;
 
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
       if (trimmed === lastServerSearchRef.current) return;
       lastServerSearchRef.current = trimmed;
-      serverSearchEmails(trimmed);
-    }, 350);
+      setIsSearchingServer(true);
+      try {
+        await serverSearchEmails(trimmed);
+      } finally {
+        setIsSearchingServer(false);
+      }
+    }, 320);
 
     return () => clearTimeout(timer);
   }, [searchQuery, serverSearchEmails]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
+        setIsSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   // Profile modal password update state
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -631,6 +649,33 @@ export function JmapWebmailClient({
     return value.replace(/"/g, '');
   };
 
+  const searchHighlightTerms = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [] as string[];
+    const opPrefixes = ['in:', 'from:', 'to:', 'cc:', 'bcc:', 'subject:', 'filename:', 'after:', 'before:', 'size:', 'has:', 'is:', '-'];
+    return tokenizeSearchQuery(q)
+      .filter((t) => !opPrefixes.some((p) => t.startsWith(p)))
+      .map((t) => stripQuotes(t).trim())
+      .filter((t) => t.length >= 2);
+  }, [searchQuery]);
+
+  const highlightSearchText = (text: string): React.ReactNode => {
+    if (!text || searchHighlightTerms.length === 0) return text;
+    const escaped = searchHighlightTerms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+    const parts = text.split(regex);
+    if (parts.length <= 1) return text;
+    return parts.map((part, idx) =>
+      regex.test(part) ? (
+        <mark key={idx} className="bg-amber-200/80 text-slate-950 rounded-xs px-0.5 font-semibold">
+          {part}
+        </mark>
+      ) : (
+        part
+      )
+    );
+  };
+
   const searchableTextById = useMemo(() => {
     const map = new Map<string, string>();
     for (const email of activeMailboxEmails) {
@@ -754,13 +799,17 @@ export function JmapWebmailClient({
         if (activeFolder === 'inbox' && !searchScope) return false;
       }
 
-      // Folder / Starred / Search Scope filter
-      if (searchScope === 'all') {
+      // Folder / Starred / Search Scope filter (Gmail-style: search spans All Mail by default)
+      if (searchScope === 'anywhere') {
+        // Include all folders including Trash and Spam
+      } else if (searchScope === 'all') {
         if (email.folder === 'trash' || email.folder === 'spam') return false;
       } else if (searchScope === 'starred') {
         if (!email.isFlagged || email.folder === 'trash' || email.folder === 'spam') return false;
       } else if (searchScope) {
         if (email.folder !== searchScope) return false;
+      } else if (q) {
+        if (email.folder === 'trash' || email.folder === 'spam') return false;
       } else if (activeFolder === 'starred') {
         if (!email.isFlagged || email.folder === 'trash' || email.folder === 'spam') return false;
       } else if (
@@ -808,17 +857,54 @@ export function JmapWebmailClient({
           }
         } else if (token.startsWith('to:')) {
           const val = stripQuotes(token.slice(3));
+          const targetVal =
+            val === 'me'
+              ? (currentUser?.email || activeMailbox?.primary_email || '').toLowerCase()
+              : val;
           const inTo = (email.to || []).some(
-            (t) => t.email.toLowerCase().includes(val) || (t.name || '').toLowerCase().includes(val)
+            (t) => t.email.toLowerCase().includes(targetVal) || (t.name || '').toLowerCase().includes(targetVal)
           );
+          const inCc = (email.cc || []).some(
+            (c) => c.email.toLowerCase().includes(targetVal) || (c.name || '').toLowerCase().includes(targetVal)
+          );
+          const inDeliv = email.deliveredTo.toLowerCase().includes(targetVal);
+          if (targetVal && !inTo && !inCc && !inDeliv) return false;
+        } else if (token.startsWith('cc:')) {
+          const val = stripQuotes(token.slice(3));
           const inCc = (email.cc || []).some(
             (c) => c.email.toLowerCase().includes(val) || (c.name || '').toLowerCase().includes(val)
           );
-          const inDeliv = email.deliveredTo.toLowerCase().includes(val);
-          if (val && !inTo && !inCc && !inDeliv) return false;
+          if (val && !inCc) return false;
+        } else if (token.startsWith('bcc:')) {
+          const val = stripQuotes(token.slice(4));
+          const inBcc = (email.bcc || []).some(
+            (b) => b.email.toLowerCase().includes(val) || (b.name || '').toLowerCase().includes(val)
+          );
+          if (val && !inBcc) return false;
+        } else if (token.startsWith('filename:')) {
+          const val = stripQuotes(token.slice(9));
+          const hasFile = (email.attachments || []).some((a) =>
+            (a.name || '').toLowerCase().includes(val)
+          );
+          if (val && !hasFile) return false;
         } else if (token.startsWith('subject:')) {
           const val = stripQuotes(token.slice(8));
           if (val && !email.subject.toLowerCase().includes(val)) return false;
+        } else if (token.startsWith('-from:')) {
+          const val = stripQuotes(token.slice(6));
+          if (val && (email.from.email.toLowerCase().includes(val) || email.from.name.toLowerCase().includes(val))) return false;
+        } else if (token.startsWith('-to:')) {
+          const val = stripQuotes(token.slice(4));
+          if (val && (email.to || []).some((t) => t.email.toLowerCase().includes(val) || (t.name || '').toLowerCase().includes(val))) return false;
+        } else if (token.startsWith('-subject:')) {
+          const val = stripQuotes(token.slice(9));
+          if (val && email.subject.toLowerCase().includes(val)) return false;
+        } else if (token === '-has:attachment') {
+          if (email.hasAttachment || (email.attachments && email.attachments.length > 0)) return false;
+        } else if (token === '-is:unread') {
+          if (email.isUnread) return false;
+        } else if (token === '-is:starred') {
+          if (email.isFlagged) return false;
         } else if (token.startsWith('-')) {
           const excludeVal = stripQuotes(token.slice(1));
           if (excludeVal && fullText.includes(excludeVal)) {
@@ -2784,20 +2870,31 @@ export function JmapWebmailClient({
           </div>
 
           {/* Search Bar */}
-          <div className="relative flex-1 min-w-0 max-w-2xl">
+          <div ref={searchContainerRef} className="relative flex-1 min-w-0 max-w-2xl">
             <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              {isSearchingServer ? (
+                <Loader2 className="w-4 h-4 text-zinc-700 animate-spin absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              ) : (
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              )}
               <input
                 id="webmail-search-input"
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onFocus={() => setIsSearchFocused(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsSearchFocused(true);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     setIsSearchFilterOpen(false);
+                    setIsSearchFocused(false);
+                  } else if (e.key === 'Escape') {
+                    setIsSearchFocused(false);
                   }
                 }}
-                placeholder="Search mail..."
+                placeholder="Search all mail (e.g. from:alice has:attachment)..."
                 className="w-full h-9 sm:h-10 pl-9 sm:pl-10 pr-20 sm:pr-24 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
               />
               <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -2834,6 +2931,77 @@ export function JmapWebmailClient({
                 </button>
               </div>
             </div>
+
+            {/* Gmail-Style Instant Search Suggestions & Operator Chips */}
+            {isSearchFocused && !isSearchFilterOpen && (
+              <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden">
+                <div className="px-3 py-2 border-b border-slate-100 flex flex-wrap items-center gap-1.5 bg-slate-50/70">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mr-1">
+                    Filters:
+                  </span>
+                  {['has:attachment', 'is:unread', 'is:starred', 'from:me', 'in:sent', 'in:anywhere'].map((op) => {
+                    const active = searchQuery.toLowerCase().includes(op);
+                    return (
+                      <button
+                        key={op}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setSearchQuery((prev) => {
+                            const next = active
+                              ? prev.replace(new RegExp(`\\b${op.replace(':', '\\:')}\\b`, 'gi'), '').replace(/\s+/g, ' ').trim()
+                              : `${prev.trim()} ${op}`.trim();
+                            return next;
+                          });
+                        }}
+                        className={cn(
+                          'px-2 py-0.5 rounded-full text-[11px] font-mono border transition-colors',
+                          active
+                            ? 'bg-zinc-900 text-white border-zinc-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        )}
+                      >
+                        {op}
+                      </button>
+                    );
+                  })}
+                </div>
+                {searchQuery.trim() && (
+                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                    {filteredEmails.length === 0 ? (
+                      <div className="px-4 py-4 text-xs text-slate-500 text-center">
+                        {isSearchingServer ? 'Searching mail server...' : `No messages matching "${searchQuery.trim()}"`}
+                      </div>
+                    ) : (
+                      filteredEmails.slice(0, 5).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setSelectedEmailId(item.id);
+                            setIsSearchFocused(false);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between gap-3 transition-colors"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {highlightSearchText(item.subject || '(No Subject)')}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {item.from?.name || item.from?.email} · {item.snippet}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                            {item.folder}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Gmail-Style Advanced Search Filter Dropdown Menu (Exact Parity with Google Mail) */}
             {isSearchFilterOpen && (
@@ -3627,14 +3795,14 @@ export function JmapWebmailClient({
                                 <span>Re:</span>
                               </span>
                             )}
-                            <span className="truncate">{email.subject || '(No Subject)'}</span>
+                            <span className="truncate">{highlightSearchText(email.subject || '(No Subject)')}</span>
                           </div>
                         );
                       })()}
 
                       {/* Snippet: Darker slate grey, increased weight for superior contrast */}
                       <p className="text-xs text-slate-600 font-medium truncate leading-relaxed">
-                        {email.snippet}
+                        {highlightSearchText(email.snippet || '')}
                       </p>
 
                       {/* Snoozed Until Indicator */}
