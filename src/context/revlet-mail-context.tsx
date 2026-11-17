@@ -571,16 +571,21 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       userSettingsRef.current = next;
       setUserSettings(next);
 
-      if (currentUser?.email) {
+      if (typeof window !== 'undefined') {
         try {
-          localStorage.setItem(
-            `revletmail_user_settings_${currentUser.email.toLowerCase()}`,
-            JSON.stringify(next)
-          );
-          localStorage.setItem(
-            'revlet_trusted_senders',
-            JSON.stringify(next.trustedSenders || [])
-          );
+          if (currentUser?.email) {
+            localStorage.setItem(
+              `revletmail_user_settings_${currentUser.email.toLowerCase()}`,
+              JSON.stringify(next)
+            );
+          }
+          localStorage.setItem('revlet_setting_pagesize', String(next.pageSize || 50));
+          localStorage.setItem('revlet_setting_undosend', String(next.undoSendSeconds ?? 5));
+          localStorage.setItem('revlet_setting_default_reply', next.defaultReplyMode || 'reply');
+          localStorage.setItem('revlet_setting_shortcuts', String(next.keyboardShortcuts !== false));
+          localStorage.setItem('revlet_blocked_senders', JSON.stringify(next.blockedSenders || []));
+          localStorage.setItem('revlet_trusted_senders', JSON.stringify(next.trustedSenders || []));
+          window.dispatchEvent(new Event('revlet_settings_updated'));
         } catch {}
       }
 
