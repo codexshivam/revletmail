@@ -20,49 +20,10 @@ export function RuntimeScriptGuard() {
         );
         // eslint-disable-next-line no-console
         console.warn(
-          'Running or pasting scripts in the browser console is disabled and can compromise your mailbox.',
+          'Running or pasting scripts in the browser console is dangerous and can compromise your mailbox.',
         );
       } catch {
         // Ignore console lockouts
-      }
-
-      try {
-        Object.defineProperty(window, 'eval', {
-          value: () => {
-            throw new Error('eval() is disabled by RevletMail security policy.');
-          },
-          writable: false,
-          configurable: false,
-        });
-        Object.defineProperty(window, 'Function', {
-          value: () => {
-            throw new Error(
-              'Function() constructor is disabled by RevletMail security policy.',
-            );
-          },
-          writable: false,
-          configurable: false,
-        });
-        const nativeSetTimeout = window.setTimeout.bind(window);
-        window.setTimeout = ((handler: TimerHandler, ...args: unknown[]) => {
-          if (typeof handler === 'string') {
-            throw new Error(
-              'String-based setTimeout() is disabled by RevletMail security policy.',
-            );
-          }
-          return nativeSetTimeout(handler, ...(args as [number?]));
-        }) as typeof window.setTimeout;
-        const nativeSetInterval = window.setInterval.bind(window);
-        window.setInterval = ((handler: TimerHandler, ...args: unknown[]) => {
-          if (typeof handler === 'string') {
-            throw new Error(
-              'String-based setInterval() is disabled by RevletMail security policy.',
-            );
-          }
-          return nativeSetInterval(handler, ...(args as [number?]));
-        }) as typeof window.setInterval;
-      } catch {
-        // Already non-configurable
       }
     }
 
