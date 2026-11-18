@@ -30,6 +30,7 @@ const PUBLIC_PATHS = [
   '/api/auth/me',
   '/api/auth/mfa',
   '/api/webhooks',
+  '/api/cron',
   '/api/health',
 ];
 
