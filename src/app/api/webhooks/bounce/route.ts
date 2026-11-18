@@ -1,6 +1,28 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { AwsSesDnsService } from '@/services/mail-dns-service';
 import { INITIAL_ORGANIZATIONS } from '@/lib/seed-data';
+
+function verifyWebhookSecret(req: NextRequest): boolean {
+  const expected = (
+    process.env.BOUNCE_WEBHOOK_SECRET ||
+    process.env.REVLET_MAIL_INTERNAL_SECRET ||
+    ''
+  ).trim();
+  if (!expected) return false;
+  const authHeader = req.headers.get('authorization') || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const provided = (
+    match?.[1] ||
+    req.headers.get('x-webhook-secret') ||
+    ''
+  ).trim();
+  if (!provided) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 /**
  * POST /api/webhooks/ses-sns
@@ -9,6 +31,12 @@ import { INITIAL_ORGANIZATIONS } from '@/lib/seed-data';
  * (`status = 'OUTBOUND_PAUSED'`) if `ses_bounce_rate > 5.0%`.
  */
 export async function POST(req: NextRequest) {
+  if (!verifyWebhookSecret(req)) {
+    return NextResponse.json(
+      { ok: false, error: 'Unauthorized webhook caller.' },
+      { status: 401 },
+    );
+  }
   try {
     const payload = await req.json();
     const orgId = payload.org_id || 'org-apex-01';

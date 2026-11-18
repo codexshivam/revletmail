@@ -140,6 +140,37 @@ export async function middleware(request: NextRequest) {
     }
   }
 
+  // 2.5. CSRF Origin check on state-changing browser API requests
+  const isStateChanging =
+    request.method !== 'GET' &&
+    request.method !== 'HEAD' &&
+    request.method !== 'OPTIONS';
+  if (
+    isStateChanging &&
+    pathname.startsWith('/api/') &&
+    !pathname.startsWith('/api/webhooks') &&
+    !pathname.startsWith('/api/cron')
+  ) {
+    const origin = request.headers.get('origin');
+    if (origin) {
+      try {
+        const originHost = new URL(origin).host.toLowerCase();
+        const requestHost = request.nextUrl.host.toLowerCase();
+        if (originHost !== requestHost) {
+          return NextResponse.json(
+            { ok: false, error: 'Forbidden: Cross-origin state-changing request.' },
+            { status: 403 },
+          );
+        }
+      } catch {
+        return NextResponse.json(
+          { ok: false, error: 'Forbidden: Invalid Origin header.' },
+          { status: 403 },
+        );
+      }
+    }
+  }
+
   const sessionCookie = request.cookies.get('revlet_mail_session')?.value;
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 

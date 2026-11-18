@@ -7,12 +7,35 @@ import {
   MailUserSession,
 } from '@/lib/session';
 import { emitSiemAuditEvent } from '@/lib/governance-engine';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export async function POST(req: NextRequest) {
   try {
+    const clientIp =
+      req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      req.headers.get('x-real-ip') ||
+      'unknown';
+    const ipLimit = checkRateLimit(`login:ip:${clientIp}`, 15, 15 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Too many sign-in attempts. Please wait and try again.' },
+        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } },
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+
+    if (email) {
+      const acctLimit = checkRateLimit(`login:acct:${email}`, 8, 15 * 60 * 1000);
+      if (!acctLimit.allowed) {
+        return NextResponse.json(
+          { ok: false, error: 'Too many sign-in attempts for this account. Try again later.' },
+          { status: 429, headers: { 'Retry-After': String(acctLimit.retryAfterSec) } },
+        );
+      }
+    }
 
     if (!email || !email.includes('@') || !password) {
       return NextResponse.json(

@@ -2,7 +2,8 @@
 # ==============================================================================
 # REVLET MAIL — STALWART MAIL SERVER CLOUD-INIT BOOTSTRAP (UBUNTU 24.04 LTS)
 # Target Hostname: mx.revlet.me
-# Engine: Stalwart Mail Server (JMAP + SMTP + RocksDB + Cloudflare R2 + AWS SES)
+# Engine: Stalwart Mail Server (JMAP + SMTP + RocksDB + AWS SES v2)
+# Region: ap-south-1 (Mumbai)
 # ==============================================================================
 set -euo pipefail
 
@@ -22,19 +23,16 @@ if ! command -v docker >/dev/null 2>&1; then
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
   chmod a+r /etc/apt/keyrings/docker.gpg
-  echo \
-    "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
-    $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
-    tee /etc/apt/sources.list.d/docker.list > /dev/null
+  echo     "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu     $(. /etc/os-release && echo "$VERSION_CODENAME") stable" |     tee /etc/apt/sources.list.d/docker.list > /dev/null
   apt-get update -y
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
   systemctl enable --now docker
 fi
 
-# 3. Prepare Stalwart directories on local NVMe SSD
-mkdir -p /opt/stalwart/etc /opt/stalwart/data/index /opt/stalwart/logs
+# 3. Prepare Stalwart directories
+mkdir -p /opt/stalwart/etc /opt/stalwart/data /opt/stalwart/logs
 
-# 4. Write Stalwart configuration template
+# 4. Write Stalwart configuration with SES ap-south-1 outbound relay & admin fallback
 cat <<'EOF' > /opt/stalwart/etc/config.toml
 [server]
 hostname = "mx.revlet.me"
@@ -58,7 +56,7 @@ protocol = "http"
 
 [store."rocksdb"]
 type = "rocksdb"
-path = "/opt/stalwart/data/index"
+path = "/opt/stalwart-mail/index"
 compression = "lz4"
 
 [storage]
@@ -81,7 +79,26 @@ default = true
 directory = "https://acme-v02.api.letsencrypt.org/directory"
 contact = ["postmaster@revlet.me"]
 challenge = "http-01"
+
+[authentication.fallback-admin]
+user = "admin"
+secret = "8fWSeq9XjleYWnco"
+
+[queue.outbound]
+next-hop = "aws_ses_v2"
+
+[remote."aws_ses_v2"]
+address = "email-smtp.ap-south-1.amazonaws.com"
+port = 465
+protocol = "smtp"
+tls.implicit = true
+auth.username = "AKIAQ5E5KKRVSQKVVZGS"
+auth.secret = "BOUm7GFDcawyKADLwIU0XuvV5KJDHtnLUi5QN4bcLwLF"
 EOF
+
+# Copy config to /opt/stalwart/data/etc/config.toml for container pickup
+mkdir -p /opt/stalwart/data/etc
+cp /opt/stalwart/etc/config.toml /opt/stalwart/data/etc/config.toml
 
 # 5. Create Docker Compose stack for Stalwart Mail Server
 cat <<'EOF' > /opt/stalwart/docker-compose.yml
@@ -107,7 +124,7 @@ EOF
 cd /opt/stalwart
 docker compose up -d
 
-# 6. Configure UFW host firewall (port 8080 intentionally omitted; access via TLS 443 or SSH tunnel)
+# 6. Configure UFW host firewall
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow 22/tcp

@@ -3,6 +3,7 @@ import { Inter, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import { RevletMailProvider } from '@/context/revlet-mail-context';
 import { RevletMailTelemetryProvider } from '@/lib/firebase-telemetry';
+import { RuntimeScriptGuard } from '@/components/security/runtime-script-guard';
 import { Toaster } from '@/components/ui/toaster';
 import { JsonLd } from '@/components/seo/json-ld';
 import {
@@ -211,23 +212,14 @@ export default function RootLayout({
           Skip to main content
         </a>
         <RevletMailProvider>
+          <RuntimeScriptGuard />
           <RevletMailTelemetryProvider />
           <div id="main-content" tabIndex={-1} className="focus:outline-none">
             {children}
           </div>
           <Toaster />
         </RevletMailProvider>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
-                window.addEventListener('load', () => {
-                  navigator.serviceWorker.register('/sw.js').catch(() => {});
-                });
-              }
-            `,
-          }}
-        />
+        <script src="/sw-register.js" defer />
       </body>
     </html>
   );
