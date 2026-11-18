@@ -8,16 +8,30 @@ import {
 } from '@/lib/seed-data';
 
 function verifyCronSecret(req: NextRequest): boolean {
-  const expected = (process.env.CRON_SECRET || '').trim();
-  if (!expected) return false;
+  const allowedSecrets = [
+    (process.env.CRON_SECRET || '').trim(),
+    (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim(),
+  ].filter(Boolean);
+  if (allowedSecrets.length === 0) return false;
+
   const authHeader = req.headers.get('authorization') || '';
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   if (!match) return false;
+
   const provided = match[1].trim();
   const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+
+  for (const expected of allowedSecrets) {
+    try {
+      const b = Buffer.from(expected, 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        return true;
+      }
+    } catch {
+      // Continue checking next secret
+    }
+  }
+  return false;
 }
 
 /**
@@ -86,4 +100,8 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : 'Failed to execute 21-day purge worker';
     return NextResponse.json({ ok: false, error: message }, { status: 500 });
   }
+}
+
+export async function GET(req: NextRequest) {
+  return POST(req);
 }
