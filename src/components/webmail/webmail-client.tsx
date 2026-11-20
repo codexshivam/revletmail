@@ -3267,20 +3267,6 @@ export function JmapWebmailClient({
               <RefreshCw className={cn('w-4 h-4', isRefreshing && 'animate-spin text-slate-950')} />
             </button>
 
-            {/* Mobile/Tablet Quick Settings Button (mirrors web sidebar Settings) */}
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsInitialTab('general');
-                setIsSettingsModalOpen(true);
-              }}
-              className="lg:hidden h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-slate-50 transition-colors"
-              title="Settings"
-              aria-label="Open Settings"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-
             {/* User Name & Organization Name Chip: Profile Icon Name | Organization Name */}
             <button
               type="button"
