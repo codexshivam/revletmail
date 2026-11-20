@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import { sanitizeUserError } from '@/lib/sanitize-error';
+import { readCachedEmails, writeCachedEmails } from '@/lib/mail-cache-db';
 import {
   Domain,
   EmailAlias,
@@ -242,6 +243,8 @@ const RevletMailContext = createContext<RevletMailContextValue | null>(null);
 
 export function RevletMailProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<MailUserSession | null>(null);
+  const currentUserRef = React.useRef<MailUserSession | null>(currentUser);
+  currentUserRef.current = currentUser;
   const [isAuthLoading, setIsAuthLoading] = useState(true);
 
   const [organizations, setOrganizations] = useState<Organization[]>(INITIAL_ORGANIZATIONS);
@@ -412,10 +415,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         if (typeof data.total === 'number') setEmailTotal(data.total);
         setHasMoreEmails(Boolean(data.hasMore));
 
-        // Cache recent emails for offline read mode
-        try {
-          localStorage.setItem('revletmail_offline_emails_v1', JSON.stringify(mergedLive.slice(0, 100)));
-        } catch {}
+        // Cache recent emails asynchronously in IndexedDB for instant 0ms hydration & offline read mode
+        const cacheOwner = currentUserRef.current?.email;
+        if (cacheOwner) {
+          void writeCachedEmails(
+            cacheOwner,
+            mergedLive,
+            typeof data.total === 'number' ? data.total : mergedLive.length
+          );
+        }
 
         // Trigger Desktop Web Notification for newly arrived unread inbox mail when enabled
         if (
@@ -477,16 +485,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       }
     } catch (err) {
       console.warn('[RevletMailContext] Failed to fetch live emails:', err);
-      // Offline fallback from localStorage cache
-      try {
-        const cached = localStorage.getItem('revletmail_offline_emails_v1');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setEmails(parsed);
-          }
+      // Offline fallback from IndexedDB cache
+      const cacheOwner = currentUserRef.current?.email;
+      if (cacheOwner) {
+        const snapshot = await readCachedEmails<JmapEmail>(cacheOwner).catch(() => null);
+        if (snapshot && snapshot.emails.length > 0) {
+          setEmails(snapshot.emails);
+          setEmailTotal(snapshot.total);
         }
-      } catch {}
+      }
     } finally {
       isFetchingEmailsRef.current = false;
       setIsEmailsLoading(false);
@@ -752,9 +759,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     return () => window.removeEventListener('focus', handleFocus);
   }, [syncAuthAndDirectory]);
 
-  // Real-time SSE push via /api/mail/events + fallback sync
+  // Real-time SSE push via /api/mail/events + instant IndexedDB hydration + fallback sync
   useEffect(() => {
     if (!currentUser) return;
+    // Instant 0ms paint from IndexedDB while live JMAP sync runs in background
+    let cancelled = false;
+    void readCachedEmails<JmapEmail>(currentUser.email).then((snapshot) => {
+      if (!cancelled && snapshot && snapshot.emails.length > 0) {
+        setEmails((prev) => (prev.length === 0 ? snapshot.emails : prev));
+        setEmailTotal((prev) => (prev === 0 ? snapshot.total : prev));
+      }
+    });
     fetchLiveEmails();
 
     // Hydrate cached settings immediately, then load authoritative server-synced settings
