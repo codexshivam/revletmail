@@ -186,6 +186,8 @@ export function FloatingComposeModal() {
     fromIdentityId: composeState.fromIdentityId,
     attachments,
   });
+  const inFlightDraftPromiseRef = useRef<Promise<string | null> | null>(null);
+  const draftSaveAbortedRef = useRef(false);
 
   useEffect(() => {
     latestDraftRef.current = {
@@ -259,6 +261,7 @@ export function FloatingComposeModal() {
           editorRef.current.innerText = composeState.bodyText || '';
         }
       }
+      draftSaveAbortedRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composeState.isOpen, composeState.draftId, composeState.replyToMessageId]);
@@ -272,7 +275,7 @@ export function FloatingComposeModal() {
 
   const triggerSaveDraft = useCallback(
     async (isManual = false) => {
-      if (isSavingDraftRef.current) return;
+      if (isSavingDraftRef.current || draftSaveAbortedRef.current) return;
 
       const cur = latestDraftRef.current;
       const extraTo = extractEmailList(recipientInput);
@@ -318,40 +321,56 @@ export function FloatingComposeModal() {
 
       isSavingDraftRef.current = true;
       setDraftStatus('saving');
-      try {
-        const res = await saveDraft({
-          draftId: cur.draftId,
-          fromIdentityId: cur.fromIdentityId,
-          to: combinedTo,
-          cc: combinedCc,
-          bcc: combinedBcc,
-          subject: cur.subject,
-          bodyText: fullBody,
-          bodyHtml: cur.bodyHtml,
-          attachments: cur.attachments,
-        });
+      let savePromise: Promise<string | null> | null = null;
+      savePromise = (async () => {
+        try {
+          const res = await saveDraft({
+            draftId: cur.draftId,
+            fromIdentityId: cur.fromIdentityId,
+            to: combinedTo,
+            cc: combinedCc,
+            bcc: combinedBcc,
+            subject: cur.subject,
+            bodyText: fullBody,
+            bodyHtml: cur.bodyHtml,
+            attachments: cur.attachments,
+          });
 
-        if (res.ok && res.draftId) {
-          lastSavedSigRef.current = currentSig;
-          latestDraftRef.current.draftId = res.draftId;
-          updateComposeState({ draftId: res.draftId });
-          setDraftStatus('saved');
-          if (isManual) {
-            toast({ title: 'Draft saved' });
+          if (res.ok && res.draftId) {
+            lastSavedSigRef.current = currentSig;
+            latestDraftRef.current.draftId = res.draftId;
+            // If the user already clicked Send while this save was in-flight,
+            // don't re-populate composeState; return the new draftId so handleSend destroys it.
+            if (!draftSaveAbortedRef.current) {
+              updateComposeState({ draftId: res.draftId });
+              setDraftStatus('saved');
+              if (isManual) {
+                toast({ title: 'Draft saved' });
+              }
+            }
+            return res.draftId;
+          } else {
+            if (!draftSaveAbortedRef.current) {
+              setDraftStatus('idle');
+              if (isManual) {
+                toast({
+                  title: 'Could not save draft',
+                  description: 'Please try again.',
+                  variant: 'destructive',
+                });
+              }
+            }
+            return null;
           }
-        } else {
-          setDraftStatus('idle');
-          if (isManual) {
-            toast({
-              title: 'Could not save draft',
-              description: 'Please try again.',
-              variant: 'destructive',
-            });
+        } finally {
+          isSavingDraftRef.current = false;
+          if (inFlightDraftPromiseRef.current === savePromise) {
+            inFlightDraftPromiseRef.current = null;
           }
         }
-      } finally {
-        isSavingDraftRef.current = false;
-      }
+      })();
+      inFlightDraftPromiseRef.current = savePromise;
+      await savePromise;
     },
     [recipientInput, ccInput, bccInput, saveDraft, toast, quotedText, updateComposeState]
   );
@@ -929,6 +948,14 @@ export function FloatingComposeModal() {
     const extraBcc = extractEmailList(bccInput);
     const finalBcc = Array.from(new Set([...composeState.bcc, ...extraBcc]));
 
+    // Immediately cancel any pending auto-save debounce and suppress new draft saves
+    draftSaveAbortedRef.current = true;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const pendingDraftSave = inFlightDraftPromiseRef.current;
+
     const stashedIdentity = selectedIdentity;
     const stashedRawSubject = composeState.subject;
     const stashedSubject = composeState.subject.trim() || '(No Subject)';
@@ -947,9 +974,10 @@ export function FloatingComposeModal() {
     const stashedAutoMatchedAlias = composeState.autoMatchedAlias || null;
 
     const restoreStashedCompose = () => {
+      draftSaveAbortedRef.current = false;
       updateComposeState({
         isOpen: true,
-        draftId: stashedDraftId,
+        draftId: latestDraftRef.current.draftId || stashedDraftId,
         fromIdentityId: stashedIdentity.id,
         to: finalTo,
         cc: finalCc,
@@ -978,6 +1006,17 @@ export function FloatingComposeModal() {
     const dispatchMessage = async () => {
       setIsSending(true);
       try {
+        // Wait for any in-flight auto-save to finish so we destroy the final Stalwart draft ID
+        let resolvedInFlightDraftId: string | null = null;
+        if (pendingDraftSave) {
+          try {
+            resolvedInFlightDraftId = await pendingDraftSave;
+          } catch {
+            // Non-blocking
+          }
+        }
+        const finalDraftId = resolvedInFlightDraftId || stashedDraftId || undefined;
+
         const result = await sendOutboundEmail({
           fromIdentityId: stashedIdentity.id,
           to: finalTo,
@@ -991,7 +1030,7 @@ export function FloatingComposeModal() {
           references: stashedReferences,
           threadId: stashedThreadId,
           attachments: stashedAttachments,
-          draftId: stashedDraftId || undefined,
+          draftId: finalDraftId,
         });
 
         if (!result.ok) {
@@ -1002,6 +1041,10 @@ export function FloatingComposeModal() {
             variant: 'destructive',
           });
         } else {
+          // If JMAP created a new draft ID mid-flight while an older draft ID was also known, ensure both are gone
+          if (stashedDraftId && resolvedInFlightDraftId && stashedDraftId !== resolvedInFlightDraftId) {
+            void discardDraft(stashedDraftId).catch(() => {});
+          }
           toast({
             title: 'Message sent',
             description: `Delivered to ${finalTo.join(', ')}`,
