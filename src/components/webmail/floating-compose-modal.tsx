@@ -1198,7 +1198,7 @@ export function FloatingComposeModal() {
                   updateComposeState({ fromIdentityId: val, autoMatchedAlias: null })
                 }
               >
-                <SelectTrigger className="h-8 text-xs bg-white border-zinc-200 font-medium text-zinc-900 shadow-2xs">
+                <SelectTrigger className="h-8 w-full text-xs bg-white border-zinc-200 font-medium text-zinc-900 shadow-2xs overflow-hidden [&>span]:min-w-0 [&>span]:flex-1 [&>span]:overflow-hidden">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1208,15 +1208,15 @@ export function FloatingComposeModal() {
                       value={idItem.id}
                       className="text-xs group cursor-pointer focus:bg-zinc-950 focus:text-white data-[highlighted]:bg-zinc-950 data-[highlighted]:text-white"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-zinc-900 group-data-[highlighted]:!text-white group-focus:!text-white">
+                      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+                        <span className="font-medium text-zinc-900 whitespace-nowrap shrink-0 group-data-[highlighted]:!text-white group-focus:!text-white">
                           {idItem.name}
                         </span>
-                        <span className="font-mono text-zinc-500 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
+                        <span className="font-mono text-zinc-500 truncate min-w-0 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
                           &lt;{idItem.email}&gt;
                         </span>
                         {idItem.isPrimary && (
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
+                          <span className="hidden sm:inline-flex shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
                             Primary
                           </span>
                         )}
