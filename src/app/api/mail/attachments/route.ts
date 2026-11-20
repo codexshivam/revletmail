@@ -1,3 +1,4 @@
+import zlib from 'zlib';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
 import {
@@ -9,6 +10,77 @@ import {
 } from '@/lib/mail-server-client';
 
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
+const SERVER_COMPRESSION_ENABLED =
+  (process.env.REVLET_ATTACHMENT_COMPRESSION_ENABLED ?? 'true').toLowerCase() !== 'false';
+const SERVER_ZIP_MIN_BYTES = Math.max(
+  65536,
+  Number.parseInt(process.env.REVLET_FILE_ZIP_MIN_BYTES || '524288', 10) || 524288
+);
+const SERVER_COMPRESSIBLE_TEXT_EXT = new Set([
+  'csv', 'tsv', 'json', 'xml', 'log', 'txt', 'sql', 'html', 'htm', 'md', 'yaml', 'yml',
+]);
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Buf(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function packSingleFileZipServer(fileName: string, raw: Buffer): Buffer | null {
+  const deflated = zlib.deflateRawSync(raw, { level: zlib.constants.Z_BEST_COMPRESSION });
+  const nameBuf = Buffer.from(fileName, 'utf8');
+  const checksum = crc32Buf(raw);
+
+  const localHeader = Buffer.alloc(30 + nameBuf.length);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(20, 4);
+  localHeader.writeUInt16LE(0x0800, 6);
+  localHeader.writeUInt16LE(8, 8);
+  localHeader.writeUInt16LE(0, 10);
+  localHeader.writeUInt16LE(0x5421, 12);
+  localHeader.writeUInt32LE(checksum, 14);
+  localHeader.writeUInt32LE(deflated.length, 18);
+  localHeader.writeUInt32LE(raw.length, 22);
+  localHeader.writeUInt16LE(nameBuf.length, 26);
+  localHeader.writeUInt16LE(0, 28);
+  nameBuf.copy(localHeader, 30);
+
+  const centralHeader = Buffer.alloc(46 + nameBuf.length);
+  centralHeader.writeUInt32LE(0x02014b50, 0);
+  centralHeader.writeUInt16LE(20, 4);
+  centralHeader.writeUInt16LE(20, 6);
+  centralHeader.writeUInt16LE(0x0800, 8);
+  centralHeader.writeUInt16LE(8, 10);
+  centralHeader.writeUInt16LE(0, 12);
+  centralHeader.writeUInt16LE(0x5421, 14);
+  centralHeader.writeUInt32LE(checksum, 16);
+  centralHeader.writeUInt32LE(deflated.length, 20);
+  centralHeader.writeUInt32LE(raw.length, 24);
+  centralHeader.writeUInt16LE(nameBuf.length, 28);
+  centralHeader.writeUInt32LE(0, 42);
+  nameBuf.copy(centralHeader, 46);
+
+  const centralOffset = localHeader.length + deflated.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(centralHeader.length, 12);
+  eocd.writeUInt32LE(centralOffset, 16);
+
+  const zipBuf = Buffer.concat([localHeader, deflated, centralHeader, eocd]);
+  return zipBuf.length < raw.length * 0.65 ? zipBuf : null;
+}
 const SAFE_INLINE_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -61,8 +133,23 @@ export async function POST(req: NextRequest) {
       accountId,
     });
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const contentType = file.type || 'application/octet-stream';
+    let buffer: Buffer = Buffer.from(await file.arrayBuffer());
+    const originalSize = buffer.length;
+    let contentType = file.type || 'application/octet-stream';
+    let finalName = file.name || 'attachment';
+
+    // Server-side lossless ZIP compression fallback for large raw text/data uploads
+    if (SERVER_COMPRESSION_ENABLED && buffer.length >= SERVER_ZIP_MIN_BYTES) {
+      const ext = (finalName.split('.').pop() || '').toLowerCase();
+      if (SERVER_COMPRESSIBLE_TEXT_EXT.has(ext) || contentType.startsWith('text/')) {
+        const zipped = packSingleFileZipServer(finalName, buffer);
+        if (zipped) {
+          buffer = zipped;
+          contentType = 'application/zip';
+          finalName = `${finalName}.zip`;
+        }
+      }
+    }
 
     const res = await stalwartFetch(uploadUrl, {
       method: 'POST',
@@ -89,13 +176,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const storedSize = Number(data.size ?? buffer.length);
     return NextResponse.json({
       ok: true,
       attachment: {
         blobId: String(data.blobId),
-        name: file.name || 'attachment',
+        name: finalName,
         type: contentType,
-        size: Number(data.size ?? file.size),
+        size: storedSize,
+      },
+      compression: {
+        originalSize,
+        storedSize,
+        savedPercent:
+          originalSize > storedSize ? Math.round(((originalSize - storedSize) / originalSize) * 100) : 0,
       },
     });
   } catch (err: any) {

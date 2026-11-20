@@ -53,6 +53,10 @@ import {
   Type,
 } from 'lucide-react';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
+import {
+  formatBytesCompact,
+  optimizeAttachmentForUpload,
+} from '@/lib/attachment-compressor';
 import { JmapAttachment } from '@/types/schema';
 import { cn } from '@/lib/utils';
 
@@ -659,9 +663,16 @@ export function FloatingComposeModal() {
     if (!files || files.length === 0) return;
     setIsUploadingAttachment(true);
     const uploaded: JmapAttachment[] = [];
+    let totalSavedBytes = 0;
+    let totalOriginalBytes = 0;
     try {
       for (let i = 0; i < files.length; i++) {
-        const f = files[i];
+        const rawFile = files[i];
+        const optimized = await optimizeAttachmentForUpload(rawFile);
+        const f = optimized.file;
+        totalOriginalBytes += optimized.originalSize;
+        totalSavedBytes += optimized.savedBytes;
+
         const formData = new FormData();
         formData.append('file', f);
         const res = await fetch('/api/mail/attachments', {
@@ -681,9 +692,14 @@ export function FloatingComposeModal() {
       }
       if (uploaded.length > 0) {
         setAttachments((prev) => [...prev, ...uploaded]);
+        const savedPct =
+          totalOriginalBytes > 0 ? Math.round((totalSavedBytes / totalOriginalBytes) * 100) : 0;
         toast({
           title: 'Files attached',
-          description: `Uploaded ${uploaded.length} attachment(s).`,
+          description:
+            totalSavedBytes > 1024
+              ? `Uploaded ${uploaded.length} file(s) · Optimized — saved ${formatBytesCompact(totalSavedBytes)} (${savedPct}%).`
+              : `Uploaded ${uploaded.length} attachment(s).`,
         });
       }
     } finally {
@@ -744,10 +760,12 @@ export function FloatingComposeModal() {
 
   const handleInsertInlineImage = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const file = files[0];
-    if (!file.type.startsWith('image/')) return;
+    const rawFile = files[0];
+    if (!rawFile.type.startsWith('image/')) return;
     setIsUploadingAttachment(true);
     try {
+      const optimized = await optimizeAttachmentForUpload(rawFile);
+      const file = optimized.file;
       const formData = new FormData();
       formData.append('file', file);
       const res = await fetch('/api/mail/attachments', {
@@ -774,6 +792,12 @@ export function FloatingComposeModal() {
           updateComposeState({
             bodyHtml: sanitizeEmailHtml(el.innerHTML),
             bodyText: el.innerText || '',
+          });
+        }
+        if (optimized.wasCompressed && optimized.savedBytes > 1024) {
+          toast({
+            title: 'Inline image optimized',
+            description: `Saved ${formatBytesCompact(optimized.savedBytes)} (${optimized.savedPercent}%) with lossless visual quality.`,
           });
         }
       }
