@@ -30,6 +30,7 @@ import {
   Loader2,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   FileText,
   Edit3,
   Smartphone,
@@ -169,6 +170,7 @@ export function GmailSettingsModal({
   }, [isOpen]);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+  const [mobileView, setMobileView] = useState<'menu' | 'detail'>('menu');
 
   // General Settings State
   const [pageSize, setPageSize] = useState(String(userSettings?.pageSize || 50));
@@ -305,8 +307,10 @@ export function GmailSettingsModal({
   };
 
   useEffect(() => {
-    if (isOpen && initialTab) {
-      setActiveTab(initialTab);
+    if (isOpen) {
+      const targetTab = initialTab || 'general';
+      setActiveTab(targetTab);
+      setMobileView(initialTab && initialTab !== 'general' ? 'detail' : 'menu');
     }
   }, [isOpen, initialTab]);
 
@@ -322,8 +326,9 @@ export function GmailSettingsModal({
   useEffect(() => {
     void loadSnippets();
     const handleOpenTab = (e: any) => {
-      if (e.detail && ['general', 'accounts', 'snippets', 'password', 'filters'].includes(e.detail)) {
+      if (e.detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'mfa'].includes(e.detail)) {
         setActiveTab(e.detail as SettingsTab);
+        setMobileView('detail');
       }
     };
     window.addEventListener('revlet_open_settings_tab', handleOpenTab);
@@ -679,26 +684,83 @@ export function GmailSettingsModal({
     toast({ title: `Unblocked ${email}` });
   };
 
+  const settingsSections: Array<{
+    id: SettingsTab;
+    label: string;
+    description: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: 'general',
+      label: 'General',
+      description: 'Page size, undo send, reply mode & notifications',
+      icon: Sliders,
+    },
+    {
+      id: 'accounts',
+      label: 'Signatures & Accounts',
+      description: 'Email signatures, identities & out-of-office',
+      icon: User,
+    },
+    {
+      id: 'snippets',
+      label: 'Snippets & Templates',
+      description: 'Reusable canned responses and templates',
+      icon: FileText,
+    },
+    {
+      id: 'filters',
+      label: 'Filters & Blocked',
+      description: 'Inbox filter rules & blocked sender list',
+      icon: Shield,
+    },
+    {
+      id: 'mfa',
+      label: 'Security & MFA',
+      description: 'Passkeys, authenticator 2FA & audit logs',
+      icon: KeyRound,
+    },
+    {
+      id: 'password',
+      label: 'Password',
+      description: 'Update your RevletMail account password',
+      icon: Lock,
+    },
+  ];
+
+  const activeSectionMeta =
+    settingsSections.find((s) => s.id === activeTab) || settingsSections[0];
+
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-full h-[100dvh] max-w-none max-h-none sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] fixed inset-0 sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] rounded-none sm:rounded-2xl border-0 sm:border border-slate-200 shadow-none sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white text-zinc-900 [&>button]:hidden">
-        {/* Header with Title and Prominent X / Back Button */}
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-white flex items-center justify-between shrink-0">
+      <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white text-zinc-900 [&>button]:hidden">
+        {/* Header with Title and Prominent X / Mobile Back Navigation */}
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="sm:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors"
-              title="Back"
-            >
-              <ChevronLeft className="w-5 h-5 stroke-[2.25]" />
-            </button>
+            {mobileView === 'detail' ? (
+              <button
+                type="button"
+                onClick={() => setMobileView('menu')}
+                className="sm:hidden inline-flex items-center gap-1 px-2 py-1.5 -ml-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
+                title="Back to Settings"
+              >
+                <ChevronLeft className="w-4 h-4 stroke-[2.25]" />
+                <span>Settings</span>
+              </button>
+            ) : (
+              <div className="sm:hidden flex p-1.5 bg-zinc-100 text-zinc-900 rounded-lg border border-zinc-200 shrink-0">
+                <Settings className="w-4 h-4 stroke-[2.25]" />
+              </div>
+            )}
             <div className="hidden sm:flex p-2 bg-zinc-100 text-zinc-900 rounded-lg border border-zinc-200 shrink-0">
               <Settings className="w-5 h-5 stroke-[2.25]" />
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-base font-bold text-slate-900 font-headline truncate">
-                Settings
+                <span className="sm:hidden">
+                  {mobileView === 'detail' ? activeSectionMeta.label : 'Settings'}
+                </span>
+                <span className="hidden sm:inline">Settings</span>
               </DialogTitle>
               <p className="text-xs text-slate-500 font-normal hidden sm:block">
                 Manage your mail preferences, signatures, password, and filters.
@@ -708,7 +770,7 @@ export function GmailSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
             title="Close (Esc)"
           >
             <X className="w-5 h-5" />
@@ -716,51 +778,50 @@ export function GmailSettingsModal({
           </button>
         </div>
 
-        {/* Body: Sidebar Navigation + Main Content */}
+        {/* Body: Mobile Full-Screen Navigation Hub + Desktop Sidebar + Main Content */}
         <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
-          {/* Mobile Navigation Pills (wraps cleanly so no options are hidden) */}
-          <div className="sm:hidden px-3 py-2.5 border-b border-slate-200 bg-slate-50/80 shrink-0 flex flex-wrap gap-1.5 text-xs font-medium">
-            {[
-              { id: 'general', label: 'General', icon: Sliders },
-              { id: 'accounts', label: 'Signatures & Accounts', icon: User },
-              { id: 'snippets', label: 'Snippets & Templates', icon: FileText },
-              { id: 'password', label: 'Password', icon: Lock },
-              { id: 'filters', label: 'Filters & Blocked', icon: Shield },
-              { id: 'mfa', label: 'Security & MFA', icon: KeyRound },
-            ].map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
+          {/* Mobile Full-Screen Settings Navigation Menu */}
+          {mobileView === 'menu' && (
+            <nav
+              aria-label="Settings sections"
+              className="sm:hidden flex-1 overflow-y-auto bg-slate-50/70 p-4 space-y-2.5"
+            >
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 px-1 pb-0.5">
+                Mail Preferences &amp; Security
+              </p>
+              {settingsSections.map((section) => (
                 <button
-                  key={tab.id}
+                  key={section.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id as SettingsTab)}
-                  className={cn(
-                    'px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1.5',
-                    isActive
-                      ? 'bg-zinc-100 text-zinc-900 border border-zinc-300 font-semibold'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:text-slate-900'
-                  )}
+                  onClick={() => {
+                    setActiveTab(section.id);
+                    setMobileView('detail');
+                  }}
+                  className="w-full flex items-center gap-3.5 p-3.5 rounded-xl bg-white border border-slate-200/90 hover:border-slate-300 active:bg-slate-50 shadow-2xs text-left transition-all"
                 >
-                  <tab.icon className={cn('w-3.5 h-3.5', isActive ? 'text-zinc-900' : 'text-slate-400')} />
-                  <span>{tab.label}</span>
+                  <div className="w-9 h-9 rounded-lg bg-zinc-100 border border-zinc-200/80 text-zinc-900 flex items-center justify-center shrink-0">
+                    <section.icon className="w-4 h-4 stroke-[2]" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-slate-950 truncate">
+                      {section.label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                      {section.description}
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </nav>
+          )}
 
           {/* Desktop Left Sidebar Navigation */}
           <nav
             aria-label="Settings sections"
             className="hidden sm:flex sm:w-56 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50/60 p-3 space-y-1 overflow-y-auto"
           >
-            {[
-              { id: 'general', label: 'General', icon: Sliders },
-              { id: 'accounts', label: 'Signatures & Accounts', icon: User },
-              { id: 'snippets', label: 'Snippets & Templates', icon: FileText },
-              { id: 'password', label: 'Password', icon: Lock },
-              { id: 'filters', label: 'Filters & Blocked', icon: Shield },
-              { id: 'mfa', label: 'Security & MFA', icon: KeyRound },
-            ].map((tab) => {
+            {settingsSections.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
@@ -782,7 +843,12 @@ export function GmailSettingsModal({
           </nav>
 
           {/* Main Tab Content */}
-          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6 text-xs text-slate-800 space-y-6">
+          <div
+            className={cn(
+              'flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6 text-xs text-slate-800 space-y-6',
+              mobileView === 'menu' ? 'hidden sm:block' : 'block'
+            )}
+          >
           {/* 1. GENERAL TAB */}
           {activeTab === 'general' && (
             <div className="space-y-6 divide-y divide-slate-100 max-w-2xl">
@@ -2156,7 +2222,12 @@ export function GmailSettingsModal({
         />
 
         {/* Footer */}
-        <div className="px-4 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+        <div
+          className={cn(
+            'px-4 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 bg-slate-50 items-center justify-between shrink-0',
+            mobileView === 'menu' ? 'hidden sm:flex' : 'flex'
+          )}
+        >
           <Button
             type="button"
             variant="ghost"
