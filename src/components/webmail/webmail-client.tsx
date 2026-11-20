@@ -4092,8 +4092,8 @@ export function JmapWebmailClient({
                 </div>
 
                 {/* Conversation Header & Action Row */}
-                <div className="flex items-start justify-between gap-4 pb-4 border-b border-zinc-200/80">
-                  <div className="min-w-0 flex-1">
+                <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 md:gap-4 pb-4 border-b border-zinc-200/80">
+                  <div className="w-full md:w-auto min-w-0 flex-1">
                     <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                       {isCurrentEmailReply && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-900 bg-zinc-100 border border-zinc-200 px-2.5 py-0.5 rounded-full shrink-0">
@@ -4110,13 +4110,13 @@ export function JmapWebmailClient({
                         </span>
                       )}
                     </div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-900 tracking-tight leading-snug break-words">
+                    <h1 className="text-[17px] sm:text-lg font-semibold text-zinc-900 tracking-tight leading-snug break-words">
                       {selectedEmail.subject || '(No Subject)'}
                     </h1>
                   </div>
 
                   {/* Message Action Strip */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 md:gap-1 md:shrink-0">
                     {/* DRAFTS VIEW: Only Resume Draft & Discard Draft */}
                     {selectedEmail.folder === 'drafts' ? (
                       <>
