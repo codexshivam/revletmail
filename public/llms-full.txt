@@ -17,5 +17,5 @@ RevletMail is the dedicated business webmail application of the Revlet cloud inf
 - **Admin Console**: `https://app.revlet.me/login`
 - **Webmail Login**: `https://mail.revlet.me/login`
 - **Shared Mailboxes Guide**: `https://revlet.me/shared-mailboxes/`
-- **Social Channels**: Instagram (`https://www.instagram.com/revlet.me`), Facebook (`https://www.facebook.com/revletplatform`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company`), GitHub (`https://github.com/codexshivam/revletmail`)
+- **Social Channels**: Instagram (`https://www.instagram.com/revlet.me`), Facebook (`https://www.facebook.com/revletplatform`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revlet`), GitHub (`https://github.com/codexshivam/revletmail`)
 - **Support**: `hello@revlet.me`

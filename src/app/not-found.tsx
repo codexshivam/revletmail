@@ -34,7 +34,7 @@ export default function NotFound() {
             </Button>
           </Link>
           <a
-            href="https://revlet.me/support"
+            href="https://revlet.me/contact/"
             target="_blank"
             rel="noopener noreferrer"
             className="flex-1"

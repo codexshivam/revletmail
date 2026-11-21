@@ -1,4 +1,3 @@
-import Link from "next/link";
 import React from "react";
 
 interface AuthFrameProps {
@@ -11,32 +10,35 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-slate-200">
       {/* Top Header */}
       <header className="w-full bg-white border-b border-slate-200 px-4 sm:px-8 lg:px-12 h-14 flex items-center justify-between shrink-0">
-        <Link
-          href="https://revlet.me"
+        <a
+          href="https://revlet.me/mail/"
+          aria-label="RevletMail by Revlet Platform"
           className="flex items-center gap-2 hover:opacity-85 transition-opacity"
         >
-          <img src="/favicon.svg" alt="" className="w-6 h-6 shrink-0" />
+          <img src="/brand/revletmail-mark.svg" alt="RevletMail" className="w-6 h-6 shrink-0" />
           <span className="font-semibold text-base tracking-tight text-zinc-950">
             Revlet<span className="font-normal text-zinc-500">Mail</span>
           </span>
-        </Link>
+        </a>
 
-        <nav className="flex items-center gap-4 sm:gap-6 text-xs">
+        <nav aria-label="Primary navigation" className="flex items-center gap-4 sm:gap-6 text-xs">
           <a
-            href="https://revlet.me/support"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-slate-500 hover:text-slate-900 transition-colors"
+            href="https://revlet.me/mail/setup/"
+            className="hidden sm:inline text-slate-500 hover:text-slate-900 transition-colors"
           >
-            Support
+            Setup Guide
           </a>
           <a
-            href="https://revlet.me"
-            target="_blank"
-            rel="noopener noreferrer"
+            href="https://revlet.me/contact/"
             className="text-slate-500 hover:text-slate-900 transition-colors"
           >
-            About
+            Help &amp; Support
+          </a>
+          <a
+            href="https://revlet.me/about/"
+            className="text-slate-500 hover:text-slate-900 transition-colors"
+          >
+            About Revlet Platform
           </a>
         </nav>
       </header>
@@ -50,20 +52,30 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
 
       {/* Bottom Footer */}
       <footer className="w-full bg-white border-t border-slate-200 px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-4 text-xs text-slate-500 shrink-0">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <a
-            href="https://revlet.me/privacy"
-            target="_blank"
-            rel="noopener noreferrer"
+            href="https://revlet.me/dns/"
+            className="hover:text-slate-900 transition-colors"
+          >
+            DNS Management
+          </a>
+          <span className="text-slate-200 select-none">/</span>
+          <a
+            href="https://revlet.me/security/whitepaper/"
+            className="hover:text-slate-900 transition-colors"
+          >
+            Security Whitepaper
+          </a>
+          <span className="text-slate-200 select-none">/</span>
+          <a
+            href="https://revlet.me/privacy/"
             className="hover:text-slate-900 transition-colors"
           >
             Privacy Policy
           </a>
           <span className="text-slate-200 select-none">/</span>
           <a
-            href="https://revlet.me/terms"
-            target="_blank"
-            rel="noopener noreferrer"
+            href="https://revlet.me/terms/"
             className="hover:text-slate-900 transition-colors"
           >
             Terms of Service
@@ -71,7 +83,7 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
         </div>
 
         <div className="text-center sm:text-right text-slate-400">
-          Developed &amp; Managed by Shivam Yadav
+          Revlet Platform &middot; Developed &amp; Managed by Shivam Yadav
         </div>
       </footer>
     </div>

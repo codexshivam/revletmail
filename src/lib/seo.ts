@@ -4,10 +4,10 @@ export const SITE_URL = 'https://mail.revlet.me';
 export const CONSOLE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
 export const SITE_NAME = 'RevletMail';
-export const ORG_NAME = 'Revlet';
-export const SITE_TITLE = 'RevletMail | Custom Domain Based Email';
+export const ORG_NAME = 'Revlet Platform';
+export const SITE_TITLE = 'RevletMail (Revlet Mail) | Custom Domain Business Email';
 export const SITE_DESCRIPTION =
-  'Fast, secure business webmail on your own domain. Read, compose, and organize team email with custom aliases, smart filters, and passkey security in RevletMail.';
+  'RevletMail (Revlet Mail) is fast, ad-free business webmail on your custom domain with shared team mailboxes, aliases, smart filters, and passkey security.';
 
 /**
  * Benefit-led search and social copy for RevletMail (mail.revlet.me).
@@ -17,12 +17,12 @@ export const SITE_DESCRIPTION =
 export const PAGE_SEO = {
   login: {
     path: '/login',
-    title: 'Sign In | RevletMail',
+    title: 'Sign In | RevletMail (Revlet Mail)',
     description:
-      'Sign in to RevletMail for fast, clutter-free business email on your own custom domain with passkey and authenticator 2-Step Verification.',
-    ogTitle: 'Sign in to RevletMail',
+      'Sign in to RevletMail (Revlet Mail) for fast, ad-free custom domain business email with shared team inboxes, passkeys, and 2-Step Verification.',
+    ogTitle: 'Sign in to RevletMail (Revlet Mail)',
     ogDescription:
-      'Fast, secure business webmail on your own domain — built by Revlet.',
+      'Fast, ad-free custom domain business webmail — powered by Revlet Platform.',
     ogEyebrow: 'RevletMail Sign In',
     ogHeadline: 'Business email on your own domain, built for focus.',
   },
@@ -74,7 +74,13 @@ export function buildPageMetadata({
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: canonicalUrl },
+    alternates: {
+      canonical: canonicalUrl,
+      languages: {
+        'en-US': canonicalUrl,
+        'x-default': canonicalUrl,
+      },
+    },
     openGraph: {
       title: socialTitle,
       description: socialDescription,

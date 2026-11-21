@@ -866,7 +866,7 @@ export const INITIAL_CONTACTS: StalwartContact[] = [
     notes: 'Handles core mail infra, Stalwart JMAP integration, and AWS SES DNS routing.',
     socialLinks: [
       { platform: 'github', url: 'https://github.com/codexshivam' },
-      { platform: 'website', url: 'https://revlet.me' },
+      { platform: 'website', url: 'https://revlet.me/' },
     ],
     addressBook: 'directory',
     createdAt: daysAgo(30),

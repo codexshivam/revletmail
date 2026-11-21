@@ -81,7 +81,7 @@ export default function MailLoginPage() {
   };
 
   React.useEffect(() => {
-    document.title = 'Login | Revlet Mail';
+    document.title = 'Sign In | RevletMail (Revlet Mail)';
     loadMfaChallenge();
   }, []);
 
@@ -483,7 +483,7 @@ export default function MailLoginPage() {
               Sign in to RevletMail
             </h1>
             <p className="text-xs text-slate-500 leading-relaxed">
-              Fast, secure business webmail on your organization&rsquo;s custom domain.
+              Revlet Mail &mdash; fast, secure business webmail on your organization&rsquo;s custom domain.
             </p>
           </div>
 
@@ -585,7 +585,7 @@ export default function MailLoginPage() {
               </a>
               {' · '}
               <a
-                href="https://revlet.me"
+                href="https://revlet.me/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-medium text-slate-700 hover:text-zinc-900 underline underline-offset-2"
