@@ -1,6 +1,18 @@
 <div align="center">
 
-<img src="public/readme-hero.png" width="100%" alt="RevletMail — Custom Domain Based Email" />
+<img src="public/readme-hero.png" width="100%" alt="RevletMail (Revlet Mail) — Custom Domain Based Business Email by Revlet Platform" />
+
+<p>
+  <strong>RevletMail</strong> (<code>mail.revlet.me</code>) — Ad-Free Custom-Domain Business Webmail by <strong>Revlet Platform</strong>
+</p>
+
+<p>
+  <a href="https://mail.revlet.me/login"><strong>Webmail Sign In</strong></a> &middot;
+  <a href="https://revlet.me/mail/"><strong>Product Overview</strong></a> &middot;
+  <a href="https://revlet.me/mail/setup/"><strong>5-Step Setup Guide</strong></a> &middot;
+  <a href="https://app.revlet.me/signup"><strong>Create Free Mailbox</strong></a> &middot;
+  <a href="https://revlet.me/contact/"><strong>Help &amp; Support</strong></a>
+</p>
 
 </div>
 
@@ -8,7 +20,7 @@
 
 ## Fast, Secure Custom-Domain Webmail Powered by JMAP, Stalwart & Amazon SES
 
-**Revlet Mail** (`revletmail`) is the dedicated, multi-tenant **Enterprise Webmail & Communications Client** for the **Revlet** (`app.revlet.me`) Cloud IT Control Plane. Built on **RFC 8620 / RFC 8621 JMAP**, **Stalwart Mail Server**, and **Amazon SES v2**, Revlet Mail gives organizations a fast, keyboard-first webmail experience with native support for **1-to-1 Aliases**, **1-to-Many Distribution Groups**, **Delegated Shared Mailboxes**, **Outbound DLP & Mail Flow Governance**, and **2-Step Verification**.
+**RevletMail** (**Revlet Mail**, [`https://mail.revlet.me/login`](https://mail.revlet.me/login)) is the dedicated, multi-tenant **Enterprise Webmail & Communications Client** for **Revlet Platform** ([`https://revlet.me/`](https://revlet.me/)) and **Revlet Console** ([`https://app.revlet.me/`](https://app.revlet.me/login)). Built on **RFC 8620 / RFC 8621 JMAP**, **Stalwart Mail Server**, and **Amazon SES v2**, RevletMail gives organizations a fast, ad-free, keyboard-first webmail experience—free to start at **$0/mo** for up to **1,000 mailboxes**, **25 aliases per user**, and **unlimited incoming mail**—with native **Delegated Shared Mailboxes**, **Outbound DLP & Mail Flow Governance**, and **2-Step Verification**.
 
 Instead of forcing teams to configure legacy IMAP/SMTP desktop clients or share mailbox passwords for team addresses like `support@yourdomain.com`, Revlet Mail synchronizes directly with the Revlet Control Plane in real time:
 
@@ -156,12 +168,22 @@ npm run build
 
 ---
 
+## Official Ecosystem & Channels
+
+* **RevletMail (`Revlet Mail`):** [`https://mail.revlet.me/login`](https://mail.revlet.me/login) · [Product Overview](https://revlet.me/mail/) · [5-Step Setup Guide](https://revlet.me/mail/setup/)
+* **Revlet Platform:** [`https://revlet.me/`](https://revlet.me/) ([DNS Management](https://revlet.me/dns/) · [Security Whitepaper](https://revlet.me/security/whitepaper/) · [About](https://revlet.me/about/))
+* **Revlet Console:** [`https://app.revlet.me/login`](https://app.revlet.me/login) · [`https://app.revlet.me/signup`](https://app.revlet.me/signup)
+* **Repositories:** [`codexshivam/revletmail`](https://github.com/codexshivam/revletmail) · [`codexshivam/revlet`](https://github.com/codexshivam/revlet) · [`codexshivam/revlet-website`](https://github.com/codexshivam/revlet-website)
+* **Social & Contact:** [`hello@revlet.me`](mailto:hello@revlet.me) · [X (`@revletme`)](https://x.com/revletme) · [Instagram (`@revlet.me`)](https://www.instagram.com/revlet.me) · [LinkedIn](https://www.linkedin.com/company/revlet) · [Facebook](https://www.facebook.com/revletplatform)
+
+---
+
 ## License, Trademarks & Legal Notice
 
-Revlet Mail is open-source software licensed under the **Apache License, Version 2.0**. See the [LICENSE](LICENSE) file for the complete legal text.
+RevletMail (Revlet Mail) is open-source software licensed under the **Apache License, Version 2.0**. See the [LICENSE](LICENSE) file for the complete legal text.
 
 ### Trademarks & Brand Assets
-The **Revlet** and **Revlet Mail** names, logos, domains (`revlet.me`, `app.revlet.me`), and associated brand assets are trademarks of Revlet. The Apache-2.0 license grants rights to the source code only and does not grant permission to use Revlet trademarks or branding in a manner that suggests endorsement or official affiliation without prior written consent.
+The **Revlet**, **Revlet Platform**, and **RevletMail** (`Revlet Mail`) names, logos, domains (`revlet.me`, `app.revlet.me`, `mail.revlet.me`), and associated brand assets are trademarks of Revlet Platform. The Apache-2.0 license grants rights to the source code only and does not grant permission to use Revlet trademarks or branding in a manner that suggests endorsement or official affiliation without prior written consent.
 
 ### Third-Party Services & Trademarks
 References to third-party platforms and technologies (such as Amazon SES, Cloudflare, Firebase, Next.js, and Stalwart Mail) are for compatibility and descriptive purposes only. All third-party trademarks remain the property of their respective owners, and use of those services is governed by their own terms and privacy policies.
