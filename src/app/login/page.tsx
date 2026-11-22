@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { AuthFrame } from '@/components/layout/auth-frame';
+import { TurnstileWidget } from '@/components/security/turnstile-widget';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 
 export default function MailLoginPage() {
@@ -20,6 +21,8 @@ export default function MailLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   // Google-inspired 2-Step Verification / Enforce MFA state
   const [mfaStep, setMfaStep] = useState<'none' | 'verify' | 'enroll'>('none');
@@ -111,12 +114,14 @@ export default function MailLoginPage() {
         body: JSON.stringify({
           email: trimmedEmail,
           password,
+          turnstileToken,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.ok) {
+        setTurnstileResetKey((k) => k + 1);
         throw new Error(
           sanitizeUserError(data.error, 'Authentication failed. Please verify your credentials.')
         );
@@ -542,6 +547,12 @@ export default function MailLoginPage() {
                 </button>
               </div>
             </div>
+
+            <TurnstileWidget
+              action="mail-login"
+              resetKey={turnstileResetKey}
+              onToken={setTurnstileToken}
+            />
 
             <Button
               type="submit"

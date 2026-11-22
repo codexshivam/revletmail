@@ -857,7 +857,7 @@ export const INITIAL_CONTACTS: StalwartContact[] = [
       family: 'Yadav',
     },
     emails: [
-      { type: 'work', value: 'shivam@revlet.me', isPrimary: true },
+      { type: 'work', value: 'hello@shivm.co', isPrimary: true },
       { type: 'personal', value: 'shivam.yadav@gmail.com' },
     ],
     phones: [{ type: 'mobile', value: '+977 9801234567' }],
@@ -1008,10 +1008,10 @@ export const INITIAL_CALENDAR_EVENTS: StalwartCalendarEvent[] = [
     color: '#2563EB',
     organizer: {
       name: 'Shivam Yadav',
-      email: 'shivam@revlet.me',
+      email: 'hello@shivm.co',
     },
     participants: [
-      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'chair' },
+      { name: 'Shivam Yadav', email: 'hello@shivm.co', status: 'ACCEPTED', role: 'chair' },
       { name: 'Michael Chen', email: 'm.chen@vanguard.io', status: 'ACCEPTED', role: 'req-participant' },
     ],
     createdAt: daysAgo(2),
@@ -1030,10 +1030,10 @@ export const INITIAL_CALENDAR_EVENTS: StalwartCalendarEvent[] = [
     color: '#7C3AED',
     organizer: {
       name: 'Shivam Yadav',
-      email: 'shivam@revlet.me',
+      email: 'hello@shivm.co',
     },
     participants: [
-      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'chair' },
+      { name: 'Shivam Yadav', email: 'hello@shivm.co', status: 'ACCEPTED', role: 'chair' },
       { name: 'Sarah Jenkins', email: 'sarah.jenkins@acme-corp.com', status: 'ACCEPTED', role: 'req-participant' },
     ],
     createdAt: daysAgo(1),
@@ -1052,10 +1052,10 @@ export const INITIAL_CALENDAR_EVENTS: StalwartCalendarEvent[] = [
     color: '#2563EB',
     organizer: {
       name: 'Shivam Yadav',
-      email: 'shivam@revlet.me',
+      email: 'hello@shivm.co',
     },
     participants: [
-      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'chair' },
+      { name: 'Shivam Yadav', email: 'hello@shivm.co', status: 'ACCEPTED', role: 'chair' },
       { name: 'David Miller', email: 'david@strata-design.co', status: 'ACCEPTED', role: 'req-participant' },
     ],
     createdAt: daysAgo(3),
@@ -1077,7 +1077,7 @@ export const INITIAL_CALENDAR_EVENTS: StalwartCalendarEvent[] = [
     },
     participants: [
       { name: 'Priya Sharma', email: 'admissions@apex.edu.np', status: 'ACCEPTED', role: 'chair' },
-      { name: 'Shivam Yadav', email: 'shivam@revlet.me', status: 'ACCEPTED', role: 'req-participant' },
+      { name: 'Shivam Yadav', email: 'hello@shivm.co', status: 'ACCEPTED', role: 'req-participant' },
     ],
     createdAt: daysAgo(4),
     updatedAt: daysAgo(2),

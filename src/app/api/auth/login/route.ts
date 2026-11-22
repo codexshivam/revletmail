@@ -8,6 +8,7 @@ import {
 } from '@/lib/session';
 import { emitSiemAuditEvent } from '@/lib/governance-engine';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { verifyTurnstileToken } from '@/lib/turnstile';
 
 export async function POST(req: NextRequest) {
   try {
@@ -41,6 +42,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { ok: false, error: 'Please enter both email address and password.' },
         { status: 400 }
+      );
+    }
+
+    const turnstileCheck = await verifyTurnstileToken({
+      token: body.turnstileToken,
+      expectedAction: 'mail-login',
+      clientIp: req.headers.get('cf-connecting-ip') || clientIp,
+    });
+    if (!turnstileCheck.ok) {
+      return NextResponse.json(
+        { ok: false, error: turnstileCheck.error || 'Security verification failed.' },
+        { status: 403 }
       );
     }
 
