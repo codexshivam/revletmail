@@ -81,7 +81,7 @@ export default function MailLoginPage() {
   };
 
   React.useEffect(() => {
-    document.title = 'Sign In | RevletMail (Revlet Mail)';
+    document.title = 'Sign In | Revlet Mail';
     loadMfaChallenge();
   }, []);
 
