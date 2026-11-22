@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Revlet Mail — Multi-Tenant Custom Domain Email Platform, JMAP Webmail & Org Directory Manager powered by Stalwart Mail Server, Cloudflare R2, and AWS SES v2.",
   "license": "Apache-2.0",
+  "engines": {
+    "node": "24.x"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/codexshivam/revletmail.git"
