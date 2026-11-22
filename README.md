@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="public/readme-hero.png" width="100%" alt="RevletMail (Revlet Mail) — Custom Domain Based Business Email by Revlet Platform" />
-
 <p>
   <strong>RevletMail</strong> (<code>mail.revlet.me</code>) — Ad-Free Custom-Domain Business Webmail by <strong>Revlet Platform</strong>
 </p>
