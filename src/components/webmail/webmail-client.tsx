@@ -5154,64 +5154,6 @@ export function JmapWebmailClient({
                               text={threadMsg.bodyText}
                               compact={arr.length > 1}
                               attachments={threadMsg.attachments}
-                              senderEmail={threadMsg.from?.email}
-                              isTrustedSender={(() => {
-                                const rawAddr = (threadMsg.from?.email || '').toLowerCase().trim();
-                                const cleanAddr = (rawAddr.match(/<([^>]+)>/)?.[1] || rawAddr).trim();
-                                if (!cleanAddr) return false;
-                                const inContext = (userSettings?.trustedSenders || []).some(
-                                  (s) => s.toLowerCase().trim() === cleanAddr
-                                );
-                                if (inContext) return true;
-                                if (typeof window !== 'undefined') {
-                                  try {
-                                    const rawLocal = localStorage.getItem('revlet_trusted_senders');
-                                    const parsed = rawLocal ? JSON.parse(rawLocal) : [];
-                                    if (
-                                      Array.isArray(parsed) &&
-                                      parsed.some((s) => String(s).toLowerCase().trim() === cleanAddr)
-                                    ) {
-                                      return true;
-                                    }
-                                  } catch {}
-                                }
-                                return false;
-                              })()}
-                              onTrustSender={(addr) => {
-                                const rawAddr = (addr || '').toLowerCase().trim();
-                                const normalized = (rawAddr.match(/<([^>]+)>/)?.[1] || rawAddr).trim();
-                                if (!normalized) return;
-                                let existingLocal: string[] = [];
-                                if (typeof window !== 'undefined') {
-                                  try {
-                                    const rawLocal = localStorage.getItem('revlet_trusted_senders');
-                                    if (rawLocal) existingLocal = JSON.parse(rawLocal);
-                                  } catch {}
-                                }
-                                const nextTrusted = Array.from(
-                                  new Set([
-                                    ...(userSettings?.trustedSenders || []).map((s) => s.toLowerCase().trim()),
-                                    ...(Array.isArray(existingLocal)
-                                      ? existingLocal.map((s) => String(s).toLowerCase().trim())
-                                      : []),
-                                    normalized,
-                                  ])
-                                );
-                                try {
-                                  localStorage.setItem('revlet_trusted_senders', JSON.stringify(nextTrusted));
-                                } catch {}
-                                void updateUserSettings(
-                                  {
-                                    trustedSenders: nextTrusted,
-                                  },
-                                  true
-                                );
-                                setSettingsVersion((v) => v + 1);
-                                toast({
-                                  title: 'Sender trusted',
-                                  description: `Remote images will automatically load for ${normalized}.`,
-                                });
-                              }}
                             />
                           </div>
 

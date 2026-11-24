@@ -1,9 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
-import { inspectRemoteImages } from '@/lib/email-parsers';
-import { Button } from '@/components/ui/button';
-import { ShieldAlert, Image as ImageIcon, MoreHorizontal, CheckCircle2 } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import { JmapAttachment } from '@/types/schema';
 
 interface SandboxedEmailBodyProps {
@@ -11,9 +9,6 @@ interface SandboxedEmailBodyProps {
   text?: string;
   compact?: boolean;
   attachments?: JmapAttachment[];
-  senderEmail?: string;
-  isTrustedSender?: boolean;
-  onTrustSender?: (email: string) => void;
 }
 
 function escapeHtml(value: string): string {
@@ -102,18 +97,10 @@ export function SandboxedEmailBody({
   text,
   compact = false,
   attachments = [],
-  senderEmail,
-  isTrustedSender = false,
-  onTrustSender,
 }: SandboxedEmailBodyProps) {
-  const [allowRemoteImages, setAllowRemoteImages] = useState(isTrustedSender);
   const [showTrimmedContent, setShowTrimmedContent] = useState(false);
   const [iframeHeight, setIframeHeight] = useState<number>(compact ? 120 : 200);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-
-  useEffect(() => {
-    setAllowRemoteImages(Boolean(isTrustedSender));
-  }, [isTrustedSender, senderEmail, html]);
 
   const { mainHtml, quotedHtml } = useMemo(
     () => splitQuotedContent(html, text),
@@ -125,31 +112,43 @@ export function SandboxedEmailBody({
       ? `${mainHtml}<div style="margin-top: 14px; padding-top: 10px; border-top: 1px dashed #e2e8f0;">${quotedHtml}</div>`
       : mainHtml;
 
-    // Resolve cid: inline MIME images to authenticated blob download URLs
-    if (raw && attachments.length > 0 && /cid:/i.test(raw)) {
-      raw = raw.replace(/src=(["'])cid:([^"']+)\1/gi, (full, quote, cidRaw) => {
-        const cleanCid = cidRaw.replace(/^<|>$/g, '').toLowerCase();
+    if (!raw) return raw;
+
+    // Normalize protocol-relative image/background URLs (//cdn.example.com/...) so they resolve inside about:srcdoc
+    raw = raw.replace(/(src|background)=(["'])\/\//gi, '$1=$2https://');
+    raw = raw.replace(/url\(\s*(["']?)\/\//gi, 'url($1https://');
+
+    // Resolve cid: inline MIME images (quoted or unquoted) to authenticated blob download URLs
+    if (attachments.length > 0 && /cid:/i.test(raw)) {
+      const resolveCidUrl = (cidRaw: string): string | null => {
+        const cleanCid = cidRaw.replace(/^<|>$/g, '').trim().toLowerCase();
         const match = attachments.find(
-          (att) => att.cid && att.cid.replace(/^<|>$/g, '').toLowerCase() === cleanCid
+          (att) => att.cid && att.cid.replace(/^<|>$/g, '').trim().toLowerCase() === cleanCid
         );
-        if (!match) return full;
-        const url = `/api/mail/attachments?blobId=${encodeURIComponent(match.blobId)}&name=${encodeURIComponent(match.name)}&type=${encodeURIComponent(match.type)}&inline=1`;
-        return `src=${quote}${url}${quote}`;
+        if (!match) return null;
+        return `/api/mail/attachments?blobId=${encodeURIComponent(match.blobId)}&name=${encodeURIComponent(match.name)}&type=${encodeURIComponent(match.type)}&inline=1`;
+      };
+
+      raw = raw.replace(/(src|background)=(["'])cid:([^"']+)\2/gi, (full, attr, quote, cidRaw) => {
+        const url = resolveCidUrl(cidRaw);
+        return url ? `${attr}=${quote}${url}${quote}` : full;
+      });
+
+      raw = raw.replace(/(src|background)=cid:([^\s>]+)/gi, (full, attr, cidRaw) => {
+        const url = resolveCidUrl(cidRaw);
+        return url ? `${attr}="${url}"` : full;
       });
     }
+
     return raw;
   }, [mainHtml, quotedHtml, showTrimmedContent, attachments]);
-
-  const { hasRemoteImages, blockedHtml } = useMemo(() => {
-    return inspectRemoteImages(combinedSourceHtml);
-  }, [combinedSourceHtml]);
 
   const activeHtml = useMemo(() => {
     if (!combinedSourceHtml && text) {
       return `<pre style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #0f172a; margin: 0;">${escapeHtml(text)}</pre>`;
     }
-    return allowRemoteImages || !hasRemoteImages ? combinedSourceHtml : blockedHtml;
-  }, [combinedSourceHtml, text, allowRemoteImages, hasRemoteImages, blockedHtml]);
+    return combinedSourceHtml;
+  }, [combinedSourceHtml, text]);
 
   const srcDocContent = useMemo(() => {
     return `<!DOCTYPE html>
@@ -157,6 +156,7 @@ export function SandboxedEmailBody({
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
     <base target="_blank" />
     <style>
       *, *:before, *:after { box-sizing: border-box; }
@@ -276,6 +276,10 @@ export function SandboxedEmailBody({
         });
         const imgs = doc.querySelectorAll('img');
         imgs.forEach((img) => {
+          img.referrerPolicy = 'no-referrer';
+          if (img.getAttribute('loading') === 'lazy') {
+            img.setAttribute('loading', 'eager');
+          }
           if (!img.complete) {
             img.addEventListener('load', measure, { once: true });
             img.addEventListener('error', measure, { once: true });
@@ -300,42 +304,6 @@ export function SandboxedEmailBody({
 
   return (
     <div className="w-full flex flex-col space-y-2.5">
-      {hasRemoteImages && !allowRemoteImages && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 text-xs">
-          <div className="flex items-center space-x-2">
-            <ShieldAlert className="w-4 h-4 text-zinc-900 shrink-0" />
-            <span>
-              Remote images are blocked to protect your privacy and prevent tracking pixels.
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setAllowRemoteImages(true)}
-              className="h-7 text-xs bg-white hover:bg-slate-100 border-slate-300 text-slate-900"
-            >
-              <ImageIcon className="w-3.5 h-3.5 mr-1 text-zinc-900" />
-              Load images
-            </Button>
-            {senderEmail && onTrustSender && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setAllowRemoteImages(true);
-                  onTrustSender(senderEmail);
-                }}
-                className="h-7 text-xs bg-white hover:bg-slate-100 border-slate-300 text-slate-900"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" />
-                Always trust sender
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
       <iframe
         ref={iframeRef}
         onLoad={syncHeight}
