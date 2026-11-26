@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import { sanitizeUserError } from '@/lib/sanitize-error';
+import { toast } from '@/hooks/use-toast';
 import {
   broadcastAuthClear,
   clearAllPrivateClientStorage,
@@ -2077,14 +2078,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [groupAliases, activeOrg.id, appendStalwartLog]
   );
 
-  // JMAP Email Optimistic Actions with Pending State Protection
+  // JMAP Email Optimistic Actions with Pending State Protection & Targeted Rollback
   const toggleEmailStar = useCallback(
     async (emailId: string, forceStarred?: boolean) => {
       const currentEmail = emails.find((e) => e.id === emailId);
+      const prevFlagged = currentEmail?.isFlagged ?? false;
       const nextFlagged =
         typeof forceStarred === 'boolean'
           ? forceStarred
-          : !(currentEmail?.isFlagged ?? false);
+          : !prevFlagged;
 
       setEmails((prev) =>
         prev.map((e) => (e.id === emailId ? { ...e, isFlagged: nextFlagged } : e))
@@ -2098,13 +2100,25 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       });
 
       try {
-        await fetch('/api/mail/emails', {
+        const res = await fetch('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ emailId, action: nextFlagged ? 'star' : 'unstar' }),
         });
+        if (!res.ok) {
+          throw new Error(`Star update failed (${res.status})`);
+        }
       } catch (err) {
         console.warn('[toggleEmailStar] Error:', err);
+        pendingMutationsRef.current.delete(emailId);
+        setEmails((prev) =>
+          prev.map((e) => (e.id === emailId ? { ...e, isFlagged: prevFlagged } : e))
+        );
+        toast({
+          variant: 'destructive',
+          title: 'Could not update star',
+          description: 'Your change was reverted. Please try again.',
+        });
       } finally {
         fetchLiveEmails();
       }
@@ -2115,8 +2129,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const toggleEmailRead = useCallback(
     async (emailId: string, forceRead?: boolean) => {
       const currentEmail = emails.find((e) => e.id === emailId);
+      const prevUnread = currentEmail?.isUnread ?? false;
       const targetUnread =
-        forceRead !== undefined ? !forceRead : !(currentEmail?.isUnread ?? false);
+        forceRead !== undefined ? !forceRead : !prevUnread;
 
       setEmails((prev) =>
         prev.map((e) => (e.id === emailId ? { ...e, isUnread: targetUnread } : e))
@@ -2130,13 +2145,25 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       });
 
       try {
-        await fetch('/api/mail/emails', {
+        const res = await fetch('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ emailId, action: targetUnread ? 'unread' : 'read' }),
         });
+        if (!res.ok) {
+          throw new Error(`Read state update failed (${res.status})`);
+        }
       } catch (err) {
         console.warn('[toggleEmailRead] Error:', err);
+        pendingMutationsRef.current.delete(emailId);
+        setEmails((prev) =>
+          prev.map((e) => (e.id === emailId ? { ...e, isUnread: prevUnread } : e))
+        );
+        toast({
+          variant: 'destructive',
+          title: 'Could not update read state',
+          description: 'Your change was reverted. Please try again.',
+        });
       } finally {
         fetchLiveEmails();
       }
@@ -2148,17 +2175,29 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     async (emailId: string, folder: JmapFolderRole) => {
       // If deleting a draft, permanently destroy it instead of sending to trash
       const targetEmail = emails.find((e) => e.id === emailId);
+      const prevFolder = targetEmail?.folder;
       if (targetEmail?.folder === 'drafts' && folder === 'trash') {
         setEmails((prev) => prev.filter((e) => e.id !== emailId));
         pendingMutationsRef.current.delete(emailId);
         try {
-          await fetch('/api/mail/emails', {
+          const res = await fetch('/api/mail/emails', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ emailId, action: 'destroy' }),
           });
+          if (!res.ok) {
+            throw new Error(`Draft delete failed (${res.status})`);
+          }
         } catch (err) {
           console.warn('[moveEmailToFolder:destroyDraft] Error:', err);
+          setEmails((prev) =>
+            prev.some((e) => e.id === emailId) ? prev : [targetEmail, ...prev]
+          );
+          toast({
+            variant: 'destructive',
+            title: 'Could not delete draft',
+            description: 'The draft was restored. Please try again.',
+          });
         } finally {
           fetchLiveEmails();
         }
@@ -2177,13 +2216,27 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       });
 
       try {
-        await fetch('/api/mail/emails', {
+        const res = await fetch('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ emailId, action: 'move', folder }),
         });
+        if (!res.ok) {
+          throw new Error(`Move failed (${res.status})`);
+        }
       } catch (err) {
         console.warn('[moveEmailToFolder] Error:', err);
+        pendingMutationsRef.current.delete(emailId);
+        if (prevFolder) {
+          setEmails((prev) =>
+            prev.map((e) => (e.id === emailId ? { ...e, folder: prevFolder } : e))
+          );
+        }
+        toast({
+          variant: 'destructive',
+          title: 'Could not move message',
+          description: 'Your change was reverted. Please try again.',
+        });
       } finally {
         fetchLiveEmails();
       }
@@ -2195,6 +2248,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     async (emailIds: string[]) => {
       if (!emailIds.length) return;
       const idSet = new Set(emailIds);
+      const removedEmails = emails.filter((e) => idSet.has(e.id));
       setEmails((prev) => prev.filter((e) => !idSet.has(e.id)));
       const now = Date.now();
       for (const id of emailIds) {
@@ -2205,18 +2259,36 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       }
 
       try {
-        await fetch('/api/mail/emails', {
+        const res = await fetch('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ emailIds, action: 'destroy' }),
         });
+        if (!res.ok) {
+          throw new Error(`Permanent delete failed (${res.status})`);
+        }
       } catch (err) {
         console.warn('[permanentlyDeleteEmails] Error:', err);
+        for (const id of emailIds) {
+          pendingMutationsRef.current.delete(id);
+        }
+        if (removedEmails.length > 0) {
+          setEmails((prev) => {
+            const existingIds = new Set(prev.map((e) => e.id));
+            const restored = removedEmails.filter((e) => !existingIds.has(e.id));
+            return [...restored, ...prev];
+          });
+        }
+        toast({
+          variant: 'destructive',
+          title: 'Could not delete messages',
+          description: 'Your messages were restored. Please try again.',
+        });
       } finally {
         fetchLiveEmails();
       }
     },
-    [fetchLiveEmails]
+    [emails, fetchLiveEmails]
   );
 
   const snoozeEmail = useCallback(

@@ -3,6 +3,7 @@ import { Inter, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import { RevletMailTelemetryProvider } from '@/lib/firebase-telemetry';
 import { RuntimeScriptGuard } from '@/components/security/runtime-script-guard';
+import { RouteVitalsMonitor } from '@/components/webmail/route-vitals-monitor';
 import { Toaster } from '@/components/ui/toaster';
 import { JsonLd } from '@/components/seo/json-ld';
 import {
@@ -286,6 +287,7 @@ export default function RootLayout({
         </a>
         <RuntimeScriptGuard />
         <RevletMailTelemetryProvider />
+        <RouteVitalsMonitor />
         <div id="main-content" tabIndex={-1} className="focus:outline-none">
           {children}
         </div>

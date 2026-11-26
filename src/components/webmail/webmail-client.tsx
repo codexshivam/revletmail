@@ -1458,10 +1458,37 @@ export function JmapWebmailClient({
     }
   }, [selectedEmail, activeMailboxEmails, loadFullThread]);
 
-  // Sync canonical URL (/mail/[folder] and /mail/thread/[threadId]) with folder & thread selection
+  // Sync canonical URL (/mail/[folder], /mail/thread/[threadId], /mail/compose/[draftId]) with folder, thread, & draft state
   const isSyncingFromUrlRef = React.useRef(false);
+  const openedRouteDraftRef = React.useRef<string | null>(null);
   useEffect(() => {
     if (!pathname) return;
+    const composeMatch = pathname.match(/^\/mail\/compose\/([^/]+)/);
+    if (composeMatch) {
+      const targetDraftId = decodeURIComponent(composeMatch[1]);
+      if (openedRouteDraftRef.current !== targetDraftId) {
+        const existingDraft = activeMailboxEmails.find((e) => e.id === targetDraftId);
+        if (existingDraft) {
+          openedRouteDraftRef.current = targetDraftId;
+          isSyncingFromUrlRef.current = true;
+          setActiveFolder('drafts');
+          openComposeDraft(existingDraft);
+        } else if (currentUser && !currentUser.mfaPending && !fetchedThreadsRef.current.has(`draft:${targetDraftId}`)) {
+          fetchedThreadsRef.current.add(`draft:${targetDraftId}`);
+          void loadFullThread(targetDraftId, targetDraftId).then((msgs) => {
+            const found = msgs.find((m) => m.id === targetDraftId) || msgs[0];
+            if (found) {
+              openedRouteDraftRef.current = targetDraftId;
+              isSyncingFromUrlRef.current = true;
+              setActiveFolder('drafts');
+              openComposeDraft(found);
+            }
+          });
+        }
+      }
+      return;
+    }
+
     const threadMatch = pathname.match(/^\/mail\/thread\/([^/]+)/);
     if (threadMatch) {
       const targetThreadId = decodeURIComponent(threadMatch[1]);
@@ -1499,7 +1526,7 @@ export function JmapWebmailClient({
         }
       }
     }
-  }, [pathname, activeMailboxEmails, currentUser, loadFullThread, VALID_URL_FOLDERS]);
+  }, [pathname, activeMailboxEmails, currentUser, loadFullThread, openComposeDraft, VALID_URL_FOLDERS]);
 
   // Push intentional folder/thread destinations to browser history so Back closes a thread before leaving its folder
   useEffect(() => {
@@ -1508,6 +1535,7 @@ export function JmapWebmailClient({
       return;
     }
     if (!pathname || !pathname.startsWith('/mail')) return;
+    if (pathname.startsWith('/mail/compose/')) return;
     if (selectedEmail) {
       const targetUrl = `/mail/thread/${encodeURIComponent(selectedEmail.threadId || selectedEmail.id)}`;
       if (pathname !== targetUrl) {
@@ -1520,6 +1548,39 @@ export function JmapWebmailClient({
       }
     }
   }, [activeFolder, selectedEmail, pathname, router]);
+
+  // Non-jumping "New messages" pill when new inbox rows arrive while user is scrolled down
+  const [newMessagesPillCount, setNewMessagesPillCount] = useState(0);
+  const prevTopEmailIdRef = React.useRef<string | null>(null);
+  const prevPillFolderRef = React.useRef<string>(activeFolder);
+  useEffect(() => {
+    if (prevPillFolderRef.current !== activeFolder) {
+      prevPillFolderRef.current = activeFolder;
+      prevTopEmailIdRef.current = null;
+      setNewMessagesPillCount(0);
+    }
+  }, [activeFolder]);
+
+  useEffect(() => {
+    if (activeFolder !== 'inbox' || searchQuery.trim()) {
+      prevTopEmailIdRef.current = null;
+      setNewMessagesPillCount(0);
+      return;
+    }
+    const topId = activeMailboxEmails.find((e) => e.folder === 'inbox')?.id || null;
+    if (!topId) return;
+    if (!prevTopEmailIdRef.current) {
+      prevTopEmailIdRef.current = topId;
+      return;
+    }
+    if (prevTopEmailIdRef.current !== topId) {
+      const scrolledDown = (listScrollRef.current?.scrollTop ?? 0) > 80;
+      if (scrolledDown) {
+        setNewMessagesPillCount((c) => c + 1);
+      }
+      prevTopEmailIdRef.current = topId;
+    }
+  }, [activeMailboxEmails, activeFolder, searchQuery]);
 
   // Messages belonging to the same thread as the currently selected email
   const activeThreadEmails = useMemo(() => {
@@ -3083,7 +3144,7 @@ export function JmapWebmailClient({
                   }
                 }}
                 placeholder="Search all mail (e.g. from:alice has:attachment)..."
-                className="w-full h-9 sm:h-10 pl-9 sm:pl-10 pr-20 sm:pr-24 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-xs sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
+                className="w-full h-10 pl-9 sm:pl-10 pr-20 sm:pr-24 rounded-lg border border-slate-300 bg-slate-50/70 focus:bg-white text-base sm:text-sm font-medium text-slate-950 placeholder:text-slate-500 focus:outline-none focus:border-slate-500 transition-colors shadow-2xs"
               />
               <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
                 {searchQuery && (
@@ -3730,11 +3791,34 @@ export function JmapWebmailClient({
           {/* Thread List Column */}
           <div
             ref={listScrollRef}
+            onScroll={() => {
+              if (newMessagesPillCount > 0 && (listScrollRef.current?.scrollTop ?? 0) <= 24) {
+                setNewMessagesPillCount(0);
+              }
+            }}
             className={cn(
-              'flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30 w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80',
+              'relative flex flex-col shrink-0 overflow-y-auto bg-zinc-50/30 w-full md:w-[340px] lg:w-[375px] border-r border-zinc-200/80',
               selectedEmailId && 'hidden md:flex'
             )}
           >
+            {newMessagesPillCount > 0 && (
+              <div className="sticky top-2 z-20 flex justify-center pointer-events-none px-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                    setNewMessagesPillCount(0);
+                  }}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-slate-900 text-white text-xs font-medium px-3.5 py-1.5 shadow-md hover:bg-slate-800 transition-colors"
+                >
+                  <span>
+                    {newMessagesPillCount === 1
+                      ? 'New message'
+                      : `${newMessagesPillCount} new messages`}
+                  </span>
+                </button>
+              </div>
+            )}
             {(activeFolder === 'spam' || activeFolder === 'trash') && !isEmailsLoading && !isRefreshing && (
               <div
                 className={cn(

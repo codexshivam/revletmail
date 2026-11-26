@@ -1542,7 +1542,7 @@ export function FloatingComposeModal() {
                           }
                         }}
                         placeholder={cfg.placeholder}
-                        className="flex-1 min-w-[140px] text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-1 bg-transparent"
+                        className="flex-1 min-w-[140px] text-base sm:text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-1 bg-transparent"
                       />
                     </div>
 
@@ -1662,7 +1662,7 @@ export function FloatingComposeModal() {
               value={composeState.subject}
               onChange={(e) => updateComposeState({ subject: e.target.value })}
               placeholder="Subject"
-              className="flex-1 text-xs font-medium text-zinc-900 placeholder:text-zinc-400 placeholder:font-normal focus:outline-none bg-transparent"
+              className="flex-1 text-base sm:text-xs font-medium text-zinc-900 placeholder:text-zinc-400 placeholder:font-normal focus:outline-none bg-transparent"
             />
           </div>
 
@@ -1747,7 +1747,7 @@ export function FloatingComposeModal() {
                   });
                 }
               }}
-              className="flex-1 min-h-[180px] bg-white outline-none text-xs sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+              className="flex-1 min-h-[180px] bg-white outline-none text-base sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
             />
             {isUploadingAttachment && (
               <div className="flex items-center gap-1.5 text-xs text-zinc-900 pt-1">
