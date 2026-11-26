@@ -177,7 +177,11 @@ interface RevletMailContextValue {
     folder: JmapFolderRole | 'starred' | 'all',
     options?: { force?: boolean }
   ) => Promise<void>;
-  loadFullThread: (threadId: string, emailId?: string) => Promise<JmapEmail[]>;
+  loadFullThread: (
+    threadId: string,
+    emailId?: string,
+    options?: { byMessageId?: boolean; signal?: AbortSignal }
+  ) => Promise<JmapEmail[]>;
   loadMoreEmails: () => Promise<void>;
   serverSearchEmails: (query: string) => Promise<void>;
   userSettings: UserMailSettings;
@@ -709,23 +713,36 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
   }, [applyPendingMutations, loadFolderEmails, notifyNewUnread]);
 
-  // Fetch full message/thread bodies on demand when a user opens a conversation
+  // Fetch full message/thread bodies on demand when a user opens a conversation or direct draft
   const loadFullThread = useCallback(
-    async (threadId: string, emailId?: string): Promise<JmapEmail[]> => {
+    async (
+      threadId: string,
+      emailId?: string,
+      options?: { byMessageId?: boolean; signal?: AbortSignal }
+    ): Promise<JmapEmail[]> => {
       const user = currentUserRef.current;
       if (!user || user.mfaPending) return [];
-      const key = threadId || emailId || '';
+      const useMessageId = Boolean(options?.byMessageId || (!threadId && emailId));
+      const key = useMessageId ? emailId || '' : threadId || emailId || '';
       if (!key) return [];
       const reqGen = authGenerationRef.current;
       setLoadingThreadId(key);
       try {
-        const qs = threadId
-          ? `threadId=${encodeURIComponent(threadId)}`
-          : `id=${encodeURIComponent(emailId || '')}`;
-        const res = await fetch(`/api/mail/emails?${qs}`, { cache: 'no-store' });
-        if (authGenerationRef.current !== reqGen || !res.ok) return [];
+        const qs = useMessageId
+          ? `id=${encodeURIComponent(emailId || '')}`
+          : `threadId=${encodeURIComponent(threadId)}`;
+        const res = await fetch(`/api/mail/emails?${qs}`, {
+          cache: 'no-store',
+          signal: options?.signal,
+        });
+        if (options?.signal?.aborted || authGenerationRef.current !== reqGen || !res.ok) return [];
         const data = await res.json();
-        if (authGenerationRef.current !== reqGen || !data.ok || !Array.isArray(data.emails)) {
+        if (
+          options?.signal?.aborted ||
+          authGenerationRef.current !== reqGen ||
+          !data.ok ||
+          !Array.isArray(data.emails)
+        ) {
           return [];
         }
         const fullMsgs = applyPendingMutations(data.emails as JmapEmail[]).map((m) => ({

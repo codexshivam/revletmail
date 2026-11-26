@@ -1,15 +1,19 @@
 import { redirect } from 'next/navigation';
 
-const VALID_FOLDERS = new Set([
-  'inbox',
-  'starred',
-  'snoozed',
-  'sent',
-  'drafts',
-  'archive',
-  'spam',
-  'trash',
-]);
+const FOLDER_ALIASES: Record<string, string> = {
+  inbox: 'inbox',
+  starred: 'starred',
+  snoozed: 'snoozed',
+  sent: 'sent',
+  drafts: 'drafts',
+  draft: 'drafts',
+  archive: 'archive',
+  archived: 'archive',
+  spam: 'spam',
+  junk: 'spam',
+  trash: 'trash',
+  bin: 'trash',
+};
 
 export default async function MailFolderPage({
   params,
@@ -17,9 +21,15 @@ export default async function MailFolderPage({
   params: Promise<{ folder: string }>;
 }) {
   const { folder } = await params;
-  if (!VALID_FOLDERS.has((folder || '').toLowerCase())) {
-    redirect('/mail/inbox');
+  const raw = decodeURIComponent(folder || '').trim();
+  const normalized = FOLDER_ALIASES[raw.toLowerCase()];
+
+  // Normalize supported casing/aliases once on the server
+  if (normalized && normalized !== raw) {
+    redirect(`/mail/${normalized}`);
   }
-  // Rendered by the persistent MailRouteLayout shell
+
+  // Known canonical folders and unknown folder slugs are handled by the persistent MailRouteLayout shell
+  // (unknown folders render an explicit "Folder unavailable" state rather than silently redirecting to Inbox)
   return null;
 }

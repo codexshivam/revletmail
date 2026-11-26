@@ -144,6 +144,7 @@ export function JmapWebmailClient({
     openComposeDraft,
     discardDraft,
     sendOutboundEmail,
+    composeState,
     updateComposeState,
     isEmailsLoading,
     refreshMailbox,
@@ -994,15 +995,16 @@ export function JmapWebmailClient({
     });
   }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, settingsVersion, userSettings?.conversationView, userSettings?.blockedSenders, currentUser?.email, activeMailbox?.primary_email]);
 
-  // Keep selected email in sync
+  // Resolve selected email strictly from explicit selection/route (never auto-select filteredEmails[0])
+  // Look up in activeMailboxEmails so thread deep links work even outside the active folder or filter.
   const selectedEmail: JmapEmail | null = useMemo(() => {
-    if (!filteredEmails.length) return null;
-    if (selectedEmailId) {
-      const found = filteredEmails.find((e) => e.id === selectedEmailId);
-      if (found) return found;
-    }
-    return filteredEmails[0];
-  }, [filteredEmails, selectedEmailId]);
+    if (!selectedEmailId) return null;
+    return (
+      activeMailboxEmails.find((e) => e.id === selectedEmailId) ||
+      filteredEmails.find((e) => e.id === selectedEmailId) ||
+      null
+    );
+  }, [activeMailboxEmails, filteredEmails, selectedEmailId]);
 
   // Matched Reply-From Identity for the currently open conversation
   const matchedReplyIdentity = useMemo(() => {
@@ -1458,96 +1460,121 @@ export function JmapWebmailClient({
     }
   }, [selectedEmail, activeMailboxEmails, loadFullThread]);
 
-  // Sync canonical URL (/mail/[folder], /mail/thread/[threadId], /mail/compose/[draftId]) with folder, thread, & draft state
-  const isSyncingFromUrlRef = React.useRef(false);
+  // Route is the single source of truth for folder, thread, and compose-draft destinations.
+  // Deliberate user actions push history entries; state changes NEVER auto-push URLs.
+  const [routeThreadStatus, setRouteThreadStatus] = useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
+  const [routeThreadRetryNonce, setRouteThreadRetryNonce] = useState(0);
+  const [unknownFolderSlug, setUnknownFolderSlug] = useState<string | null>(null);
+  const threadOpenedInAppRef = React.useRef(false);
+  const composeOpenedInAppRef = React.useRef(false);
   const openedRouteDraftRef = React.useRef<string | null>(null);
+  const prevComposeOpenRef = React.useRef(composeState.isOpen);
+
   useEffect(() => {
     if (!pathname) return;
+    const controller = new AbortController();
+
     const composeMatch = pathname.match(/^\/mail\/compose\/([^/]+)/);
     if (composeMatch) {
+      setUnknownFolderSlug(null);
+      setRouteThreadStatus('idle');
       const targetDraftId = decodeURIComponent(composeMatch[1]);
       if (openedRouteDraftRef.current !== targetDraftId) {
         const existingDraft = activeMailboxEmails.find((e) => e.id === targetDraftId);
-        if (existingDraft) {
+        if (existingDraft && !existingDraft.isSummaryOnly) {
           openedRouteDraftRef.current = targetDraftId;
-          isSyncingFromUrlRef.current = true;
           setActiveFolder('drafts');
           openComposeDraft(existingDraft);
-        } else if (currentUser && !currentUser.mfaPending && !fetchedThreadsRef.current.has(`draft:${targetDraftId}`)) {
-          fetchedThreadsRef.current.add(`draft:${targetDraftId}`);
-          void loadFullThread(targetDraftId, targetDraftId).then((msgs) => {
+        } else if (currentUser && !currentUser.mfaPending) {
+          void loadFullThread('', targetDraftId, {
+            byMessageId: true,
+            signal: controller.signal,
+          }).then((msgs) => {
+            if (controller.signal.aborted) return;
             const found = msgs.find((m) => m.id === targetDraftId) || msgs[0];
             if (found) {
               openedRouteDraftRef.current = targetDraftId;
-              isSyncingFromUrlRef.current = true;
               setActiveFolder('drafts');
               openComposeDraft(found);
             }
           });
         }
       }
-      return;
+      return () => controller.abort();
     }
+    openedRouteDraftRef.current = null;
 
     const threadMatch = pathname.match(/^\/mail\/thread\/([^/]+)/);
     if (threadMatch) {
+      setUnknownFolderSlug(null);
       const targetThreadId = decodeURIComponent(threadMatch[1]);
       const matching = activeMailboxEmails
         .filter((e) => e.threadId === targetThreadId || e.id === targetThreadId)
         .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
       if (matching.length > 0) {
+        setRouteThreadStatus('ready');
         if (selectedEmailId !== matching[0].id) {
-          isSyncingFromUrlRef.current = true;
           setSelectedEmailId(matching[0].id);
         }
-      } else if (currentUser && !currentUser.mfaPending && !fetchedThreadsRef.current.has(`direct:${targetThreadId}`)) {
-        fetchedThreadsRef.current.add(`direct:${targetThreadId}`);
-        void loadFullThread(targetThreadId).then((msgs) => {
+      } else if (currentUser && !currentUser.mfaPending) {
+        setRouteThreadStatus('loading');
+        void loadFullThread(targetThreadId, undefined, { signal: controller.signal }).then((msgs) => {
+          if (controller.signal.aborted) return;
           if (msgs.length > 0) {
-            isSyncingFromUrlRef.current = true;
+            setRouteThreadStatus('ready');
             setSelectedEmailId(msgs[msgs.length - 1].id);
+          } else {
+            setRouteThreadStatus('unavailable');
           }
         });
       }
-      return;
+      return () => controller.abort();
     }
 
-    const folderMatch = pathname.match(/^\/mail\/([a-z]+)(?:\/|$)/i);
+    setRouteThreadStatus('idle');
+    const folderMatch = pathname.match(/^\/mail\/([^/]+)(?:\/|$)/i);
     if (folderMatch) {
-      const slug = folderMatch[1].toLowerCase() as JmapFolderRole;
+      const slug = decodeURIComponent(folderMatch[1]).toLowerCase() as JmapFolderRole;
       if (VALID_URL_FOLDERS.has(slug)) {
+        setUnknownFolderSlug(null);
         if (activeFolder !== slug) {
-          isSyncingFromUrlRef.current = true;
           setActiveFolder(slug);
         }
         if (selectedEmailId !== null) {
-          isSyncingFromUrlRef.current = true;
+          setSelectedEmailId(null);
+        }
+      } else {
+        setUnknownFolderSlug(decodeURIComponent(folderMatch[1]));
+        if (selectedEmailId !== null) {
           setSelectedEmailId(null);
         }
       }
     }
-  }, [pathname, activeMailboxEmails, currentUser, loadFullThread, openComposeDraft, VALID_URL_FOLDERS]);
 
-  // Push intentional folder/thread destinations to browser history so Back closes a thread before leaving its folder
+    return () => controller.abort();
+  }, [
+    pathname,
+    activeMailboxEmails,
+    currentUser,
+    loadFullThread,
+    openComposeDraft,
+    VALID_URL_FOLDERS,
+    routeThreadRetryNonce,
+  ]);
+
+  // When closing the composer on a /mail/compose/[draftId] route, return to originating folder or Drafts
   useEffect(() => {
-    if (isSyncingFromUrlRef.current) {
-      isSyncingFromUrlRef.current = false;
-      return;
-    }
-    if (!pathname || !pathname.startsWith('/mail')) return;
-    if (pathname.startsWith('/mail/compose/')) return;
-    if (selectedEmail) {
-      const targetUrl = `/mail/thread/${encodeURIComponent(selectedEmail.threadId || selectedEmail.id)}`;
-      if (pathname !== targetUrl) {
-        router.push(targetUrl);
-      }
-    } else {
-      const targetUrl = `/mail/${activeFolder}`;
-      if (pathname !== targetUrl) {
-        router.push(targetUrl);
+    const wasOpen = prevComposeOpenRef.current;
+    prevComposeOpenRef.current = composeState.isOpen;
+    if (wasOpen && !composeState.isOpen && pathname?.startsWith('/mail/compose/')) {
+      if (composeOpenedInAppRef.current) {
+        composeOpenedInAppRef.current = false;
+        router.back();
+      } else {
+        router.replace('/mail/drafts');
       }
     }
-  }, [activeFolder, selectedEmail, pathname, router]);
+  }, [composeState.isOpen, pathname, router]);
 
   // Non-jumping "New messages" pill when new inbox rows arrive while user is scrolled down
   const [newMessagesPillCount, setNewMessagesPillCount] = useState(0);
@@ -2804,9 +2831,10 @@ export function JmapWebmailClient({
                   }
                 }}
                 onClick={() => {
-                  setActiveFolder(folder.id);
                   setSelectedAliasFilter(null);
                   setSelectedEmailId(null);
+                  setActiveFolder(folder.id);
+                  router.push(`/mail/${folder.id}`);
                   if (isMobileDrawer) setIsMobileDrawerOpen(false);
                 }}
                 className={cn(
@@ -3910,10 +3938,17 @@ export function JmapWebmailClient({
                     }}
                     onClick={() => {
                       if (email.folder === 'drafts' || activeFolder === 'drafts') {
+                        composeOpenedInAppRef.current = true;
+                        openedRouteDraftRef.current = email.id;
                         openComposeDraft(email);
+                        router.push(`/mail/compose/${encodeURIComponent(email.id)}`);
                         return;
                       }
+                      threadOpenedInAppRef.current = true;
                       setSelectedEmailId(email.id);
+                      router.push(
+                        `/mail/thread/${encodeURIComponent(email.threadId || email.id)}`
+                      );
                       if (isRowUnread) {
                         const threadUnreadIds = email.threadId
                           ? activeMailboxEmails
@@ -4175,10 +4210,50 @@ export function JmapWebmailClient({
           <div
             className={cn(
               'flex-1 flex flex-col min-w-0 h-full overflow-y-auto bg-white',
-              !selectedEmailId && 'hidden md:flex'
+              !selectedEmailId && routeThreadStatus === 'idle' && !unknownFolderSlug && 'hidden md:flex'
             )}
           >
-            {selectedEmailId && !selectedEmail && (isEmailsLoading || isRefreshing) ? (
+            {unknownFolderSlug ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-900">Folder unavailable</p>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  The folder <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded">{unknownFolderSlug}</span> does not exist in this mailbox.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => router.push('/mail/inbox')}
+                  className="bg-slate-900 text-white hover:bg-slate-800"
+                >
+                  Open inbox
+                </Button>
+              </div>
+            ) : routeThreadStatus === 'unavailable' && !selectedEmail ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-900">Conversation unavailable</p>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  This conversation could not be loaded or is no longer available in your mailbox.
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setRouteThreadRetryNonce((n) => n + 1)}
+                  >
+                    Retry
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => router.push('/mail/inbox')}
+                    className="bg-slate-900 text-white hover:bg-slate-800"
+                  >
+                    Open inbox
+                  </Button>
+                </div>
+              </div>
+            ) : (routeThreadStatus === 'loading' || (selectedEmailId && (isEmailsLoading || isRefreshing))) && !selectedEmail ? (
               <div className="flex-1 flex flex-col p-6 max-w-4xl space-y-6 animate-pulse">
                 <div className="space-y-2 pb-4 border-b border-zinc-200">
                   <div className="h-6 w-2/3 bg-slate-200 rounded" />
@@ -4208,11 +4283,19 @@ export function JmapWebmailClient({
                 <div className="md:hidden sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-zinc-200/90 -mx-4 -mt-4 px-3 py-2 flex items-center justify-between gap-1 shrink-0 mb-2 shadow-2xs">
                   <button
                     type="button"
-                    onClick={() => setSelectedEmailId(null)}
+                    onClick={() => {
+                      if (threadOpenedInAppRef.current) {
+                        threadOpenedInAppRef.current = false;
+                        router.back();
+                      } else {
+                        const targetFolder = selectedEmail.folder || activeFolder || 'inbox';
+                        router.push(`/mail/${targetFolder}`);
+                      }
+                    }}
                     className="inline-flex items-center gap-1 py-1.5 px-2 -ml-1 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 hover:bg-slate-100 transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-                    <span className="capitalize">{activeFolder}</span>
+                    <span className="capitalize">{selectedEmail.folder || activeFolder}</span>
                   </button>
 
                   <div className="flex items-center gap-0.5">
