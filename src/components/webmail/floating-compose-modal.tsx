@@ -1112,6 +1112,30 @@ export function FloatingComposeModal() {
     });
   };
 
+  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
+
+  // Track visualViewport height on mobile so composer controls & Send button stay reachable when keyboard opens
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const updateHeight = () => {
+      if (window.innerWidth < 640) {
+        setMobileViewportHeight(Math.round(vv.height));
+      } else {
+        setMobileViewportHeight(null);
+      }
+    };
+    updateHeight();
+    vv.addEventListener('resize', updateHeight);
+    vv.addEventListener('scroll', updateHeight);
+    window.addEventListener('resize', updateHeight);
+    return () => {
+      vv.removeEventListener('resize', updateHeight);
+      vv.removeEventListener('scroll', updateHeight);
+      window.removeEventListener('resize', updateHeight);
+    };
+  }, []);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -1122,10 +1146,11 @@ export function FloatingComposeModal() {
   return (
     <div
       onKeyDown={handleKeyDown}
+      style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
       className={cn(
         'fixed z-50 bg-white transition-all duration-200 flex flex-col overflow-hidden',
-        // Mobile screen: full screen
-        'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none',
+        // Mobile screen: full screen with safe-area padding
+        'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
         // Desktop / tablet: bottom-right floating
         'sm:inset-auto sm:bottom-0 sm:right-6 sm:border sm:border-zinc-200 sm:rounded-t-xl sm:shadow-2xl',
         isMinimized
@@ -1138,7 +1163,7 @@ export function FloatingComposeModal() {
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="h-11 sm:h-11 bg-zinc-900 text-white px-3 sm:px-4 flex items-center justify-between shrink-0 cursor-pointer select-none"
+        className="h-12 sm:h-11 bg-zinc-900 text-white px-3 sm:px-4 flex items-center justify-between shrink-0 cursor-pointer select-none"
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1147,10 +1172,11 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               handleCloseModal();
             }}
-            className="sm:hidden p-1 text-zinc-400 hover:text-white rounded"
+            className="sm:hidden min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-zinc-400 hover:text-white rounded"
             title="Close"
+            aria-label="Close composer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
           <span className="font-medium text-xs tracking-tight truncate">
             {composeState.subject ? composeState.subject : 'New message'}

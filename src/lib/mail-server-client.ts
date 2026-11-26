@@ -1,8 +1,6 @@
-import https from 'https';
-
 /**
  * Shared Stalwart JMAP server client with fail-closed credential loading,
- * resilient TLS handling, and domain-qualified account resolution.
+ * strict TLS verification, and domain-qualified account resolution.
  */
 
 export async function stalwartFetch(
@@ -49,61 +47,6 @@ export async function stalwartFetch(
       json: () => res.json(),
       arrayBuffer: () => res.arrayBuffer(),
     };
-  } catch (err: any) {
-    const causeCode = err?.cause?.code || err?.code || '';
-    if (
-      causeCode === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
-      causeCode === 'SELF_SIGNED_CERT_IN_CHAIN' ||
-      causeCode === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'
-    ) {
-      return new Promise((resolve, reject) => {
-        const parsed = new URL(urlStr);
-        const bodyBuf = options.body
-          ? typeof options.body === 'string'
-            ? Buffer.from(options.body, 'utf8')
-            : options.body
-          : undefined;
-        const req = https.request(
-          {
-            hostname: parsed.hostname,
-            port: parsed.port || 443,
-            path: parsed.pathname + parsed.search,
-            method,
-            headers: {
-              ...headers,
-              ...(bodyBuf ? { 'Content-Length': String(bodyBuf.byteLength) } : {}),
-            },
-            rejectUnauthorized: false,
-            timeout: timeoutMs,
-          },
-          (res) => {
-            const chunks: Buffer[] = [];
-            res.on('data', (c) => chunks.push(Buffer.from(c)));
-            res.on('end', () => {
-              const fullBuf = Buffer.concat(chunks);
-              const status = res.statusCode || 500;
-              resolve({
-                ok: status >= 200 && status < 300,
-                status,
-                statusText: res.statusMessage || '',
-                headers: res.headers,
-                text: async () => fullBuf.toString('utf8'),
-                json: async () => JSON.parse(fullBuf.toString('utf8')),
-                arrayBuffer: async () =>
-                  fullBuf.buffer.slice(fullBuf.byteOffset, fullBuf.byteOffset + fullBuf.byteLength),
-              });
-            });
-          }
-        );
-        req.on('error', reject);
-        req.on('timeout', () => {
-          req.destroy(new Error('Stalwart HTTPS request timed out'));
-        });
-        if (bodyBuf) req.write(bodyBuf);
-        req.end();
-      });
-    }
-    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -217,32 +160,148 @@ export function matchStalwartAccountByEmail(
 }
 
 const accountIdCache = new Map<string, { id: string; cachedAt: number }>();
-const CACHE_TTL_MS = 60 * 1000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
 
-export async function resolveStalwartAccountId(email: string): Promise<string | null> {
+export class StalwartResolutionError extends Error {
+  readonly status: number;
+  readonly retryable: boolean;
+
+  constructor(message: string, status = 503, retryable = true) {
+    super(message);
+    this.name = 'StalwartResolutionError';
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+export function invalidateStalwartAccountCache(email: string, orgId?: string, userId?: string): void {
   const cleanEmail = email.toLowerCase().trim();
-  const cached = accountIdCache.get(cleanEmail);
+  accountIdCache.delete(cleanEmail);
+  if (orgId && userId) {
+    accountIdCache.delete(`${orgId}::${userId}::${cleanEmail}`);
+  }
+}
+
+async function backfillStalwartAccountId(
+  orgId: string,
+  userId: string,
+  stalwartAccountId: string
+): Promise<void> {
+  const controlPlaneUrl = (
+    process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
+  ).replace(/\/$/, '');
+  const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+  if (!internalSecret || !orgId || !userId || !stalwartAccountId) return;
+  try {
+    await fetch(`${controlPlaneUrl}/api/mail/v1/session`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${internalSecret}`,
+      },
+      body: JSON.stringify({ orgId, userId, stalwartAccountId }),
+      cache: 'no-store',
+    });
+  } catch {
+    // Non-fatal backfill failure; next request will retry if needed
+  }
+}
+
+/**
+ * Resolves the immutable Stalwart account ID for a verified session.
+ * 1. Uses session.stalwartAccountId directly (0 Stalwart calls on cold start).
+ * 2. Falls back to process-local cache keyed by tenant + user + email.
+ * 3. On miss, queries Stalwart and backfills the mapping to the control plane.
+ * 4. Throws StalwartResolutionError (retryable 503) on upstream failures so outages
+ *    never render as an empty inbox.
+ */
+export async function resolveStalwartAccountIdForSession(session: {
+  orgId?: string;
+  userId?: string;
+  email: string;
+  stalwartAccountId?: string;
+}): Promise<string> {
+  const cleanEmail = session.email.toLowerCase().trim();
+  const scopedKey =
+    session.orgId && session.userId
+      ? `${session.orgId}::${session.userId}::${cleanEmail}`
+      : cleanEmail;
+
+  if (session.stalwartAccountId && session.stalwartAccountId.trim()) {
+    const id = session.stalwartAccountId.trim();
+    accountIdCache.set(scopedKey, { id, cachedAt: Date.now() });
+    accountIdCache.set(cleanEmail, { id, cachedAt: Date.now() });
+    return id;
+  }
+
+  const cached = accountIdCache.get(scopedKey) || accountIdCache.get(cleanEmail);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
     return cached.id;
   }
 
   try {
-    const data = await callStalwartJmap([
-      ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
-      ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
-    ]);
-    const responses = data.methodResponses || [];
-    const accList: any[] = responses.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
-    const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
-
-    const match = matchStalwartAccountByEmail(accList, domList, cleanEmail);
-    if (match && match.id) {
-      accountIdCache.set(cleanEmail, { id: match.id, cachedAt: Date.now() });
-      return match.id;
+    // Fast targeted lookup via x:Account/query before falling back to full scan
+    let resolvedId: string | null = null;
+    try {
+      const qData = await callStalwartJmap([
+        ['x:Account/query', { accountId: 'b', filter: { text: cleanEmail }, limit: 10 }, 'accQ'],
+      ]);
+      const qIds: string[] =
+        qData.methodResponses?.find((r: any) => r[0] === 'x:Account/query')?.[1]?.ids || [];
+      if (qIds.length > 0) {
+        const gData = await callStalwartJmap([
+          ['x:Account/get', { accountId: 'b', ids: qIds }, 'accG'],
+          ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
+        ]);
+        const gRes = gData.methodResponses || [];
+        const qAccList: any[] = gRes.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
+        const qDomList: any[] = gRes.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
+        const qMatch = matchStalwartAccountByEmail(qAccList, qDomList, cleanEmail);
+        if (qMatch?.id) resolvedId = String(qMatch.id);
+      }
+    } catch {
+      // Fallback to full list below if x:Account/query is unavailable
     }
-    return null;
-  } catch (err) {
-    console.warn('[JMAP resolveStalwartAccountId] Error:', err);
+
+    if (!resolvedId) {
+      const data = await callStalwartJmap([
+        ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
+        ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
+      ]);
+      const responses = data.methodResponses || [];
+      const accList: any[] = responses.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
+      const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
+
+      const match = matchStalwartAccountByEmail(accList, domList, cleanEmail);
+      if (match && match.id) {
+        resolvedId = String(match.id);
+      }
+    }
+
+    if (resolvedId) {
+      accountIdCache.set(scopedKey, { id: resolvedId, cachedAt: Date.now() });
+      accountIdCache.set(cleanEmail, { id: resolvedId, cachedAt: Date.now() });
+      if (session.orgId && session.userId) {
+        void backfillStalwartAccountId(session.orgId, session.userId, resolvedId);
+      }
+      return resolvedId;
+    }
+    throw new StalwartResolutionError('Mailbox account not found on mail server.', 503, true);
+  } catch (err: any) {
+    if (err instanceof StalwartResolutionError) throw err;
+    console.warn('[JMAP resolveStalwartAccountIdForSession] Error:', err);
+    throw new StalwartResolutionError(
+      'Mail server temporarily unavailable. Please retry.',
+      503,
+      true
+    );
+  }
+}
+
+export async function resolveStalwartAccountId(email: string): Promise<string | null> {
+  try {
+    return await resolveStalwartAccountIdForSession({ email });
+  } catch {
     return null;
   }
 }

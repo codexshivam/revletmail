@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
+import { usePathname, useRouter } from 'next/navigation';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -148,14 +149,31 @@ export function JmapWebmailClient({
     refreshMailbox,
     hasMoreEmails,
     isLoadingMore,
+    serverFolderCounts,
+    mailSyncError,
+    loadingThreadId,
+    loadFolderEmails,
+    loadFullThread,
     loadMoreEmails,
     serverSearchEmails,
     userSettings,
     updateUserSettings,
   } = useRevletMail();
   const { toast } = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
+  const VALID_URL_FOLDERS = useMemo(
+    () => new Set<JmapFolderRole>(['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'archive', 'spam', 'trash']),
+    []
+  );
 
-  const [activeFolder, setActiveFolder] = useState<JmapFolderRole>('inbox');
+  const initialFolderFromPath = useMemo<JmapFolderRole>(() => {
+    const match = (pathname || '').match(/^\/mail\/([a-z]+)(?:\/|$)/i);
+    const slug = match?.[1]?.toLowerCase() as JmapFolderRole | undefined;
+    return slug && VALID_URL_FOLDERS.has(slug) ? slug : 'inbox';
+  }, []);
+
+  const [activeFolder, setActiveFolder] = useState<JmapFolderRole>(initialFolderFromPath);
   const [dragOverFolder, setDragOverFolder] = useState<JmapFolderRole | null>(null);
   const [selectedAliasFilter, setSelectedAliasFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -997,29 +1015,30 @@ export function JmapWebmailClient({
   }, [selectedEmail, sortedJmapIdentities]);
 
   const folderCounts = useMemo(() => {
-    const inboxUnread = activeMailboxEmails.filter(
+    const localInboxUnread = activeMailboxEmails.filter(
       (e) => e.folder === 'inbox' && e.isUnread
     ).length;
     const starredCount = activeMailboxEmails.filter(
       (e) => e.isFlagged && e.folder !== 'trash' && e.folder !== 'spam'
     ).length;
-    const snoozedCount = activeMailboxEmails.filter(
+    const localSnoozed = activeMailboxEmails.filter(
       (e) => e.folder === 'snoozed'
     ).length;
-    const sentCount = activeMailboxEmails.filter((e) => e.folder === 'sent').length;
-    const draftsCount = activeMailboxEmails.filter((e) => e.folder === 'drafts').length;
-    const spamCount = activeMailboxEmails.filter((e) => e.folder === 'spam').length;
-    const trashCount = activeMailboxEmails.filter((e) => e.folder === 'trash').length;
+    const localSent = activeMailboxEmails.filter((e) => e.folder === 'sent').length;
+    const localDrafts = activeMailboxEmails.filter((e) => e.folder === 'drafts').length;
+    const localSpam = activeMailboxEmails.filter((e) => e.folder === 'spam').length;
+    const localTrash = activeMailboxEmails.filter((e) => e.folder === 'trash').length;
+
     return {
-      inboxUnread,
+      inboxUnread: Math.max(serverFolderCounts.inbox?.unread || 0, localInboxUnread),
       starredCount,
-      snoozedCount,
-      sentCount,
-      draftsCount,
-      spamCount,
-      trashCount,
+      snoozedCount: Math.max(serverFolderCounts.snoozed?.total || 0, localSnoozed),
+      sentCount: Math.max(serverFolderCounts.sent?.total || 0, localSent),
+      draftsCount: Math.max(serverFolderCounts.drafts?.total || 0, localDrafts),
+      spamCount: Math.max(serverFolderCounts.spam?.total || 0, localSpam),
+      trashCount: Math.max(serverFolderCounts.trash?.total || 0, localTrash),
     };
-  }, [activeMailboxEmails]);
+  }, [activeMailboxEmails, serverFolderCounts]);
 
   // Global Gmail-Parity Keyboard Shortcuts
   useEffect(() => {
@@ -1350,7 +1369,7 @@ export function JmapWebmailClient({
     listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Precompute thread message counts across email store (excluding Trash/Spam unless viewing them)
+  // Precompute thread message counts across email store (preferring server-computed threadMessageCount)
   const threadCounts = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of activeMailboxEmails) {
@@ -1358,10 +1377,149 @@ export function JmapWebmailClient({
       if (activeFolder !== 'trash' && activeFolder !== 'spam' && (e.folder === 'trash' || e.folder === 'spam')) {
         continue;
       }
-      map.set(e.threadId, (map.get(e.threadId) || 0) + 1);
+      const nextCount = (map.get(e.threadId) || 0) + 1;
+      const serverCount = typeof e.threadMessageCount === 'number' ? e.threadMessageCount : 0;
+      map.set(e.threadId, Math.max(nextCount, serverCount));
     }
     return map;
   }, [activeMailboxEmails, activeFolder]);
+
+  // Preserve list scroll position & page per (account, folder, search) across folder switches & thread opens
+  const folderViewStateRef = React.useRef<
+    Map<string, { scrollTop: number; page: number }>
+  >(new Map());
+  const prevViewKeyRef = React.useRef<string>('');
+  const currentViewKey = `${activeMailbox?.id || 'default'}::${activeFolder}::${searchQuery.trim()}`;
+
+  // Fetch 50 summaries on demand when switching folders (0ms if folder is already loaded)
+  useEffect(() => {
+    if (!currentUser || currentUser.mfaPending) return;
+    void loadFolderEmails(activeFolder);
+  }, [activeFolder, currentUser, loadFolderEmails]);
+
+  // Save & restore scroll position + page when switching folders or returning from a thread
+  useEffect(() => {
+    const prevKey = prevViewKeyRef.current;
+    if (prevKey && prevKey !== currentViewKey && listScrollRef.current) {
+      folderViewStateRef.current.set(prevKey, {
+        scrollTop: listScrollRef.current.scrollTop,
+        page: currentPage,
+      });
+    }
+    prevViewKeyRef.current = currentViewKey;
+    const saved = folderViewStateRef.current.get(currentViewKey);
+    if (saved) {
+      if (saved.page !== currentPage) setCurrentPage(saved.page);
+      requestAnimationFrame(() => {
+        if (listScrollRef.current) {
+          listScrollRef.current.scrollTop = saved.scrollTop;
+        }
+      });
+    }
+  }, [currentViewKey]);
+
+  // Restore exact scroll position when closing a thread back to the list
+  const lastListScrollBeforeOpenRef = React.useRef<number>(0);
+  useEffect(() => {
+    if (selectedEmailId) {
+      if (listScrollRef.current) {
+        lastListScrollBeforeOpenRef.current = listScrollRef.current.scrollTop;
+        folderViewStateRef.current.set(currentViewKey, {
+          scrollTop: listScrollRef.current.scrollTop,
+          page: currentPage,
+        });
+      }
+    } else if (lastListScrollBeforeOpenRef.current > 0) {
+      const targetTop = lastListScrollBeforeOpenRef.current;
+      requestAnimationFrame(() => {
+        if (listScrollRef.current) {
+          listScrollRef.current.scrollTop = targetTop;
+        }
+      });
+    }
+  }, [selectedEmailId, currentViewKey, currentPage]);
+
+  // Fetch full thread bodies & attachments on demand when opening a summary row
+  const fetchedThreadsRef = React.useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!selectedEmail) return;
+    const key = selectedEmail.threadId || selectedEmail.id;
+    const localCount = activeMailboxEmails.filter(
+      (e) => e.threadId === selectedEmail.threadId
+    ).length;
+    const needsFullThread =
+      Boolean(selectedEmail.isSummaryOnly) ||
+      (typeof selectedEmail.threadMessageCount === 'number' &&
+        selectedEmail.threadMessageCount > localCount &&
+        !fetchedThreadsRef.current.has(key));
+    if (needsFullThread) {
+      fetchedThreadsRef.current.add(key);
+      void loadFullThread(selectedEmail.threadId, selectedEmail.id);
+    }
+  }, [selectedEmail, activeMailboxEmails, loadFullThread]);
+
+  // Sync canonical URL (/mail/[folder] and /mail/thread/[threadId]) with folder & thread selection
+  const isSyncingFromUrlRef = React.useRef(false);
+  useEffect(() => {
+    if (!pathname) return;
+    const threadMatch = pathname.match(/^\/mail\/thread\/([^/]+)/);
+    if (threadMatch) {
+      const targetThreadId = decodeURIComponent(threadMatch[1]);
+      const matching = activeMailboxEmails
+        .filter((e) => e.threadId === targetThreadId || e.id === targetThreadId)
+        .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
+      if (matching.length > 0) {
+        if (selectedEmailId !== matching[0].id) {
+          isSyncingFromUrlRef.current = true;
+          setSelectedEmailId(matching[0].id);
+        }
+      } else if (currentUser && !currentUser.mfaPending && !fetchedThreadsRef.current.has(`direct:${targetThreadId}`)) {
+        fetchedThreadsRef.current.add(`direct:${targetThreadId}`);
+        void loadFullThread(targetThreadId).then((msgs) => {
+          if (msgs.length > 0) {
+            isSyncingFromUrlRef.current = true;
+            setSelectedEmailId(msgs[msgs.length - 1].id);
+          }
+        });
+      }
+      return;
+    }
+
+    const folderMatch = pathname.match(/^\/mail\/([a-z]+)(?:\/|$)/i);
+    if (folderMatch) {
+      const slug = folderMatch[1].toLowerCase() as JmapFolderRole;
+      if (VALID_URL_FOLDERS.has(slug)) {
+        if (activeFolder !== slug) {
+          isSyncingFromUrlRef.current = true;
+          setActiveFolder(slug);
+        }
+        if (selectedEmailId !== null) {
+          isSyncingFromUrlRef.current = true;
+          setSelectedEmailId(null);
+        }
+      }
+    }
+  }, [pathname, activeMailboxEmails, currentUser, loadFullThread, VALID_URL_FOLDERS]);
+
+  // Push intentional folder/thread destinations to browser history so Back closes a thread before leaving its folder
+  useEffect(() => {
+    if (isSyncingFromUrlRef.current) {
+      isSyncingFromUrlRef.current = false;
+      return;
+    }
+    if (!pathname || !pathname.startsWith('/mail')) return;
+    if (selectedEmail) {
+      const targetUrl = `/mail/thread/${encodeURIComponent(selectedEmail.threadId || selectedEmail.id)}`;
+      if (pathname !== targetUrl) {
+        router.push(targetUrl);
+      }
+    } else {
+      const targetUrl = `/mail/${activeFolder}`;
+      if (pathname !== targetUrl) {
+        router.push(targetUrl);
+      }
+    }
+  }, [activeFolder, selectedEmail, pathname, router]);
 
   // Messages belonging to the same thread as the currently selected email
   const activeThreadEmails = useMemo(() => {
@@ -2861,9 +3019,9 @@ export function JmapWebmailClient({
   };
 
   return (
-    <div className="h-screen w-full flex bg-white overflow-hidden text-zinc-900 antialiased">
+    <div className="h-screen h-[100dvh] w-full flex bg-white overflow-hidden text-zinc-900 antialiased pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {/* 1. LEFT NAVIGATION RAIL (Desktop: permanent; untouched layout) */}
-      <aside className="hidden lg:flex w-60 bg-slate-50 border-r border-slate-200 flex-col shrink-0 h-screen select-none">
+      <aside className="hidden lg:flex w-60 bg-slate-50 border-r border-slate-200 flex-col shrink-0 h-full select-none">
         {renderSidebarNav(false)}
       </aside>
 
@@ -2878,7 +3036,7 @@ export function JmapWebmailClient({
       </Sheet>
 
       {/* 2. MAIN WORKSPACE: HEADER + SPLIT THREAD LIST & READING PANE */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-white">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-white">
         {/* Top Header Bar: Responsive height (h-14 sm:h-16) */}
         <header className="h-14 sm:h-16 border-b border-zinc-200/80 px-3 sm:px-5 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 bg-white">
           {/* Mobile & Tablet Drawer Trigger + Brand Logo */}

@@ -25,6 +25,7 @@ export interface MailUserSession {
   mfaVerified?: boolean;
   enforceMfa?: boolean;
   enrolledMethods?: string[];
+  stalwartAccountId?: string;
   identities: Array<{
     id: string;
     name: string;

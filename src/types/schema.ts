@@ -247,6 +247,8 @@ export interface JmapEmail {
   hasAttachment: boolean;
   attachments: JmapAttachment[];
   sizeBytes: number;
+  isSummaryOnly?: boolean;
+  threadMessageCount?: number;
   calendarInvite?: CalendarInviteData | null;
   securityDetails?: EmailSecurityDetails;
   headers?: {

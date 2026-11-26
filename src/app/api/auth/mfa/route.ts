@@ -10,6 +10,12 @@ import {
   STEPUP_COOKIE_NAME,
 } from '@/lib/session';
 import { emitSiemAuditEvent } from '@/lib/governance-engine';
+import {
+  resolveExpectedRpId,
+  StoredPasskey,
+  verifyPasskeyAssertion,
+  verifyPasskeyRegistration,
+} from '@/lib/webauthn-verify';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -17,7 +23,7 @@ interface UserMfaRecord {
   totpEnabled: boolean;
   totpSecret?: string;
   totpPendingSecret?: string;
-  passkeys: Array<{ id: string; label: string; createdAt: string }>;
+  passkeys: StoredPasskey[];
   pendingChallenge?: { challenge: string; type: 'create' | 'get'; expiresAt: number };
   secondaryEmail?: string;
   secondaryEmailVerified: boolean;
@@ -148,6 +154,7 @@ function upgradeSessionIfPending(
     enrolledMethods: methods,
     mfaPending: false,
     mfaVerified: true,
+    ...(session.stalwartAccountId ? { stalwartAccountId: session.stalwartAccountId } : {}),
     identities: session.identities,
   };
   const nextToken = createSessionToken(upgraded);
@@ -401,16 +408,34 @@ export async function POST(req: NextRequest) {
   if (action === 'passkey_register_verify') {
     const credentialId = typeof body.credentialId === 'string' ? body.credentialId : '';
     const clientDataJSON = typeof body.clientDataJSON === 'string' ? body.clientDataJSON : '';
+    const publicKeySpki = typeof body.publicKey === 'string' ? body.publicKey : '';
+    const publicKeyAlgorithm = typeof body.publicKeyAlgorithm === 'number' ? body.publicKeyAlgorithm : -7;
+    const authenticatorData = typeof body.authenticatorData === 'string' ? body.authenticatorData : undefined;
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : 'Passkey';
     if (!rec.pendingChallenge || rec.pendingChallenge.type !== 'create' || rec.pendingChallenge.expiresAt < Date.now()) {
       return NextResponse.json({ ok: false, error: 'Passkey challenge expired.' }, { status: 400 });
     }
-    const clientData = JSON.parse(Buffer.from(clientDataJSON, 'base64url').toString('utf8'));
-    if (clientData.type !== 'webauthn.create' || clientData.challenge !== rec.pendingChallenge.challenge) {
-      return NextResponse.json({ ok: false, error: 'Passkey challenge mismatch.' }, { status: 400 });
+    const regCheck = verifyPasskeyRegistration({
+      req,
+      expectedChallenge: rec.pendingChallenge.challenge,
+      credentialId,
+      clientDataJSON,
+      publicKeySpki,
+      publicKeyAlgorithm,
+      authenticatorData,
+    });
+    if (!regCheck.ok) {
+      return NextResponse.json({ ok: false, error: regCheck.error }, { status: 400 });
     }
     rec.pendingChallenge = undefined;
-    rec.passkeys.push({ id: credentialId, label, createdAt: new Date().toISOString() });
+    rec.passkeys.push({
+      id: credentialId,
+      label,
+      createdAt: new Date().toISOString(),
+      publicKeySpki,
+      publicKeyAlgorithm,
+      signCount: regCheck.signCount,
+    });
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     await emitSiemAuditEvent({
       orgId: session.orgId,
@@ -453,6 +478,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       challenge,
+      rpId: resolveExpectedRpId(req),
       allowCredentials: rec.passkeys.map((p) => ({ id: p.id, type: 'public-key' })),
     });
   }
@@ -531,10 +557,23 @@ export async function POST(req: NextRequest) {
       if (!rec.pendingChallenge || rec.pendingChallenge.type !== 'get' || rec.pendingChallenge.expiresAt < Date.now()) {
         return NextResponse.json({ ok: false, error: 'Passkey challenge expired.' }, { status: 400 });
       }
-      const clientData = JSON.parse(Buffer.from(String(body.clientDataJSON || ''), 'base64url').toString('utf8'));
-      if (clientData.type !== 'webauthn.get' || clientData.challenge !== rec.pendingChallenge.challenge) {
-        return NextResponse.json({ ok: false, error: 'Passkey assertion mismatch.' }, { status: 400 });
+      const credentialId = typeof body.credentialId === 'string' ? body.credentialId : '';
+      const matchedPasskey = rec.passkeys.find((p) => p.id === credentialId);
+      if (!matchedPasskey) {
+        return NextResponse.json({ ok: false, error: 'Unrecognized passkey credential.' }, { status: 400 });
       }
+      const assertion = verifyPasskeyAssertion({
+        req,
+        expectedChallenge: rec.pendingChallenge.challenge,
+        passkey: matchedPasskey,
+        clientDataJSON: String(body.clientDataJSON || ''),
+        authenticatorData: String(body.authenticatorData || ''),
+        signature: String(body.signature || ''),
+      });
+      if (!assertion.ok) {
+        return NextResponse.json({ ok: false, error: assertion.error }, { status: 400 });
+      }
+      matchedPasskey.signCount = assertion.nextSignCount;
       rec.pendingChallenge = undefined;
     } else if (method === 'secondary_email') {
       const code = String(body.code || '').trim();

@@ -6,6 +6,8 @@ import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
 import {
   callStalwartJmap as callStalwartJmapRaw,
   resolveStalwartAccountId,
+  resolveStalwartAccountIdForSession,
+  StalwartResolutionError,
 } from '@/lib/mail-server-client';
 import { fetchPersistedUserState } from '@/lib/user-settings-store';
 
@@ -14,9 +16,252 @@ async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, s
   return data.methodResponses || [];
 }
 
+const SUMMARY_EMAIL_PROPERTIES = [
+  'id',
+  'blobId',
+  'threadId',
+  'mailboxIds',
+  'keywords',
+  'from',
+  'to',
+  'cc',
+  'subject',
+  'preview',
+  'receivedAt',
+  'hasAttachment',
+  'size',
+  'messageId',
+  'inReplyTo',
+  'references',
+];
+
+function buildMailboxMaps(mailboxes: any[]) {
+  const mailboxRoleMap = new Map<string, JmapFolderRole>();
+  const roleToMailboxId = new Map<JmapFolderRole, string>();
+  const searchMailboxMap = new Map<string, string>();
+  const folderCounts: Record<JmapFolderRole, { total: number; unread: number }> = {
+    inbox: { total: 0, unread: 0 },
+    starred: { total: 0, unread: 0 },
+    sent: { total: 0, unread: 0 },
+    drafts: { total: 0, unread: 0 },
+    spam: { total: 0, unread: 0 },
+    trash: { total: 0, unread: 0 },
+    archive: { total: 0, unread: 0 },
+    snoozed: { total: 0, unread: 0 },
+  };
+
+  for (const mb of mailboxes) {
+    if (!mb?.id) continue;
+    const role = (mb.role || '').toLowerCase();
+    const name = (mb.name || '').toLowerCase();
+    if (role) searchMailboxMap.set(role, String(mb.id));
+    if (name) searchMailboxMap.set(name, String(mb.id));
+
+    let mapped: JmapFolderRole = 'inbox';
+    if (role === 'inbox' || name === 'inbox') mapped = 'inbox';
+    else if (role === 'sent' || name === 'sent' || name.includes('sent')) mapped = 'sent';
+    else if (role === 'drafts' || name === 'drafts' || name.includes('draft')) mapped = 'drafts';
+    else if (role === 'trash' || name === 'trash' || name.includes('deleted')) mapped = 'trash';
+    else if (role === 'junk' || role === 'spam' || name === 'junk' || name.includes('junk') || name.includes('spam')) mapped = 'spam';
+    else if (role === 'snoozed' || name === 'snoozed' || name.includes('snooze')) mapped = 'snoozed';
+    else if (role === 'archive' || name === 'archive' || name.includes('archive')) mapped = 'archive';
+
+    mailboxRoleMap.set(String(mb.id), mapped);
+    if (!roleToMailboxId.has(mapped)) {
+      roleToMailboxId.set(mapped, String(mb.id));
+    }
+    folderCounts[mapped].total += Number(mb.totalEmails || 0);
+    folderCounts[mapped].unread += Number(mb.unreadEmails || 0);
+  }
+
+  return { mailboxRoleMap, roleToMailboxId, searchMailboxMap, folderCounts };
+}
+
+function mapRawJmapEmail(
+  e: any,
+  session: any,
+  mailboxRoleMap: Map<string, JmapFolderRole>,
+  isSummaryOnly: boolean,
+  threadCounts?: Map<string, number>
+): JmapEmail {
+  let folder: JmapFolderRole = 'inbox';
+  if (e.mailboxIds && typeof e.mailboxIds === 'object') {
+    const roles = Object.entries(e.mailboxIds)
+      .filter(([, isPresent]) => Boolean(isPresent))
+      .map(([mbId]) => mailboxRoleMap.get(mbId))
+      .filter((r): r is JmapFolderRole => Boolean(r));
+
+    if (roles.includes('trash')) folder = 'trash';
+    else if (roles.includes('spam')) folder = 'spam';
+    else if (roles.includes('snoozed')) folder = 'snoozed';
+    else if (roles.includes('archive')) folder = 'archive';
+    else if (roles.includes('drafts')) folder = 'drafts';
+    else if (roles.includes('sent')) folder = 'sent';
+    else if (roles.includes('inbox')) folder = 'inbox';
+    else if (roles.length > 0) folder = roles[0];
+  }
+
+  let bodyText = e.preview || '';
+  let bodyHtml = '';
+  if (!isSummaryOnly) {
+    if (e.textBody && Array.isArray(e.textBody) && e.bodyValues) {
+      for (const part of e.textBody) {
+        if (part.partId && e.bodyValues[part.partId]?.value) {
+          bodyText = e.bodyValues[part.partId].value;
+          break;
+        }
+      }
+    }
+    if (e.htmlBody && Array.isArray(e.htmlBody) && e.bodyValues) {
+      for (const part of e.htmlBody) {
+        if (part.partId && e.bodyValues[part.partId]?.value) {
+          bodyHtml = e.bodyValues[part.partId].value;
+          break;
+        }
+      }
+    }
+    if (!bodyHtml) {
+      bodyHtml = `<div style="white-space: pre-wrap; font-family: sans-serif; font-size: 14px; line-height: 1.5; color: #1e293b;">${escapeHtml(
+        bodyText
+      )}</div>`;
+    }
+  }
+
+  const rawFromEmail = (e.from?.[0]?.email || '').trim();
+  const isSesMailerDaemon = /^mailer-daemon@(?:[\w-]+\.)*amazonses\.com$/i.test(rawFromEmail);
+  const fromAddress = isSesMailerDaemon
+    ? {
+        name: 'Mail Delivery Subsystem',
+        email: (process.env.REVLET_MAILER_DAEMON_EMAIL || 'mailer-daemon@revlet.me').trim(),
+      }
+    : {
+        name: e.from?.[0]?.name || rawFromEmail || 'Unknown',
+        email: rawFromEmail,
+      };
+
+  const toAddresses = Array.isArray(e.to)
+    ? e.to.map((t: any) => ({ name: t.name || t.email, email: t.email }))
+    : folder === 'drafts'
+      ? []
+      : [{ name: session.displayName, email: session.email }];
+
+  const ccAddresses = Array.isArray(e.cc)
+    ? e.cc.map((c: any) => ({ name: c.name || c.email, email: c.email }))
+    : undefined;
+
+  const bccAddresses = Array.isArray(e.bcc)
+    ? e.bcc.map((b: any) => ({ name: b.name || b.email, email: b.email }))
+    : undefined;
+
+  let targetDelivered = folder === 'drafts' ? '' : session.email;
+  if (folder === 'sent' || folder === 'drafts') {
+    targetDelivered = toAddresses[0]?.email || '';
+  } else {
+    const sessionAliasesAndShared = [
+      ...(Array.isArray(session.aliases)
+        ? session.aliases.map((a: string) => a.toLowerCase())
+        : []),
+      ...(Array.isArray(session.sharedMailboxes)
+        ? session.sharedMailboxes.map((sm: any) => (sm.email || '').toLowerCase()).filter(Boolean)
+        : []),
+    ];
+    const matchedAlias = toAddresses
+      .concat(ccAddresses || [])
+      .find((r: any) => r.email && sessionAliasesAndShared.includes(r.email.toLowerCase()));
+
+    if (matchedAlias?.email) {
+      targetDelivered = matchedAlias.email.toLowerCase();
+    } else if (toAddresses[0]?.email && toAddresses[0].email.includes('@')) {
+      targetDelivered = toAddresses[0].email.toLowerCase();
+    }
+  }
+
+  const parsedAttachments = !isSummaryOnly && Array.isArray(e.attachments)
+    ? e.attachments
+        .filter((att: any) => att && att.blobId)
+        .map((att: any) => ({
+          blobId: String(att.blobId),
+          name: String(att.name || 'attachment'),
+          type: String(att.type || 'application/octet-stream'),
+          size: Number(att.size || 0),
+          ...(att.cid ? { cid: String(att.cid) } : {}),
+          disposition: att.disposition === 'inline' ? 'inline' : 'attachment',
+        }))
+    : [];
+
+  const rawHeaders = !isSummaryOnly && Array.isArray(e.headers) ? e.headers : [];
+  const listUnsubHeader = rawHeaders.find(
+    (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
+  );
+  const listUnsubscribe = listUnsubHeader?.value ? String(listUnsubHeader.value) : undefined;
+  const mdnHeader = rawHeaders.find(
+    (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'disposition-notification-to'
+  );
+  const mdnRaw = mdnHeader?.value ? String(mdnHeader.value).trim() : '';
+  const mdnMatch = mdnRaw.match(/<([^>]+)>/) || mdnRaw.match(/([^\s<>]+@[^\s<>]+)/);
+  const dispositionNotificationTo = mdnMatch ? mdnMatch[1].trim() : undefined;
+  const readReceiptSent = Boolean(e.keywords?.$mdnsent);
+  const lowerSubj = String(e.subject || '').toLowerCase();
+  const lowerFrom = String(fromAddress.email || '').toLowerCase();
+  const category: JmapEmail['category'] = listUnsubscribe ||
+    /\b(sale|discount|offer|promo|newsletter|deal|unsubscribe)\b/.test(lowerSubj)
+    ? 'promotions'
+    : /\b(noreply|no-reply|notifications|billing|invoice|receipt|alerts)\b/.test(lowerFrom) ||
+      /\b(invoice|receipt|statement|verification|otp|security alert|password)\b/.test(lowerSubj)
+      ? 'updates'
+      : 'primary';
+
+  const threadId = e.threadId || e.id;
+  const threadMessageCount = threadCounts?.get(threadId);
+
+  return {
+    id: e.id,
+    blobId: e.blobId ? String(e.blobId) : undefined,
+    threadId,
+    mailboxId: session.userId,
+    orgId: session.orgId,
+    folder,
+    category,
+    listUnsubscribe,
+    ...(dispositionNotificationTo ? { dispositionNotificationTo } : {}),
+    ...(readReceiptSent ? { readReceiptSent } : {}),
+    from: fromAddress,
+    to: toAddresses,
+    cc: ccAddresses,
+    bcc: bccAddresses,
+    deliveredTo: targetDelivered,
+    aliasBadge: null,
+    subject: e.subject || '(No Subject)',
+    snippet: (e.preview || bodyText || '').slice(0, 140),
+    bodyText,
+    bodyHtml,
+    receivedAt: e.receivedAt || new Date().toISOString(),
+    isUnread: !e.keywords?.$seen,
+    isFlagged: Boolean(e.keywords?.$flagged),
+    hasAttachment: Boolean(e.hasAttachment || parsedAttachments.length > 0),
+    attachments: parsedAttachments,
+    sizeBytes: e.size || 1024,
+    isSummaryOnly,
+    ...(typeof threadMessageCount === 'number' ? { threadMessageCount } : {}),
+    calendarInvite: isSummaryOnly ? null : parseCalendarInvite(e.attachments, bodyText, bodyHtml),
+    securityDetails: isSummaryOnly
+      ? undefined
+      : parseSecurityDetails(e.headers || e['header:Authentication-Results:asRaw']),
+    headers: {
+      messageId: e.messageId?.[0] || '',
+      inReplyTo: Array.isArray(e.inReplyTo) ? e.inReplyTo : [],
+      references: Array.isArray(e.references) ? e.references : [],
+      dkimResult: 'PASS',
+      spfResult: 'PASS',
+    },
+  };
+}
+
 /**
  * GET /api/mail/emails
- * Fetches real live emails from Stalwart Mail Server for the logged-in session.
+ * - Folder list mode (default): returns up to 50 conversation summaries for the selected folder + Mailbox/get counters.
+ * - Thread/message detail mode (?threadId=... or ?id=...): fetches full text/HTML bodies, attachments, and security headers.
+ * - Delta sync mode (?sinceState=...): returns JMAP Email/changes (created/updated/destroyed) by ID.
  */
 export async function GET(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -30,10 +275,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const accountId = await resolveStalwartAccountId(session.email);
-    if (!accountId) {
-      return NextResponse.json({ ok: true, emails: [], total: 0, position: 0, hasMore: false });
-    }
+    const accountId = await resolveStalwartAccountIdForSession(session);
 
 function buildJmapSearchFilter(
   rawQuery: string,
@@ -141,41 +383,191 @@ function buildJmapSearchFilter(
 }
 
     const url = new URL(req.url);
-    const position = Math.max(0, Number.parseInt(url.searchParams.get('position') || '0', 10) || 0);
-    const limit = Math.min(250, Math.max(10, Number.parseInt(url.searchParams.get('limit') || '250', 10) || 250));
+    const singleId = (url.searchParams.get('id') || '').trim();
+    const threadIdParam = (url.searchParams.get('threadId') || '').trim();
+    const sinceState = (url.searchParams.get('sinceState') || '').trim();
+    const rawFolder = (url.searchParams.get('folder') || '').toLowerCase().trim();
     const q = (url.searchParams.get('q') || '').trim();
+    const modeParam = (url.searchParams.get('mode') || '').toLowerCase().trim();
+    const collapseThreadsParam = url.searchParams.get('collapseThreads');
+    const position = Math.max(0, Number.parseInt(url.searchParams.get('position') || '0', 10) || 0);
+    const defaultLimit = rawFolder === 'all' && !q ? 100 : 50;
+    const limit = Math.min(250, Math.max(10, Number.parseInt(url.searchParams.get('limit') || String(defaultLimit), 10) || defaultLimit));
 
-    let searchMailboxMap: Map<string, string> | undefined;
-    if (q && /\bin:(?:"[^"]+"|\S+)/i.test(q)) {
-      try {
-        const mbRes = await callStalwartJmap([['Mailbox/get', { accountId, ids: null }, 'mbOnly']]);
-        const list = mbRes?.[0]?.[1]?.list;
-        if (Array.isArray(list)) {
-          searchMailboxMap = new Map<string, string>();
-          for (const mb of list) {
-            if (mb?.role && mb?.id) searchMailboxMap.set(String(mb.role).toLowerCase(), String(mb.id));
-            if (mb?.name && mb?.id) searchMailboxMap.set(String(mb.name).toLowerCase(), String(mb.id));
-          }
-        }
-      } catch {
-        // Fallback without inMailbox resolution
-      }
+    // Fetch lightweight Mailbox/get metadata (role -> id + sidebar counters)
+    const mbOnlyRes = await callStalwartJmap([
+      ['Mailbox/get', { accountId, ids: null, properties: ['id', 'name', 'role', 'totalEmails', 'unreadEmails'] }, 'mb'],
+    ]);
+    const mailboxes: any[] = mbOnlyRes.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1]?.list || [];
+    const { mailboxRoleMap, roleToMailboxId, searchMailboxMap, folderCounts } = buildMailboxMaps(mailboxes);
+
+    // 1. On-demand full thread or single message fetch (preserves reading, printing, export)
+    if (threadIdParam || singleId) {
+      const detailCalls: [string, Record<string, unknown>, string][] = threadIdParam
+        ? [
+            ['Thread/get', { accountId, ids: [threadIdParam] }, 'th'],
+            [
+              'Email/get',
+              {
+                accountId,
+                '#ids': { resultOf: 'th', name: 'Thread/get', path: '/list/*/emailIds' },
+                fetchTextBodyValues: true,
+                fetchHTMLBodyValues: true,
+              },
+              'g',
+            ],
+          ]
+        : [
+            [
+              'Email/get',
+              {
+                accountId,
+                ids: [singleId],
+                fetchTextBodyValues: true,
+                fetchHTMLBodyValues: true,
+              },
+              'g',
+            ],
+          ];
+
+      const detailRes = await callStalwartJmap(detailCalls);
+      const getResponse = detailRes.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1];
+      const rawEmails: any[] = getResponse?.list || [];
+      const fullEmails = rawEmails
+        .map((e: any) => mapRawJmapEmail(e, session, mailboxRoleMap, false))
+        .sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
+
+      return NextResponse.json({
+        ok: true,
+        emails: fullEmails,
+        total: fullEmails.length,
+        position: 0,
+        hasMore: false,
+        state: typeof getResponse?.state === 'string' ? getResponse.state : null,
+        folderCounts,
+        mode: 'full',
+      });
     }
 
-    const jmapFilter = q ? buildJmapSearchFilter(q, searchMailboxMap) : undefined;
+    // 2. Delta sync mode via JMAP Email/changes
+    if (sinceState) {
+      const changesRes = await callStalwartJmap([
+        ['Email/changes', { accountId, sinceState, maxChanges: 100 }, 'ch'],
+      ]);
+      const chError = changesRes.find((r: any) => r[0] === 'error' && r[2] === 'ch')?.[1];
+      const chBody = changesRes.find((r: any) => r[0] === 'Email/changes' && r[2] === 'ch')?.[1];
 
-    // Single JMAP batch: Mailbox/get, Email/query (sorted desc), Email/get
-    const responses = await callStalwartJmap([
-      ['Mailbox/get', { accountId, ids: null }, 'mb'],
+      if (chError || !chBody || chBody.hasMoreChanges) {
+        return NextResponse.json({
+          ok: true,
+          delta: true,
+          needsFullRefresh: true,
+          state: typeof chBody?.newState === 'string' ? chBody.newState : null,
+          folderCounts,
+        });
+      }
+
+      const createdIds: string[] = Array.isArray(chBody.created) ? chBody.created : [];
+      const updatedIds: string[] = Array.isArray(chBody.updated) ? chBody.updated : [];
+      const destroyedIds: string[] = Array.isArray(chBody.destroyed) ? chBody.destroyed : [];
+      const fetchIds = Array.from(new Set([...createdIds, ...updatedIds]));
+
+      let changedEmails: JmapEmail[] = [];
+      if (fetchIds.length > 0) {
+        const fetchRes = await callStalwartJmap([
+          [
+            'Email/get',
+            {
+              accountId,
+              ids: fetchIds,
+              properties: SUMMARY_EMAIL_PROPERTIES,
+              fetchTextBodyValues: false,
+              fetchHTMLBodyValues: false,
+            },
+            'g',
+          ],
+          [
+            'Thread/get',
+            {
+              accountId,
+              '#ids': { resultOf: 'g', name: 'Email/get', path: '/list/*/threadId' },
+            },
+            'th',
+          ],
+        ]);
+        const rawList: any[] = fetchRes.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1]?.list || [];
+        const threadList: any[] = fetchRes.find((r: any) => r[0] === 'Thread/get' && r[2] === 'th')?.[1]?.list || [];
+        const threadCountMap = new Map<string, number>();
+        for (const t of threadList) {
+          if (t?.id && Array.isArray(t.emailIds)) {
+            threadCountMap.set(String(t.id), t.emailIds.length);
+          }
+        }
+        changedEmails = rawList.map((e: any) =>
+          mapRawJmapEmail(e, session, mailboxRoleMap, true, threadCountMap)
+        );
+      }
+
+      const createdSet = new Set(createdIds);
+      return NextResponse.json({
+        ok: true,
+        delta: true,
+        needsFullRefresh: false,
+        state: typeof chBody.newState === 'string' ? chBody.newState : sinceState,
+        created: changedEmails.filter((e) => createdSet.has(e.id)),
+        updated: changedEmails.filter((e) => !createdSet.has(e.id)),
+        destroyed: destroyedIds,
+        folderCounts,
+      });
+    }
+
+    // 3. Fast folder-scoped summary query (defaults to 50 conversation summaries for inbox)
+    const isSummaryMode = modeParam !== 'full';
+    const effectiveFolder = rawFolder || (q ? 'all' : 'inbox');
+    const collapseThreads =
+      collapseThreadsParam !== null
+        ? collapseThreadsParam !== 'false'
+        : !q && effectiveFolder !== 'drafts' && effectiveFolder !== 'trash' && effectiveFolder !== 'spam';
+
+    let folderFilter: Record<string, unknown> | undefined;
+    if (effectiveFolder === 'starred') {
+      folderFilter = { hasKeyword: '$flagged' };
+    } else if (effectiveFolder !== 'all') {
+      const targetMbId = roleToMailboxId.get(effectiveFolder as JmapFolderRole);
+      if (!targetMbId) {
+        // Folder doesn't exist yet on Stalwart (e.g. snoozed before first snooze)
+        return NextResponse.json({
+          ok: true,
+          emails: [],
+          total: 0,
+          position: 0,
+          hasMore: false,
+          state: null,
+          folderCounts,
+          folder: effectiveFolder,
+          mode: isSummaryMode ? 'summary' : 'full',
+        });
+      }
+      folderFilter = { inMailbox: targetMbId };
+    }
+
+    const searchFilter = q ? buildJmapSearchFilter(q, searchMailboxMap) : undefined;
+    const jmapFilter =
+      searchFilter && folderFilter && !/\bin:(?:"[^"]+"|\S+)/i.test(q)
+        ? { operator: 'AND', conditions: [folderFilter, searchFilter] }
+        : searchFilter || folderFilter;
+
+    const queryCalls: [string, Record<string, unknown>, string][] = [
       [
         'Email/query',
         {
           accountId,
           ...(jmapFilter ? { filter: jmapFilter } : {}),
           sort: [{ property: 'receivedAt', isAscending: false }],
+          collapseThreads,
           position,
           limit,
-          calculateTotal: true,
+          ...(q || effectiveFolder === 'starred' ? { calculateTotal: true } : {}),
         },
         'q',
       ],
@@ -184,218 +576,87 @@ function buildJmapSearchFilter(
         {
           accountId,
           '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-          fetchTextBodyValues: true,
-          fetchHTMLBodyValues: true,
+          ...(isSummaryMode
+            ? {
+                properties: SUMMARY_EMAIL_PROPERTIES,
+                fetchTextBodyValues: false,
+                fetchHTMLBodyValues: false,
+              }
+            : {
+                fetchTextBodyValues: true,
+                fetchHTMLBodyValues: true,
+              }),
         },
         'g',
       ],
-    ]);
+    ];
 
-    const mbResponse = responses.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb');
-    const qResponse = responses.find((r: any) => r[0] === 'Email/query' && r[2] === 'q');
-    const getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g');
-
-    const mailboxes: any[] = mbResponse?.[1]?.list || [];
-    const totalCount: number = typeof qResponse?.[1]?.total === 'number' ? qResponse[1].total : 0;
-    const rawEmails: any[] = getResponse?.[1]?.list || [];
-
-    // Map mailboxId to JmapFolderRole
-    const mailboxRoleMap = new Map<string, JmapFolderRole>();
-    for (const mb of mailboxes) {
-      const role = (mb.role || '').toLowerCase();
-      const name = (mb.name || '').toLowerCase();
-      if (role === 'inbox' || name === 'inbox') mailboxRoleMap.set(mb.id, 'inbox');
-      else if (role === 'sent' || name === 'sent' || name.includes('sent')) mailboxRoleMap.set(mb.id, 'sent');
-      else if (role === 'drafts' || name === 'drafts' || name.includes('draft')) mailboxRoleMap.set(mb.id, 'drafts');
-      else if (role === 'trash' || name === 'trash' || name.includes('deleted')) mailboxRoleMap.set(mb.id, 'trash');
-      else if (role === 'junk' || role === 'spam' || name === 'junk' || name.includes('junk') || name.includes('spam')) mailboxRoleMap.set(mb.id, 'spam');
-      else if (role === 'snoozed' || name === 'snoozed' || name.includes('snooze')) mailboxRoleMap.set(mb.id, 'snoozed');
-      else if (role === 'archive' || name === 'archive' || name.includes('archive')) mailboxRoleMap.set(mb.id, 'archive');
-      else mailboxRoleMap.set(mb.id, 'inbox');
+    if (isSummaryMode) {
+      queryCalls.push([
+        'Thread/get',
+        {
+          accountId,
+          '#ids': { resultOf: 'g', name: 'Email/get', path: '/list/*/threadId' },
+        },
+        'th',
+      ]);
     }
 
-    const liveEmails: JmapEmail[] = rawEmails.map((e: any) => {
-      // Determine folder with priority: trash > spam > snoozed > archive > drafts > sent > inbox
-      let folder: JmapFolderRole = 'inbox';
-      if (e.mailboxIds && typeof e.mailboxIds === 'object') {
-        const roles = Object.entries(e.mailboxIds)
-          .filter(([, isPresent]) => Boolean(isPresent))
-          .map(([mbId]) => mailboxRoleMap.get(mbId))
-          .filter((r): r is JmapFolderRole => Boolean(r));
+    const responses = await callStalwartJmap(queryCalls);
+    const qResponse = responses.find((r: any) => r[0] === 'Email/query' && r[2] === 'q')?.[1];
+    const getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1];
+    const threadResponse = responses.find((r: any) => r[0] === 'Thread/get' && r[2] === 'th')?.[1];
 
-        if (roles.includes('trash')) folder = 'trash';
-        else if (roles.includes('spam')) folder = 'spam';
-        else if (roles.includes('snoozed')) folder = 'snoozed';
-        else if (roles.includes('archive')) folder = 'archive';
-        else if (roles.includes('drafts')) folder = 'drafts';
-        else if (roles.includes('sent')) folder = 'sent';
-        else if (roles.includes('inbox')) folder = 'inbox';
-        else if (roles.length > 0) folder = roles[0];
-      }
-
-      // Extract text and html bodies from bodyValues
-      let bodyText = e.preview || '';
-      if (e.textBody && Array.isArray(e.textBody) && e.bodyValues) {
-        for (const part of e.textBody) {
-          if (part.partId && e.bodyValues[part.partId]?.value) {
-            bodyText = e.bodyValues[part.partId].value;
-            break;
-          }
+    const rawEmails: any[] = getResponse?.list || [];
+    const threadCountMap = new Map<string, number>();
+    if (Array.isArray(threadResponse?.list)) {
+      for (const t of threadResponse.list) {
+        if (t?.id && Array.isArray(t.emailIds)) {
+          threadCountMap.set(String(t.id), t.emailIds.length);
         }
       }
+    }
 
-      let bodyHtml = '';
-      if (e.htmlBody && Array.isArray(e.htmlBody) && e.bodyValues) {
-        for (const part of e.htmlBody) {
-          if (part.partId && e.bodyValues[part.partId]?.value) {
-            bodyHtml = e.bodyValues[part.partId].value;
-            break;
-          }
-        }
-      }
-      if (!bodyHtml) {
-        bodyHtml = `<div style="white-space: pre-wrap; font-family: sans-serif; font-size: 14px; line-height: 1.5; color: #1e293b;">${escapeHtml(
-          bodyText
-        )}</div>`;
-      }
+    const liveEmails: JmapEmail[] = rawEmails.map((e: any) =>
+      mapRawJmapEmail(e, session, mailboxRoleMap, isSummaryMode, threadCountMap)
+    );
 
-      const rawFromEmail = (e.from?.[0]?.email || '').trim();
-      const isSesMailerDaemon = /^mailer-daemon@(?:[\w-]+\.)*amazonses\.com$/i.test(rawFromEmail);
-      const fromAddress = isSesMailerDaemon
-        ? {
-            name: 'Mail Delivery Subsystem',
-            email: (process.env.REVLET_MAILER_DAEMON_EMAIL || 'mailer-daemon@revlet.me').trim(),
-          }
-        : {
-            name: e.from?.[0]?.name || rawFromEmail || 'Unknown',
-            email: rawFromEmail,
-          };
+    const folderTotal =
+      effectiveFolder in folderCounts
+        ? folderCounts[effectiveFolder as JmapFolderRole].total
+        : 0;
+    const totalCount: number =
+      typeof qResponse?.total === 'number'
+        ? qResponse.total
+        : folderTotal > 0
+          ? folderTotal
+          : liveEmails.length;
 
-      const toAddresses = Array.isArray(e.to)
-        ? e.to.map((t: any) => ({ name: t.name || t.email, email: t.email }))
-        : folder === 'drafts'
-        ? []
-        : [{ name: session.displayName, email: session.email }];
-
-      const ccAddresses = Array.isArray(e.cc)
-        ? e.cc.map((c: any) => ({ name: c.name || c.email, email: c.email }))
-        : undefined;
-
-      const bccAddresses = Array.isArray(e.bcc)
-        ? e.bcc.map((b: any) => ({ name: b.name || b.email, email: b.email }))
-        : undefined;
-
-      // Resolve target deliveredTo: detect if delivered to one of user's aliases or groups
-      let targetDelivered = folder === 'drafts' ? '' : session.email;
-      if (folder === 'sent' || folder === 'drafts') {
-        targetDelivered = toAddresses[0]?.email || '';
-      } else {
-        const sessionAliasesAndShared = [
-          ...(Array.isArray(session.aliases)
-            ? session.aliases.map((a: string) => a.toLowerCase())
-            : []),
-          ...(Array.isArray(session.sharedMailboxes)
-            ? session.sharedMailboxes.map((sm) => (sm.email || '').toLowerCase()).filter(Boolean)
-            : []),
-        ];
-        const matchedAlias = toAddresses
-          .concat(ccAddresses || [])
-          .find((r: any) => r.email && sessionAliasesAndShared.includes(r.email.toLowerCase()));
-
-        if (matchedAlias?.email) {
-          targetDelivered = matchedAlias.email.toLowerCase();
-        } else if (toAddresses[0]?.email && toAddresses[0].email.includes('@')) {
-          targetDelivered = toAddresses[0].email.toLowerCase();
-        }
-      }
-
-      const parsedAttachments = Array.isArray(e.attachments)
-        ? e.attachments
-            .filter((att: any) => att && att.blobId)
-            .map((att: any) => ({
-              blobId: String(att.blobId),
-              name: String(att.name || 'attachment'),
-              type: String(att.type || 'application/octet-stream'),
-              size: Number(att.size || 0),
-              ...(att.cid ? { cid: String(att.cid) } : {}),
-              disposition: att.disposition === 'inline' ? 'inline' : 'attachment',
-            }))
-        : [];
-
-      const rawHeaders = Array.isArray(e.headers) ? e.headers : [];
-      const listUnsubHeader = rawHeaders.find(
-        (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
-      );
-      const listUnsubscribe = listUnsubHeader?.value ? String(listUnsubHeader.value) : undefined;
-      const mdnHeader = rawHeaders.find(
-        (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'disposition-notification-to'
-      );
-      const mdnRaw = mdnHeader?.value ? String(mdnHeader.value).trim() : '';
-      const mdnMatch = mdnRaw.match(/<([^>]+)>/) || mdnRaw.match(/([^\s<>]+@[^\s<>]+)/);
-      const dispositionNotificationTo = mdnMatch ? mdnMatch[1].trim() : undefined;
-      const readReceiptSent = Boolean(e.keywords?.$mdnsent);
-      const lowerSubj = String(e.subject || '').toLowerCase();
-      const lowerFrom = String(fromAddress.email || '').toLowerCase();
-      const category: JmapEmail['category'] = listUnsubscribe ||
-        /\b(sale|discount|offer|promo|newsletter|deal|unsubscribe)\b/.test(lowerSubj)
-        ? 'promotions'
-        : /\b(noreply|no-reply|notifications|billing|invoice|receipt|alerts)\b/.test(lowerFrom) ||
-          /\b(invoice|receipt|statement|verification|otp|security alert|password)\b/.test(lowerSubj)
-        ? 'updates'
-        : 'primary';
-
-      return {
-        id: e.id,
-        blobId: e.blobId ? String(e.blobId) : undefined,
-        threadId: e.threadId || e.id,
-        mailboxId: session.userId,
-        orgId: session.orgId,
-        folder,
-        category,
-        listUnsubscribe,
-        ...(dispositionNotificationTo ? { dispositionNotificationTo } : {}),
-        ...(readReceiptSent ? { readReceiptSent } : {}),
-        from: fromAddress,
-        to: toAddresses,
-        cc: ccAddresses,
-        bcc: bccAddresses,
-        deliveredTo: targetDelivered,
-        aliasBadge: null,
-        subject: e.subject || '(No Subject)',
-        snippet: (e.preview || bodyText || '').slice(0, 140),
-        bodyText,
-        bodyHtml,
-        receivedAt: e.receivedAt || new Date().toISOString(),
-        isUnread: !e.keywords?.$seen,
-        isFlagged: Boolean(e.keywords?.$flagged),
-        hasAttachment: Boolean(e.hasAttachment || parsedAttachments.length > 0),
-        attachments: parsedAttachments,
-        sizeBytes: e.size || 1024,
-        calendarInvite: parseCalendarInvite(e.attachments, bodyText, bodyHtml),
-        securityDetails: parseSecurityDetails(e.headers || e['header:Authentication-Results:asRaw']),
-        headers: {
-          messageId: e.messageId?.[0] || '',
-          inReplyTo: Array.isArray(e.inReplyTo) ? e.inReplyTo : [],
-          references: Array.isArray(e.references) ? e.references : [],
-          dkimResult: 'PASS',
-          spfResult: 'PASS',
-        },
-      };
-    });
-
-    const effectiveTotal = totalCount > 0 ? totalCount : liveEmails.length;
     return NextResponse.json({
       ok: true,
       emails: liveEmails,
-      total: effectiveTotal,
+      total: totalCount,
       position,
-      hasMore: position + liveEmails.length < totalCount,
+      hasMore:
+        typeof qResponse?.total === 'number'
+          ? position + liveEmails.length < qResponse.total
+          : liveEmails.length >= limit,
+      state: typeof getResponse?.state === 'string' ? getResponse.state : null,
+      folderCounts,
+      folder: effectiveFolder,
+      mode: isSummaryMode ? 'summary' : 'full',
     });
   } catch (err: any) {
+    if (err instanceof StalwartResolutionError) {
+      return NextResponse.json(
+        { ok: false, retryable: err.retryable, error: err.message },
+        { status: err.status }
+      );
+    }
     console.error('[GET /api/mail/emails] Error:', err);
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to fetch messages from mail server' },
-      { status: 500 }
+      { ok: false, retryable: true, error: err?.message || 'Failed to fetch messages from mail server' },
+      { status: 503 }
     );
   }
 }
@@ -430,7 +691,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const { action } = body;
-    const accountId = await resolveStalwartAccountId(session.email);
+    const accountId = await resolveStalwartAccountIdForSession(session);
     if (!accountId) {
       return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
     }
@@ -816,7 +1077,7 @@ export async function POST(req: NextRequest) {
     const finalText = gov.bodyText;
     const finalHtml = gov.bodyHtml;
 
-    const accountId = await resolveStalwartAccountId(session.email);
+    const accountId = await resolveStalwartAccountIdForSession(session);
     if (!accountId) {
       return NextResponse.json(
         { ok: false, error: `Mailbox (${session.email}) not found on mail server.` },

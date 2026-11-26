@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, Space_Grotesk } from 'next/font/google';
 import './globals.css';
-import { RevletMailProvider } from '@/context/revlet-mail-context';
 import { RevletMailTelemetryProvider } from '@/lib/firebase-telemetry';
 import { RuntimeScriptGuard } from '@/components/security/runtime-script-guard';
 import { Toaster } from '@/components/ui/toaster';
@@ -32,6 +31,7 @@ const spaceGrotesk = Space_Grotesk({
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
   themeColor: '#09090b',
   colorScheme: 'light',
 };
@@ -284,14 +284,12 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
-        <RevletMailProvider>
-          <RuntimeScriptGuard />
-          <RevletMailTelemetryProvider />
-          <div id="main-content" tabIndex={-1} className="focus:outline-none">
-            {children}
-          </div>
-          <Toaster />
-        </RevletMailProvider>
+        <RuntimeScriptGuard />
+        <RevletMailTelemetryProvider />
+        <div id="main-content" tabIndex={-1} className="focus:outline-none">
+          {children}
+        </div>
+        <Toaster />
         <script src="/sw-register.js" defer />
       </body>
     </html>

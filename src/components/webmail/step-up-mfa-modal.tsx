@@ -135,6 +135,7 @@ export function StepUpMfaModal({
       const cred = (await navigator.credentials.get({
         publicKey: {
           challenge: toBuf(opt.challenge),
+          ...(opt.rpId ? { rpId: opt.rpId } : {}),
           allowCredentials: (opt.allowCredentials || []).map((c: any) => ({
             id: toBuf(c.id),
             type: 'public-key',
@@ -155,6 +156,8 @@ export function StepUpMfaModal({
           method: 'passkey',
           credentialId: toB64u(cred.rawId),
           clientDataJSON: toB64u(resp.clientDataJSON),
+          authenticatorData: toB64u(resp.authenticatorData),
+          signature: toB64u(resp.signature),
         }),
       });
       const ver = await verRes.json();

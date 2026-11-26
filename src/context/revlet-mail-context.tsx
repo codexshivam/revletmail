@@ -2,7 +2,14 @@
 
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import { sanitizeUserError } from '@/lib/sanitize-error';
-import { readCachedEmails, writeCachedEmails } from '@/lib/mail-cache-db';
+import {
+  broadcastAuthClear,
+  clearAllPrivateClientStorage,
+  purgeLegacyLocalStorageSnapshot,
+  readCachedEmails,
+  subscribeAuthClear,
+  writeCachedEmails,
+} from '@/lib/mail-cache-db';
 import {
   Domain,
   EmailAlias,
@@ -36,8 +43,6 @@ import { AwsSesDnsService } from '@/services/mail-dns-service';
 import { OutboundQuotaProxyService } from '@/services/outbound-quota';
 import { EphemeralPurgeEngine } from '@/services/ephemeral-purge';
 import { MailUserSession } from '@/lib/session';
-
-const STORAGE_KEY = 'revletmail_platform_state_v1';
 
 interface ComposePrefill {
   isOpen: boolean;
@@ -164,6 +169,14 @@ interface RevletMailContextValue {
   emailTotal: number;
   hasMoreEmails: boolean;
   isLoadingMore: boolean;
+  serverFolderCounts: Record<JmapFolderRole, { total: number; unread: number }>;
+  mailSyncError: string | null;
+  loadingThreadId: string | null;
+  loadFolderEmails: (
+    folder: JmapFolderRole | 'starred' | 'all',
+    options?: { force?: boolean }
+  ) => Promise<void>;
+  loadFullThread: (threadId: string, emailId?: string) => Promise<JmapEmail[]>;
   loadMoreEmails: () => Promise<void>;
   serverSearchEmails: (query: string) => Promise<void>;
   userSettings: UserMailSettings;
@@ -254,7 +267,26 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [activeMailboxId, setActiveMailboxIdState] = useState<string>(INITIAL_MAILBOXES[0].id);
   const [emailAliases, setEmailAliases] = useState<EmailAlias[]>(INITIAL_EMAIL_ALIASES);
   const [groupAliases, setGroupAliases] = useState<GroupAlias[]>(INITIAL_GROUP_ALIASES);
-  const [emails, setEmails] = useState<JmapEmail[]>(INITIAL_JMAP_EMAILS);
+  const [emails, setEmails] = useState<JmapEmail[]>([]);
+  const authGenerationRef = React.useRef(0);
+  const verifiedAccountKeyRef = React.useRef<string>('');
+  const jmapStateRef = React.useRef<string | null>(null);
+  const activeFolderRef = React.useRef<JmapFolderRole | 'starred' | 'all'>('inbox');
+  const loadedFoldersRef = React.useRef<Set<string>>(new Set());
+  const [serverFolderCounts, setServerFolderCounts] = useState<
+    Record<JmapFolderRole, { total: number; unread: number }>
+  >({
+    inbox: { total: 0, unread: 0 },
+    starred: { total: 0, unread: 0 },
+    sent: { total: 0, unread: 0 },
+    drafts: { total: 0, unread: 0 },
+    spam: { total: 0, unread: 0 },
+    trash: { total: 0, unread: 0 },
+    archive: { total: 0, unread: 0 },
+    snoozed: { total: 0, unread: 0 },
+  });
+  const [mailSyncError, setMailSyncError] = useState<string | null>(null);
+  const [loadingThreadId, setLoadingThreadId] = useState<string | null>(null);
   const [isEmailsLoading, setIsEmailsLoading] = useState(true);
   const [emailTotal, setEmailTotal] = useState(0);
   const [hasMoreEmails, setHasMoreEmails] = useState(false);
@@ -332,180 +364,414 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   };
 
   const isFetchingEmailsRef = React.useRef(false);
+  const folderAbortRef = React.useRef<AbortController | null>(null);
+  const searchAbortRef = React.useRef<AbortController | null>(null);
 
-  const fetchLiveEmails = useCallback(async () => {
-    if (isFetchingEmailsRef.current) return;
-    isFetchingEmailsRef.current = true;
-    try {
-      const res = await fetch('/api/mail/emails', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.ok && Array.isArray(data.emails)) {
-        const now = Date.now();
-        const snoozeMap = readSnoozeMap();
-        // Merge server response with any recent local pending user mutations
-        const mergedLive: JmapEmail[] = data.emails
-          .filter((e: JmapEmail) => {
-            const pending = pendingMutationsRef.current.get(e.id);
-            if (pending?.destroyed) {
-              if (now - pending.timestamp <= 15000) return false;
-              pendingMutationsRef.current.delete(e.id);
-            }
-            return true;
-          })
-          .map((e: JmapEmail) => {
-            const pending = pendingMutationsRef.current.get(e.id);
-            const persistedSnooze = e.folder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null;
-            if (!pending) {
-              return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
-            }
-
-            // Discard mutation if older than 15s
-            if (now - pending.timestamp > 15000) {
-              pendingMutationsRef.current.delete(e.id);
-              return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
-            }
-
-            let stillPending = false;
-            let nextFlagged = e.isFlagged;
-            let nextUnread = e.isUnread;
-            let nextFolder = e.folder;
-
-            if (pending.isFlagged !== undefined) {
-              if (pending.isFlagged === e.isFlagged) {
-                pending.isFlagged = undefined;
-              } else {
-                nextFlagged = pending.isFlagged;
-                stillPending = true;
-              }
-            }
-
-            if (pending.isUnread !== undefined) {
-              if (pending.isUnread === e.isUnread) {
-                pending.isUnread = undefined;
-              } else {
-                nextUnread = pending.isUnread;
-                stillPending = true;
-              }
-            }
-
-            if (pending.folder !== undefined) {
-              if (pending.folder === e.folder) {
-                pending.folder = undefined;
-              } else {
-                nextFolder = pending.folder;
-                stillPending = true;
-              }
-            }
-
-            if (!stillPending) {
-              pendingMutationsRef.current.delete(e.id);
-            }
-
-            return {
-              ...e,
-              isFlagged: nextFlagged,
-              isUnread: nextUnread,
-              folder: nextFolder,
-              snoozedUntil: nextFolder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null,
-            };
-          });
-
-        setEmails(mergedLive);
-        if (typeof data.total === 'number') setEmailTotal(data.total);
-        setHasMoreEmails(Boolean(data.hasMore));
-
-        // Cache recent emails asynchronously in IndexedDB for instant 0ms hydration & offline read mode
-        const cacheOwner = currentUserRef.current?.email;
-        if (cacheOwner) {
-          void writeCachedEmails(
-            cacheOwner,
-            mergedLive,
-            typeof data.total === 'number' ? data.total : mergedLive.length
-          );
+  const applyPendingMutations = useCallback((incoming: JmapEmail[]): JmapEmail[] => {
+    const now = Date.now();
+    const snoozeMap = readSnoozeMap();
+    return incoming
+      .filter((e: JmapEmail) => {
+        const pending = pendingMutationsRef.current.get(e.id);
+        if (pending?.destroyed) {
+          if (now - pending.timestamp <= 15000) return false;
+          pendingMutationsRef.current.delete(e.id);
         }
+        return true;
+      })
+      .map((e: JmapEmail) => {
+        const pending = pendingMutationsRef.current.get(e.id);
+        const persistedSnooze = e.folder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null;
+        if (!pending) {
+          return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
+        }
+        if (now - pending.timestamp > 15000) {
+          pendingMutationsRef.current.delete(e.id);
+          return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
+        }
+        let stillPending = false;
+        let nextFlagged = e.isFlagged;
+        let nextUnread = e.isUnread;
+        let nextFolder = e.folder;
+        if (pending.isFlagged !== undefined) {
+          if (pending.isFlagged === e.isFlagged) pending.isFlagged = undefined;
+          else { nextFlagged = pending.isFlagged; stillPending = true; }
+        }
+        if (pending.isUnread !== undefined) {
+          if (pending.isUnread === e.isUnread) pending.isUnread = undefined;
+          else { nextUnread = pending.isUnread; stillPending = true; }
+        }
+        if (pending.folder !== undefined) {
+          if (pending.folder === e.folder) pending.folder = undefined;
+          else { nextFolder = pending.folder; stillPending = true; }
+        }
+        if (!stillPending) pendingMutationsRef.current.delete(e.id);
+        return {
+          ...e,
+          isFlagged: nextFlagged,
+          isUnread: nextUnread,
+          folder: nextFolder,
+          snoozedUntil: nextFolder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null,
+        };
+      });
+  }, []);
 
-        // Trigger Desktop Web Notification for newly arrived unread inbox mail when enabled
-        if (
-          hasInitializedEmailsRef.current &&
-          userSettingsRef.current.desktopNotifications &&
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          const newUnread = mergedLive.filter(
-            (m) => m.folder === 'inbox' && m.isUnread && !knownEmailIdsRef.current.has(m.id)
-          );
-          if (newUnread.length > 0) {
-            const first = newUnread[0];
-            const senderLabel = first.from.name || first.from.email || 'New Email';
-            const bodyText =
-              newUnread.length > 1
-                ? `${first.subject || '(No Subject)'} (+${newUnread.length - 1} more)`
-                : first.subject || '(No Subject)';
-            const notifOptions: NotificationOptions = {
-              body: bodyText,
-              tag: `revlet-mail-${first.id}`,
-              icon: '/favicon-192x192.png',
-              badge: '/favicon-48x48.png',
-              data: { url: '/mail' },
-            };
-
-            const showFallbackNotification = () => {
-              try {
-                const notification = new Notification(senderLabel, notifOptions);
-                notification.onclick = () => {
-                  try {
-                    window.focus();
-                    notification.close();
-                  } catch {}
-                };
-              } catch {}
-            };
-
-            if ('serviceWorker' in navigator) {
-              navigator.serviceWorker
-                .getRegistration()
-                .then((reg) => {
-                  if (reg && typeof reg.showNotification === 'function') {
-                    return reg.showNotification(senderLabel, notifOptions);
-                  }
-                  showFallbackNotification();
-                })
-                .catch(() => {
-                  showFallbackNotification();
-                });
-            } else {
-              showFallbackNotification();
-            }
+  const notifyNewUnread = useCallback((candidates: JmapEmail[]) => {
+    if (
+      !hasInitializedEmailsRef.current ||
+      !userSettingsRef.current.desktopNotifications ||
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted'
+    ) {
+      return;
+    }
+    const newUnread = candidates.filter(
+      (m) => m.folder === 'inbox' && m.isUnread && !knownEmailIdsRef.current.has(m.id)
+    );
+    if (newUnread.length === 0) return;
+    const first = newUnread[0];
+    const senderLabel = first.from.name || first.from.email || 'New Email';
+    const bodyText =
+      newUnread.length > 1
+        ? `${first.subject || '(No Subject)'} (+${newUnread.length - 1} more)`
+        : first.subject || '(No Subject)';
+    const notifOptions: NotificationOptions = {
+      body: bodyText,
+      tag: `revlet-mail-${first.id}`,
+      icon: '/favicon-192x192.png',
+      badge: '/favicon-48x48.png',
+      data: { url: `/mail/thread/${encodeURIComponent(first.threadId || first.id)}` },
+    };
+    const showFallback = () => {
+      try {
+        const notification = new Notification(senderLabel, notifOptions);
+        notification.onclick = () => {
+          try { window.focus(); notification.close(); } catch {}
+        };
+      } catch {}
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => {
+          if (reg && typeof reg.showNotification === 'function') {
+            return reg.showNotification(senderLabel, notifOptions);
           }
-        }
-        mergedLive.forEach((m) => knownEmailIdsRef.current.add(m.id));
-        hasInitializedEmailsRef.current = true;
-      }
-    } catch (err) {
-      console.warn('[RevletMailContext] Failed to fetch live emails:', err);
-      // Offline fallback from IndexedDB cache
-      const cacheOwner = currentUserRef.current?.email;
-      if (cacheOwner) {
-        const snapshot = await readCachedEmails<JmapEmail>(cacheOwner).catch(() => null);
-        if (snapshot && snapshot.emails.length > 0) {
-          setEmails(snapshot.emails);
-          setEmailTotal(snapshot.total);
-        }
-      }
-    } finally {
-      isFetchingEmailsRef.current = false;
-      setIsEmailsLoading(false);
+          showFallback();
+        })
+        .catch(showFallback);
+    } else {
+      showFallback();
     }
   }, []);
 
+  const loadFolderEmails = useCallback(
+    async (
+      folder: JmapFolderRole | 'starred' | 'all' = activeFolderRef.current,
+      options?: { force?: boolean }
+    ) => {
+      const user = currentUserRef.current;
+      if (!user || user.mfaPending || !user.orgId || !user.userId || !user.email) return;
+      activeFolderRef.current = folder;
+      if (!options?.force && loadedFoldersRef.current.has(folder)) {
+        return;
+      }
+
+      const reqGen = authGenerationRef.current;
+      const collapseThreads = userSettingsRef.current.conversationView !== false;
+
+      // Hydrate folder cache immediately if not yet loaded
+      if (!loadedFoldersRef.current.has(folder)) {
+        void readCachedEmails<JmapEmail>(user.orgId, user.userId, user.email, folder).then((snap) => {
+          if (authGenerationRef.current !== reqGen || !snap || snap.emails.length === 0) return;
+          setEmails((prev) => {
+            const byId = new Map(prev.map((e) => [e.id, e]));
+            for (const item of snap.emails) {
+              if (!byId.has(item.id)) byId.set(item.id, item);
+            }
+            return Array.from(byId.values()).sort(
+              (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+            );
+          });
+        });
+      }
+
+      if (folderAbortRef.current) {
+        folderAbortRef.current.abort();
+      }
+      const abortController = new AbortController();
+      folderAbortRef.current = abortController;
+      isFetchingEmailsRef.current = true;
+      setMailSyncError(null);
+      try {
+        const qs = new URLSearchParams({
+          folder,
+          limit: '50',
+          mode: 'summary',
+          collapseThreads: collapseThreads ? 'true' : 'false',
+        });
+        const res = await fetch(`/api/mail/emails?${qs.toString()}`, {
+          cache: 'no-store',
+          signal: abortController.signal,
+        });
+        if (abortController.signal.aborted || authGenerationRef.current !== reqGen || activeFolderRef.current !== folder) return;
+        if (res.status === 401 || res.status === 403) {
+          return;
+        }
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          setMailSyncError(errData.error || 'Mail server temporarily unavailable. Please retry.');
+          return;
+        }
+        const data = await res.json();
+        if (authGenerationRef.current !== reqGen) return;
+        if (data.ok && Array.isArray(data.emails)) {
+          const mergedLive = applyPendingMutations(data.emails as JmapEmail[]);
+          if (typeof data.state === 'string' && data.state) {
+            jmapStateRef.current = data.state;
+          }
+          if (data.folderCounts && typeof data.folderCounts === 'object') {
+            setServerFolderCounts(data.folderCounts);
+          }
+          loadedFoldersRef.current.add(folder);
+
+          setEmails((prev) => {
+            const byId = new Map<string, JmapEmail>();
+            // Preserve emails from other folders and any full bodies already loaded
+            for (const existing of prev) {
+              if (folder === 'all' || folder === 'starred') {
+                byId.set(existing.id, existing);
+              } else if (existing.folder !== folder) {
+                byId.set(existing.id, existing);
+              } else if (!existing.isSummaryOnly) {
+                byId.set(existing.id, existing);
+              }
+            }
+            for (const next of mergedLive) {
+              const prevItem = byId.get(next.id);
+              if (prevItem && !prevItem.isSummaryOnly && next.isSummaryOnly) {
+                // Keep hydrated full body while updating mutable metadata (unread, starred, folder, threadCount)
+                byId.set(next.id, {
+                  ...prevItem,
+                  folder: next.folder,
+                  isUnread: next.isUnread,
+                  isFlagged: next.isFlagged,
+                  snoozedUntil: next.snoozedUntil,
+                  threadMessageCount: next.threadMessageCount ?? prevItem.threadMessageCount,
+                });
+              } else {
+                byId.set(next.id, next);
+              }
+            }
+            return Array.from(byId.values()).sort(
+              (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+            );
+          });
+
+          if (typeof data.total === 'number') setEmailTotal(data.total);
+          setHasMoreEmails(Boolean(data.hasMore));
+
+          // Persist folder summaries asynchronously in tenant+account-scoped IndexedDB
+          void writeCachedEmails(
+            user.orgId,
+            user.userId,
+            user.email,
+            mergedLive,
+            typeof data.total === 'number' ? data.total : mergedLive.length,
+            folder,
+            typeof data.state === 'string' ? data.state : null
+          );
+
+          notifyNewUnread(mergedLive);
+          mergedLive.forEach((m) => knownEmailIdsRef.current.add(m.id));
+          hasInitializedEmailsRef.current = true;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || abortController.signal.aborted) return;
+        if (authGenerationRef.current !== reqGen) return;
+        console.warn('[RevletMailContext] Failed to fetch live emails:', err);
+        setMailSyncError('Could not reach mail server. Showing cached messages if available.');
+        const snapshot = await readCachedEmails<JmapEmail>(
+          user.orgId,
+          user.userId,
+          user.email,
+          folder
+        ).catch(() => null);
+        if (authGenerationRef.current === reqGen && snapshot && snapshot.emails.length > 0) {
+          setEmails((prev) => (prev.length === 0 ? snapshot.emails : prev));
+          setEmailTotal((prev) => (prev === 0 ? snapshot.total : prev));
+        }
+      } finally {
+        isFetchingEmailsRef.current = false;
+        setIsEmailsLoading(false);
+      }
+    },
+    [applyPendingMutations, notifyNewUnread]
+  );
+
+  const fetchLiveEmails = useCallback(async () => {
+    await loadFolderEmails(activeFolderRef.current, { force: true });
+  }, [loadFolderEmails]);
+
+  // Apply JMAP Email/changes deltas by ID without re-downloading the entire inbox
+  const syncEmailDeltas = useCallback(async () => {
+    const user = currentUserRef.current;
+    if (!user || user.mfaPending || !user.orgId || !user.userId || !user.email) return;
+    const sinceState = jmapStateRef.current;
+    if (!sinceState) {
+      await loadFolderEmails(activeFolderRef.current, { force: true });
+      return;
+    }
+
+    const reqGen = authGenerationRef.current;
+    try {
+      const res = await fetch(
+        `/api/mail/emails?sinceState=${encodeURIComponent(sinceState)}`,
+        { cache: 'no-store' }
+      );
+      if (authGenerationRef.current !== reqGen || !res.ok) return;
+      const data = await res.json();
+      if (authGenerationRef.current !== reqGen || !data.ok) return;
+
+      if (data.folderCounts && typeof data.folderCounts === 'object') {
+        setServerFolderCounts(data.folderCounts);
+      }
+      if (typeof data.state === 'string' && data.state) {
+        jmapStateRef.current = data.state;
+      }
+
+      if (data.needsFullRefresh) {
+        await loadFolderEmails(activeFolderRef.current, { force: true });
+        return;
+      }
+
+      const created: JmapEmail[] = Array.isArray(data.created)
+        ? applyPendingMutations(data.created)
+        : [];
+      const updated: JmapEmail[] = Array.isArray(data.updated)
+        ? applyPendingMutations(data.updated)
+        : [];
+      const destroyed: string[] = Array.isArray(data.destroyed) ? data.destroyed : [];
+
+      if (created.length === 0 && updated.length === 0 && destroyed.length === 0) {
+        return;
+      }
+
+      const destroyedSet = new Set(destroyed);
+      setEmails((prev) => {
+        const byId = new Map<string, JmapEmail>();
+        for (const item of prev) {
+          if (!destroyedSet.has(item.id)) {
+            byId.set(item.id, item);
+          }
+        }
+        for (const item of [...updated, ...created]) {
+          const prevItem = byId.get(item.id);
+          if (prevItem && !prevItem.isSummaryOnly && item.isSummaryOnly) {
+            byId.set(item.id, {
+              ...prevItem,
+              folder: item.folder,
+              isUnread: item.isUnread,
+              isFlagged: item.isFlagged,
+              snoozedUntil: item.snoozedUntil,
+              threadMessageCount: item.threadMessageCount ?? prevItem.threadMessageCount,
+            });
+          } else {
+            byId.set(item.id, item);
+          }
+        }
+        const nextList = Array.from(byId.values()).sort(
+          (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+        );
+        const curFolder = activeFolderRef.current;
+        const folderSlice =
+          curFolder === 'all' || curFolder === 'starred'
+            ? nextList.slice(0, 50)
+            : nextList.filter((e) => e.folder === curFolder).slice(0, 50);
+        void writeCachedEmails(
+          user.orgId,
+          user.userId,
+          user.email,
+          folderSlice,
+          folderSlice.length,
+          curFolder,
+          jmapStateRef.current
+        );
+        return nextList;
+      });
+
+      notifyNewUnread(created);
+      created.forEach((m) => knownEmailIdsRef.current.add(m.id));
+    } catch {
+      // Non-fatal; next reconnect or manual refresh reconciles
+    }
+  }, [applyPendingMutations, loadFolderEmails, notifyNewUnread]);
+
+  // Fetch full message/thread bodies on demand when a user opens a conversation
+  const loadFullThread = useCallback(
+    async (threadId: string, emailId?: string): Promise<JmapEmail[]> => {
+      const user = currentUserRef.current;
+      if (!user || user.mfaPending) return [];
+      const key = threadId || emailId || '';
+      if (!key) return [];
+      const reqGen = authGenerationRef.current;
+      setLoadingThreadId(key);
+      try {
+        const qs = threadId
+          ? `threadId=${encodeURIComponent(threadId)}`
+          : `id=${encodeURIComponent(emailId || '')}`;
+        const res = await fetch(`/api/mail/emails?${qs}`, { cache: 'no-store' });
+        if (authGenerationRef.current !== reqGen || !res.ok) return [];
+        const data = await res.json();
+        if (authGenerationRef.current !== reqGen || !data.ok || !Array.isArray(data.emails)) {
+          return [];
+        }
+        const fullMsgs = applyPendingMutations(data.emails as JmapEmail[]).map((m) => ({
+          ...m,
+          isSummaryOnly: false,
+        }));
+        setEmails((prev) => {
+          const byId = new Map(prev.map((e) => [e.id, e]));
+          for (const msg of fullMsgs) {
+            byId.set(msg.id, {
+              ...msg,
+              threadMessageCount: fullMsgs.length,
+            });
+          }
+          return Array.from(byId.values()).sort(
+            (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+          );
+        });
+        return fullMsgs;
+      } catch {
+        return [];
+      } finally {
+        setLoadingThreadId((curr) => (curr === key ? null : curr));
+      }
+    },
+    [applyPendingMutations]
+  );
+
   const loadMoreEmails = useCallback(async () => {
     if (isLoadingMore || !hasMoreEmails) return;
+    const user = currentUserRef.current;
+    if (!user || user.mfaPending) return;
+    const folder = activeFolderRef.current;
+    const folderLoadedCount =
+      folder === 'all' || folder === 'starred'
+        ? emails.length
+        : emails.filter((e) => e.folder === folder).length;
     setIsLoadingMore(true);
     try {
-      const position = emails.length;
-      const res = await fetch(`/api/mail/emails?position=${position}&limit=100`, { cache: 'no-store' });
+      const qs = new URLSearchParams({
+        folder,
+        position: String(folderLoadedCount),
+        limit: '50',
+        mode: 'summary',
+        collapseThreads: userSettingsRef.current.conversationView !== false ? 'true' : 'false',
+      });
+      const res = await fetch(`/api/mail/emails?${qs.toString()}`, { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
       if (data.ok && Array.isArray(data.emails)) {
@@ -515,6 +781,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           return [...prev, ...extra];
         });
         if (typeof data.total === 'number') setEmailTotal(data.total);
+        if (data.folderCounts && typeof data.folderCounts === 'object') {
+          setServerFolderCounts(data.folderCounts);
+        }
         setHasMoreEmails(Boolean(data.hasMore));
       }
     } catch (err) {
@@ -522,30 +791,43 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     } finally {
       setIsLoadingMore(false);
     }
-  }, [emails.length, hasMoreEmails, isLoadingMore]);
+  }, [emails, hasMoreEmails, isLoadingMore]);
 
   const serverSearchEmails = useCallback(async (query: string) => {
     const clean = query.trim();
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+    }
     if (!clean) {
       await fetchLiveEmails();
       return;
     }
+    const reqGen = authGenerationRef.current;
+    const abortController = new AbortController();
+    searchAbortRef.current = abortController;
     try {
-      const res = await fetch(`/api/mail/emails?q=${encodeURIComponent(clean)}&limit=100`, { cache: 'no-store' });
-      if (!res.ok) return;
+      const res = await fetch(`/api/mail/emails?q=${encodeURIComponent(clean)}&limit=50&mode=summary`, {
+        cache: 'no-store',
+        signal: abortController.signal,
+      });
+      if (abortController.signal.aborted || authGenerationRef.current !== reqGen || !res.ok) return;
       const data = await res.json();
+      if (abortController.signal.aborted || authGenerationRef.current !== reqGen) return;
       if (data.ok && Array.isArray(data.emails)) {
         setEmails((prev) => {
           const byId = new Map(prev.map((e) => [e.id, e]));
           for (const item of data.emails as JmapEmail[]) {
-            byId.set(item.id, item);
+            if (!byId.has(item.id) || byId.get(item.id)?.isSummaryOnly) {
+              byId.set(item.id, item);
+            }
           }
           return Array.from(byId.values()).sort(
             (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
           );
         });
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || abortController.signal.aborted) return;
       console.warn('[RevletMailContext] serverSearchEmails error:', err);
     }
   }, [fetchLiveEmails]);
@@ -611,11 +893,46 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const syncAuthAndDirectory = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/me');
+      const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      if (res.status === 401 || res.status === 403) {
+        // Revoked, suspended, or MFA-pending: wipe cached data across tabs immediately
+        authGenerationRef.current += 1;
+        verifiedAccountKeyRef.current = '';
+        jmapStateRef.current = null;
+        loadedFoldersRef.current.clear();
+        setCurrentUser(null);
+        setEmails([]);
+        setEmailTotal(0);
+        setHasMoreEmails(false);
+        knownEmailIdsRef.current.clear();
+        hasInitializedEmailsRef.current = false;
+        await clearAllPrivateClientStorage();
+        broadcastAuthClear('revoked');
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
         if (data.ok && data.user) {
           const user: MailUserSession = data.user;
+          if (user.mfaPending) {
+            authGenerationRef.current += 1;
+            verifiedAccountKeyRef.current = '';
+            setCurrentUser(null);
+            setEmails([]);
+            return;
+          }
+          const nextAccountKey = `${user.orgId}::${user.userId}::${user.email.toLowerCase()}`;
+          if (verifiedAccountKeyRef.current && verifiedAccountKeyRef.current !== nextAccountKey) {
+            // Account switched: reset in-memory state before hydrating new account
+            authGenerationRef.current += 1;
+            jmapStateRef.current = null;
+            loadedFoldersRef.current.clear();
+            setEmails([]);
+            setEmailTotal(0);
+            knownEmailIdsRef.current.clear();
+            hasInitializedEmailsRef.current = false;
+          }
+          verifiedAccountKeyRef.current = nextAccountKey;
           setCurrentUser((prev) =>
             prev && JSON.stringify(prev) === JSON.stringify(user) ? prev : user
           );
@@ -759,20 +1076,49 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     return () => window.removeEventListener('focus', handleFocus);
   }, [syncAuthAndDirectory]);
 
-  // Real-time SSE push via /api/mail/events + instant IndexedDB hydration + fallback sync
-  useEffect(() => {
-    if (!currentUser) return;
-    // Instant 0ms paint from IndexedDB while live JMAP sync runs in background
-    let cancelled = false;
-    void readCachedEmails<JmapEmail>(currentUser.email).then((snapshot) => {
-      if (!cancelled && snapshot && snapshot.emails.length > 0) {
-        setEmails((prev) => (prev.length === 0 ? snapshot.emails : prev));
-        setEmailTotal((prev) => (prev === 0 ? snapshot.total : prev));
+  // Deferred organization directory load (groups & recipient suggestions) — never blocks home navigation
+  const loadDeferredDirectory = useCallback(async (user: MailUserSession) => {
+    const reqGen = authGenerationRef.current;
+    try {
+      const res = await fetch('/api/mail/directory', { cache: 'no-store' });
+      if (authGenerationRef.current !== reqGen || !res.ok) return;
+      const data = await res.json();
+      if (authGenerationRef.current !== reqGen || !data.ok) return;
+      if (Array.isArray(data.groups)) {
+        const domainId = `dom-${user.orgDomain.replace(/[^a-zA-Z0-9]/g, '-')}`;
+        const mappedGroups: GroupAlias[] = data.groups.map((g: any) => ({
+          id: g.id,
+          org_id: user.orgId,
+          domain_id: domainId,
+          group_email: g.groupEmail,
+          name: g.name,
+          description: '',
+          member_emails: Array.isArray(g.memberEmails) ? g.memberEmails : [],
+          created_at: new Date().toISOString(),
+        }));
+        setGroupAliases(mappedGroups);
       }
-    });
-    fetchLiveEmails();
+    } catch {
+      // Non-fatal
+    }
+  }, []);
 
-    // Hydrate cached settings immediately, then load authoritative server-synced settings
+  // Verified-account hydration + single shared cross-tab SSE + JMAP delta sync
+  useEffect(() => {
+    if (!currentUser || currentUser.mfaPending) return;
+    const reqGen = authGenerationRef.current;
+
+    // 1. Hydrate verified account's cached inbox summaries + fetch live 50 inbox summaries
+    void loadFolderEmails('inbox', { force: true });
+
+    // 2. Defer org directory lookup so home never waits on org-wide reads
+    const dirTimer = setTimeout(() => {
+      if (authGenerationRef.current === reqGen) {
+        void loadDeferredDirectory(currentUser);
+      }
+    }, 1500);
+
+    // 3. Hydrate cached settings immediately, then load authoritative server-synced settings
     const settingsStorageKey = `revletmail_user_settings_${currentUser.email.toLowerCase()}`;
     const trustedStorageKey = `revlet_trusted_senders_${currentUser.email.toLowerCase()}`;
     const normalizeEmailToken = (raw: unknown) => {
@@ -808,6 +1154,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     fetch('/api/mail/settings', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        if (authGenerationRef.current !== reqGen) return;
         if (data?.ok && data.settings) {
           let localTrusted: string[] = [];
           try {
@@ -827,7 +1174,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             ].map(normalizeEmailToken).filter((s) => s.includes('@')))
           );
 
-          // If server returned unpersisted cold-start defaults, preserve cached local settings
           const baseSettings =
             data.persisted === false && cachedSettingsObj
               ? { ...data.settings, ...cachedSettingsObj }
@@ -913,18 +1259,37 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       })
       .catch(() => {});
 
+    // 4. Single SSE connection per signed-in account across tabs via Web Locks + BroadcastChannel
     let isUnmounted = false;
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let releaseLock: (() => void) | null = null;
+    const channelName = `revletmail_sse_${currentUser.orgId}_${currentUser.userId}`;
+    let syncChannel: BroadcastChannel | null = null;
 
-    const connectSse = () => {
-      if (isUnmounted || typeof EventSource === 'undefined') return;
-      if (eventSource) {
-        eventSource.close();
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        syncChannel = new BroadcastChannel(channelName);
+        syncChannel.onmessage = (ev) => {
+          if (isUnmounted) return;
+          if (ev.data?.type === 'MAIL_UPDATE') {
+            void syncEmailDeltas();
+          }
+        };
       }
+    } catch {
+      // BroadcastChannel unavailable
+    }
+
+    const startLeaderSse = () => {
+      if (isUnmounted || typeof EventSource === 'undefined') return;
+      if (eventSource) eventSource.close();
       eventSource = new EventSource('/api/mail/events');
       eventSource.addEventListener('mail-update', () => {
-        fetchLiveEmails();
+        void syncEmailDeltas();
+        try {
+          syncChannel?.postMessage({ type: 'MAIL_UPDATE', ts: Date.now() });
+        } catch {}
       });
       eventSource.onerror = () => {
         if (eventSource) {
@@ -934,126 +1299,113 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         if (!isUnmounted && !reconnectTimer) {
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
-            connectSse();
+            startLeaderSse();
+            void syncEmailDeltas();
           }, 5000);
         }
       };
     };
-    connectSse();
 
-    const interval = setInterval(() => {
-      // Keep fetching emails even in background tabs so desktop notifications fire reliably
-      fetchLiveEmails();
-      if (typeof document === 'undefined' || !document.hidden) {
-        syncAuthAndDirectory();
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      void navigator.locks.request(
+        `revletmail-sse-leader-${currentUser.orgId}-${currentUser.userId}`,
+        () =>
+          new Promise<void>((resolve) => {
+            if (isUnmounted) {
+              resolve();
+              return;
+            }
+            releaseLock = resolve;
+            startLeaderSse();
+          })
+      );
+    } else {
+      startLeaderSse();
+    }
+
+    // Reconcile deltas on network reconnect and recheck authorization if restored from bfcache
+    const handleOnline = () => {
+      if (!isUnmounted) {
+        void syncEmailDeltas();
       }
-    }, 15000);
-    const syncNow = () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchLiveEmails();
-      syncAuthAndDirectory();
     };
-    window.addEventListener('focus', syncNow);
-    window.addEventListener('online', syncNow);
-    document.addEventListener('visibilitychange', syncNow);
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!isUnmounted && event.persisted) {
+        void syncAuthAndDirectory();
+        void syncEmailDeltas();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('pageshow', handlePageShow);
+
     return () => {
       isUnmounted = true;
+      clearTimeout(dirTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (eventSource) eventSource.close();
-      clearInterval(interval);
-      window.removeEventListener('focus', syncNow);
-      window.removeEventListener('online', syncNow);
-      document.removeEventListener('visibilitychange', syncNow);
+      if (releaseLock) releaseLock();
+      if (syncChannel) {
+        try {
+          syncChannel.close();
+        } catch {}
+      }
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [currentUser, fetchLiveEmails, syncAuthAndDirectory]);
+  }, [currentUser, loadFolderEmails, loadDeferredDirectory, syncEmailDeltas, syncAuthAndDirectory]);
 
-  // Initial authentication & directory load from /api/auth/me (parallelized with email fetch)
+  // Initial O(1) authentication check from /api/auth/me (emails hydrate immediately after verified auth)
   useEffect(() => {
     async function loadInitialSession() {
-      const emailsPromise = fetchLiveEmails();
       try {
         await syncAuthAndDirectory();
       } finally {
         setIsAuthLoading(false);
       }
-      await emailsPromise;
     }
     void loadInitialSession();
-  }, [syncAuthAndDirectory, fetchLiveEmails]);
+  }, [syncAuthAndDirectory]);
 
   const logout = useCallback(async () => {
+    authGenerationRef.current += 1;
+    verifiedAccountKeyRef.current = '';
+    setCurrentUser(null);
+    setEmails([]);
+    setEmailTotal(0);
+    setHasMoreEmails(false);
+    knownEmailIdsRef.current.clear();
+    hasInitializedEmailsRef.current = false;
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore
+      await Promise.all([
+        fetch('/api/auth/logout', { method: 'POST' }).catch(() => {}),
+        clearAllPrivateClientStorage(),
+      ]);
+      broadcastAuthClear('logout');
     } finally {
-      setCurrentUser(null);
       window.location.href = '/login';
     }
   }, []);
 
-  // Load persisted state from localStorage on client mount
+  // Purge legacy origin-wide localStorage snapshot on upgrade & listen for cross-tab auth invalidation
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.organizations?.length) setOrganizations(parsed.organizations);
-        if (parsed.activeOrgId) setActiveOrgIdState(parsed.activeOrgId);
-        if (parsed.domains?.length) setDomains(parsed.domains);
-        if (parsed.mailboxes?.length) setMailboxes(parsed.mailboxes);
-        if (parsed.activeMailboxId) setActiveMailboxIdState(parsed.activeMailboxId);
-        if (parsed.emailAliases) setEmailAliases(parsed.emailAliases);
-        if (parsed.groupAliases) setGroupAliases(parsed.groupAliases);
-        if (parsed.emails?.length) setEmails(parsed.emails);
-        if (parsed.stalwartSyncLogs) setStalwartSyncLogs(parsed.stalwartSyncLogs);
-        if (parsed.deliveryLogs) setDeliveryLogs(parsed.deliveryLogs);
-        if (parsed.purgeReports) setPurgeReports(parsed.purgeReports);
-      }
-    } catch {
-      // Ignore storage parse error
-    } finally {
-      setHydrated(true);
-    }
+    purgeLegacyLocalStorageSnapshot();
+    setHydrated(true);
+    return subscribeAuthClear(() => {
+      authGenerationRef.current += 1;
+      verifiedAccountKeyRef.current = '';
+      setCurrentUser(null);
+      setEmails([]);
+      setEmailTotal(0);
+      setHasMoreEmails(false);
+      knownEmailIdsRef.current.clear();
+      hasInitializedEmailsRef.current = false;
+      void clearAllPrivateClientStorage().finally(() => {
+        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+          window.location.href = '/login';
+        }
+      });
+    });
   }, []);
-
-  // Persist changes
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          organizations,
-          activeOrgId,
-          domains,
-          mailboxes,
-          activeMailboxId,
-          emailAliases,
-          groupAliases,
-          emails,
-          stalwartSyncLogs,
-          deliveryLogs,
-          purgeReports,
-        })
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [
-    hydrated,
-    organizations,
-    activeOrgId,
-    domains,
-    mailboxes,
-    activeMailboxId,
-    emailAliases,
-    groupAliases,
-    emails,
-    stalwartSyncLogs,
-    deliveryLogs,
-    purgeReports,
-  ]);
 
   const activeOrg = useMemo(() => {
     if (currentUser) {
@@ -3063,7 +3415,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
   );
 
   const resetDemoState = useCallback(() => {
-    localStorage.removeItem(STORAGE_KEY);
+    void clearAllPrivateClientStorage();
     setOrganizations(INITIAL_ORGANIZATIONS);
     setActiveOrgIdState(INITIAL_ORGANIZATIONS[0].id);
     setDomains(INITIAL_DOMAINS);
@@ -3071,7 +3423,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
     setActiveMailboxIdState(INITIAL_MAILBOXES[0].id);
     setEmailAliases(INITIAL_EMAIL_ALIASES);
     setGroupAliases(INITIAL_GROUP_ALIASES);
-    setEmails(INITIAL_JMAP_EMAILS);
+    setEmails([]);
     setStalwartSyncLogs(INITIAL_STALWART_SYNC_LOGS);
     setDeliveryLogs(INITIAL_DELIVERY_LOGS);
     setPurgeReports(INITIAL_PURGE_REPORTS);
@@ -3119,6 +3471,11 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       emailTotal,
       hasMoreEmails,
       isLoadingMore,
+      serverFolderCounts,
+      mailSyncError,
+      loadingThreadId,
+      loadFolderEmails,
+      loadFullThread,
       loadMoreEmails,
       serverSearchEmails,
       userSettings,
@@ -3193,6 +3550,11 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       emailTotal,
       hasMoreEmails,
       isLoadingMore,
+      serverFolderCounts,
+      mailSyncError,
+      loadingThreadId,
+      loadFolderEmails,
+      loadFullThread,
       loadMoreEmails,
       serverSearchEmails,
       userSettings,

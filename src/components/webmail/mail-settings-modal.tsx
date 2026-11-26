@@ -1924,6 +1924,12 @@ export function GmailSettingsModal({
                             })) as PublicKeyCredential | null;
                             if (!cred) return;
                             const resp = cred.response as AuthenticatorAttestationResponse;
+                            const rawPubKey = typeof resp.getPublicKey === 'function' ? resp.getPublicKey() : null;
+                            const pubKeyAlg = typeof resp.getPublicKeyAlgorithm === 'function' ? resp.getPublicKeyAlgorithm() : -7;
+                            const rawAuthData = typeof resp.getAuthenticatorData === 'function' ? resp.getAuthenticatorData() : null;
+                            if (!rawPubKey) {
+                              throw new Error('Your browser did not provide a WebAuthn public key.');
+                            }
                             const ver = await fetch('/api/auth/mfa', {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
@@ -1931,6 +1937,9 @@ export function GmailSettingsModal({
                                 action: 'passkey_register_verify',
                                 credentialId: toB64u(cred.rawId),
                                 clientDataJSON: toB64u(resp.clientDataJSON),
+                                publicKey: toB64u(rawPubKey),
+                                publicKeyAlgorithm: pubKeyAlg,
+                                authenticatorData: rawAuthData ? toB64u(rawAuthData) : undefined,
                                 label: mfaPasskeyLabel.trim() || 'Passkey',
                               }),
                             });

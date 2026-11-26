@@ -179,9 +179,19 @@ export async function middleware(request: NextRequest) {
 
   const mfaIncomplete = Boolean(verified?.valid && verified.mfaPending && !verified.mfaVerified);
 
-  // If on login page and already holding a cryptographically valid, MFA-satisfied session, redirect to '/'
+  const sanitizeReturnPath = (raw: string | null): string => {
+    if (!raw) return '/mail/inbox';
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.startsWith('/login')) {
+      return '/mail/inbox';
+    }
+    return trimmed;
+  };
+
+  // If on login page and already holding a cryptographically valid, MFA-satisfied session, redirect to validated destination or /mail/inbox
   if (pathname === '/login' && verified?.valid && !mfaIncomplete) {
-    return NextResponse.redirect(new URL('/', request.url));
+    const dest = sanitizeReturnPath(request.nextUrl.searchParams.get('next'));
+    return NextResponse.redirect(new URL(dest, request.url));
   }
 
   // Enforce MFA verification before accessing any protected page or mail API
@@ -196,10 +206,14 @@ export async function middleware(request: NextRequest) {
         { status: 403 }
       );
     }
-    return NextResponse.redirect(new URL('/login?mfa=1', request.url));
+    const nextPath = sanitizeReturnPath(`${pathname}${request.nextUrl.search}`);
+    const loginUrl = new URL('/login', request.url);
+    loginUrl.searchParams.set('mfa', '1');
+    loginUrl.searchParams.set('next', nextPath);
+    return NextResponse.redirect(loginUrl);
   }
 
-  // If on a protected route without a valid session, deny API calls with 401 or redirect pages to /login
+  // If on a protected route without a valid session, deny API calls with 401 or redirect pages to /login preserving return path
   if (!isPublic && !verified?.valid) {
     if (pathname.startsWith('/api/')) {
       const res = NextResponse.json(
@@ -209,13 +223,21 @@ export async function middleware(request: NextRequest) {
       if (sessionCookie) res.cookies.delete('revlet_mail_session');
       return res;
     }
+    const nextPath = sanitizeReturnPath(`${pathname}${request.nextUrl.search}`);
     const loginUrl = new URL('/login', request.url);
+    if (nextPath !== '/mail/inbox') {
+      loginUrl.searchParams.set('next', nextPath);
+    }
     const res = NextResponse.redirect(loginUrl);
     if (sessionCookie) res.cookies.delete('revlet_mail_session');
     return res;
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+  if (!isPublic) {
+    response.headers.set('Cache-Control', 'private, no-store, max-age=0');
+  }
+  return response;
 }
 
 export const config = {

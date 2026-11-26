@@ -1,10 +1,19 @@
-// Revlet Mail PWA Service Worker
-const CACHE_NAME = 'revletmail-v3';
+// RevletMail PWA Service Worker
+const CACHE_NAME = 'revletmail-static-v4';
 const STATIC_ASSETS = [
   '/favicon.ico',
   '/favicon.svg',
   '/manifest.json',
 ];
+
+function sanitizeNotificationUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '/mail/inbox';
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return '/mail/inbox';
+  }
+  return trimmed;
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -14,10 +23,14 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  // Purge all old caches (including revletmail-v1 that cached '/')
+  // Delete only obsolete RevletMail cache versions, preserving the active static cache
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.map((key) => caches.delete(key)))
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_NAME && key.startsWith('revletmail-'))
+          .map((key) => caches.delete(key))
+      )
     )
   );
   self.clients.claim();
@@ -26,26 +39,46 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
-  // NEVER cache API requests, auth routes, or HTML page navigations!
-  if (url.pathname.startsWith('/api/') || event.request.mode === 'navigate') {
+  // NEVER cache API requests, auth routes, Next data payloads, or HTML page navigations
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/_next/data/') ||
+    event.request.mode === 'navigate' ||
+    event.request.headers.get('accept')?.includes('text/html')
+  ) {
+    return;
+  }
+
+  // Only serve pre-cached static shell icons/manifest from Cache Storage
+  if (!STATIC_ASSETS.includes(url.pathname)) {
     return;
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request);
-    })
+    caches.match(event.request).then((cached) => cached || fetch(event.request))
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/mail';
+  const targetUrl = sanitizeNotificationUrl(
+    event.notification.data && event.notification.data.url
+  );
+  const fullTargetUrl = new URL(targetUrl, self.location.origin).href;
+
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsArr) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientsArr) => {
       for (const client of clientsArr) {
         if ('focus' in client) {
+          try {
+            if ('navigate' in client && client.url !== fullTargetUrl) {
+              await client.navigate(fullTargetUrl);
+            }
+          } catch {
+            // Focus even if navigate is unsupported by the browser
+          }
           return client.focus();
         }
       }

@@ -14,6 +14,16 @@ import { sanitizeUserError } from '@/lib/sanitize-error';
 
 export default function MailLoginPage() {
   const router = useRouter();
+  const getSafeNextPath = () => {
+    if (typeof window === 'undefined') return '/mail/inbox';
+    const raw = new URLSearchParams(window.location.search).get('next');
+    if (!raw) return '/mail/inbox';
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.startsWith('/login')) {
+      return '/mail/inbox';
+    }
+    return trimmed;
+  };
   const { toast } = useToast();
 
   const [email, setEmail] = useState('');
@@ -139,7 +149,7 @@ export default function MailLoginPage() {
       });
 
       // Force full page reload or router push to refresh context with authenticated session
-      window.location.href = '/';
+      router.replace(getSafeNextPath());
     } catch (err: any) {
       const safeMessage = sanitizeUserError(err, 'Unable to sign in. Please try again.');
       setErrorMessage(safeMessage);
@@ -167,7 +177,7 @@ export default function MailLoginPage() {
         const d = await res.json();
         if (!res.ok || !d.ok) throw new Error(d.error || 'Invalid 6-digit code.');
         toast({ title: '2-Step Verification Enabled' });
-        window.location.href = '/';
+        router.replace(getSafeNextPath());
         return;
       }
 
@@ -194,6 +204,7 @@ export default function MailLoginPage() {
         const cred = (await navigator.credentials.get({
           publicKey: {
             challenge: toBuf(opt.challenge),
+            ...(opt.rpId ? { rpId: opt.rpId } : {}),
             allowCredentials: opt.allowCredentials.map((c: { id: string }) => ({
               id: toBuf(c.id),
               type: 'public-key',
@@ -212,11 +223,13 @@ export default function MailLoginPage() {
             method: 'passkey',
             credentialId: toB64u(cred.rawId),
             clientDataJSON: toB64u(resp.clientDataJSON),
+            authenticatorData: toB64u(resp.authenticatorData),
+            signature: toB64u(resp.signature),
           }),
         });
         const ver = await verRes.json();
         if (!verRes.ok || !ver.ok) throw new Error(ver.error || 'Passkey verification failed.');
-        window.location.href = '/';
+        router.replace(getSafeNextPath());
         return;
       }
 
@@ -231,7 +244,7 @@ export default function MailLoginPage() {
       });
       const ver = await verRes.json();
       if (!verRes.ok || !ver.ok) throw new Error(ver.error || 'Invalid verification code.');
-      window.location.href = '/';
+      router.replace(getSafeNextPath());
     } catch (err: any) {
       setErrorMessage(sanitizeUserError(err, 'Verification failed.'));
     } finally {

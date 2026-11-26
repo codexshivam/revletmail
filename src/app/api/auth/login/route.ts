@@ -133,6 +133,9 @@ export async function POST(req: NextRequest) {
       mfaVerified: !mfaPending,
       enforceMfa,
       enrolledMethods,
+      ...(typeof data.mailbox.stalwartAccountId === 'string' && data.mailbox.stalwartAccountId
+        ? { stalwartAccountId: data.mailbox.stalwartAccountId }
+        : {}),
       identities: Array.isArray(data.mailbox.identities) ? data.mailbox.identities : [],
     };
 

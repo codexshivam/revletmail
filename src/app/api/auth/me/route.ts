@@ -7,6 +7,12 @@ import {
 } from '@/lib/session';
 import { callStalwartJmap } from '@/lib/mail-server-client';
 
+/**
+ * GET /api/auth/me
+ * Verifies the signed session cookie against the control plane using a direct
+ * O(1) lookup keyed by organization ID and user ID (no org-wide directory scan).
+ * Rejects revoked, suspended, or MFA-pending sessions immediately.
+ */
 export async function GET(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!token) {
@@ -20,121 +26,152 @@ export async function GET(req: NextRequest) {
     return res;
   }
 
+  if (session.mfaPending && !session.mfaVerified) {
+    return NextResponse.json(
+      { ok: false, user: null, mfaPending: true, error: 'MFA verification required.' },
+      { status: 403 }
+    );
+  }
+
   let updatedSession = { ...session };
-  let groups: any[] = [];
-  let mailboxes: any[] = [];
   let tokenNeedsRefresh = false;
+  let aliasesChanged = false;
 
   const controlPlaneUrl = (
     process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
   ).replace(/\/$/, '');
   const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
 
-  // Dynamically resolve live principal directory so any newly added aliases or distribution groups
-  // take effect in real-time without requiring the user to clear cookies or relog
-  if (internalSecret && session.orgDomain) {
+  if (internalSecret && session.orgId && (session.userId || session.email)) {
     try {
-      const dirRes = await fetch(
-        `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(session.orgDomain)}`,
+      const qs = new URLSearchParams({
+        orgId: session.orgId,
+        ...(session.userId ? { userId: session.userId } : {}),
+        ...(session.email ? { email: session.email.toLowerCase() } : {}),
+      });
+      const verifyRes = await fetch(
+        `${controlPlaneUrl}/api/mail/v1/session?${qs.toString()}`,
         {
-          headers: {
-            Authorization: `Bearer ${internalSecret}`,
-          },
+          headers: { Authorization: `Bearer ${internalSecret}` },
           cache: 'no-store',
         }
       );
 
-      if (dirRes.ok) {
-        const dirData = await dirRes.json();
-        if (dirData.ok) {
-          groups = Array.isArray(dirData.groups) ? dirData.groups : [];
-          mailboxes = Array.isArray(dirData.mailboxes) ? dirData.mailboxes : [];
+      if (verifyRes.status === 403 || verifyRes.status === 404) {
+        const revokedRes = NextResponse.json(
+          { ok: false, user: null, error: 'Mailbox is no longer active.' },
+          { status: 401 }
+        );
+        revokedRes.cookies.delete(SESSION_COOKIE_NAME);
+        return revokedRes;
+      }
 
-          const liveMb = mailboxes.find(
-            (m: any) =>
-              (m.id && m.id === session.userId) ||
-              (m.primaryEmail && m.primaryEmail.toLowerCase() === session.email.toLowerCase())
-          );
-
-          if (!liveMb) {
-            const revokedRes = NextResponse.json(
-              { ok: false, user: null, error: 'Mailbox is no longer active.' },
-              { status: 401 }
-            );
-            revokedRes.cookies.delete(SESSION_COOKIE_NAME);
-            return revokedRes;
-          }
-
-          const liveAliases: string[] = Array.isArray(liveMb.aliases) ? liveMb.aliases : [];
-          const prevAliases: string[] = Array.isArray(session.aliases) ? session.aliases : [];
-
-          // Detect if aliases list has changed
-          const aliasesChanged =
-            liveAliases.length !== prevAliases.length ||
-            liveAliases.some((a) => !prevAliases.includes(a)) ||
-            prevAliases.some((a) => !liveAliases.includes(a));
-
-          if (aliasesChanged) {
-            updatedSession.aliases = liveAliases;
-            tokenNeedsRefresh = true;
-          }
-
-          if (liveMb.displayName && liveMb.displayName !== session.displayName) {
-            updatedSession.displayName = liveMb.displayName;
-            tokenNeedsRefresh = true;
-          }
-
-          if (liveMb.role && liveMb.role !== session.role) {
-            updatedSession.role = liveMb.role;
-            tokenNeedsRefresh = true;
-          }
-
-          if (Boolean(liveMb.isCatchAllTarget) !== Boolean(session.isCatchAllTarget)) {
-            updatedSession.isCatchAllTarget = Boolean(liveMb.isCatchAllTarget);
-            tokenNeedsRefresh = true;
-          }
-
-          if (Array.isArray(liveMb.sharedMailboxes)) {
-            const liveShared = liveMb.sharedMailboxes;
-            const prevShared = Array.isArray(session.sharedMailboxes)
-              ? session.sharedMailboxes
-              : [];
-            const sharedChanged =
-              JSON.stringify(liveShared) !== JSON.stringify(prevShared);
-            if (sharedChanged) {
-              updatedSession.sharedMailboxes = liveShared;
-              tokenNeedsRefresh = true;
-            }
-          }
-        }
-      } else {
+      if (!verifyRes.ok) {
         return NextResponse.json(
-          { ok: false, user: null, error: 'Directory verification unavailable.' },
+          { ok: false, user: null, error: 'Session verification unavailable.' },
           { status: 503 }
         );
       }
+
+      const verifyData = await verifyRes.json();
+      const liveMb = verifyData?.mailbox;
+      const liveOrg = verifyData?.organization;
+      if (!verifyData?.ok || !verifyData?.active || !liveMb) {
+        const revokedRes = NextResponse.json(
+          { ok: false, user: null, error: 'Mailbox is no longer active.' },
+          { status: 401 }
+        );
+        revokedRes.cookies.delete(SESSION_COOKIE_NAME);
+        return revokedRes;
+      }
+
+      // Check control-plane session revocation timestamp
+      if (
+        typeof liveMb.sessionsRevokedAt === 'number' &&
+        typeof session.iat === 'number' &&
+        session.iat <= liveMb.sessionsRevokedAt
+      ) {
+        const revokedRes = NextResponse.json(
+          { ok: false, user: null, error: 'Session has been revoked.' },
+          { status: 401 }
+        );
+        revokedRes.cookies.delete(SESSION_COOKIE_NAME);
+        return revokedRes;
+      }
+
+      // Check org-enforced MFA
+      if (liveOrg?.enforceMfa && !session.mfaVerified) {
+        return NextResponse.json(
+          { ok: false, user: null, mfaPending: true, error: 'MFA verification required.' },
+          { status: 403 }
+        );
+      }
+
+      const liveAliases: string[] = Array.isArray(liveMb.aliases) ? liveMb.aliases : [];
+      const prevAliases: string[] = Array.isArray(session.aliases) ? session.aliases : [];
+      aliasesChanged =
+        liveAliases.length !== prevAliases.length ||
+        liveAliases.some((a) => !prevAliases.includes(a)) ||
+        prevAliases.some((a) => !liveAliases.includes(a));
+
+      if (aliasesChanged) {
+        updatedSession.aliases = liveAliases;
+        tokenNeedsRefresh = true;
+      }
+
+      if (liveMb.displayName && liveMb.displayName !== session.displayName) {
+        updatedSession.displayName = liveMb.displayName;
+        tokenNeedsRefresh = true;
+      }
+
+      if (liveMb.role && liveMb.role !== session.role) {
+        updatedSession.role = liveMb.role;
+        tokenNeedsRefresh = true;
+      }
+
+      if (Boolean(liveMb.isCatchAllTarget) !== Boolean(session.isCatchAllTarget)) {
+        updatedSession.isCatchAllTarget = Boolean(liveMb.isCatchAllTarget);
+        tokenNeedsRefresh = true;
+      }
+
+      if (
+        typeof liveMb.stalwartAccountId === 'string' &&
+        liveMb.stalwartAccountId &&
+        liveMb.stalwartAccountId !== session.stalwartAccountId
+      ) {
+        updatedSession.stalwartAccountId = liveMb.stalwartAccountId;
+        tokenNeedsRefresh = true;
+      }
+
+      if (Array.isArray(liveMb.sharedMailboxes)) {
+        const liveShared = liveMb.sharedMailboxes;
+        const prevShared = Array.isArray(session.sharedMailboxes)
+          ? session.sharedMailboxes
+          : [];
+        if (JSON.stringify(liveShared) !== JSON.stringify(prevShared)) {
+          updatedSession.sharedMailboxes = liveShared;
+          tokenNeedsRefresh = true;
+        }
+      }
     } catch (err) {
-      console.warn('[/api/auth/me] Failed to sync live directory from control plane:', err);
+      console.warn('[/api/auth/me] Failed to verify session with control plane:', err);
       return NextResponse.json(
-        { ok: false, user: null, error: 'Directory verification failed.' },
+        { ok: false, user: null, error: 'Session verification failed.' },
         { status: 503 }
       );
     }
   }
 
-  // Guarantee Stalwart has active aliases provisioned so incoming SMTP delivery succeeds
-  if (Array.isArray(updatedSession.aliases) && updatedSession.aliases.length > 0) {
+  // Only sync Stalwart aliases when the alias list actually changed (avoids full Stalwart scan on every load)
+  if (aliasesChanged && Array.isArray(updatedSession.aliases) && updatedSession.aliases.length > 0) {
     ensureStalwartAliases(updatedSession.email, updatedSession.aliases).catch(() => {});
   }
 
   const res = NextResponse.json({
     ok: true,
     user: updatedSession,
-    groups,
-    mailboxes,
   });
 
-  // Re-issue cookie if live aliases or display name changed
   if (tokenNeedsRefresh) {
     const newToken = createSessionToken(updatedSession);
     res.cookies.set({
