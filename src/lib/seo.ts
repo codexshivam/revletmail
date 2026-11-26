@@ -5,7 +5,7 @@ export const CONSOLE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
 export const SITE_NAME = 'RevletMail';
 export const ORG_NAME = 'Revlet Platform';
-export const SITE_TITLE = 'Revlet Mail | Custom Domain Business Email';
+export const SITE_TITLE = 'RevletMail | Custom Domain Business Email';
 export const SITE_DESCRIPTION =
   'Revlet Mail is fast, ad-free business webmail on your custom domain with shared team mailboxes, aliases, smart filters, and passkey security.';
 
@@ -17,7 +17,7 @@ export const SITE_DESCRIPTION =
 export const PAGE_SEO = {
   login: {
     path: '/login',
-    title: 'Sign In | Revlet Mail',
+    title: 'Sign In | RevletMail',
     description:
       'Sign in to Revlet Mail for fast, ad-free custom domain business email with shared team inboxes, passkeys, and 2-Step Verification.',
     ogTitle: 'Sign in to Revlet Mail',

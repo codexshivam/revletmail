@@ -36,6 +36,12 @@ export default function MailLoginPage() {
 
   // Google-inspired 2-Step Verification / Enforce MFA state
   const [mfaStep, setMfaStep] = useState<'none' | 'verify' | 'enroll'>('none');
+
+  React.useEffect(() => {
+    const title = mfaStep === 'enroll' ? 'Set Up 2-Step Verification' : mfaStep === 'verify' ? '2-Step Verification' : 'Sign In';
+    document.title = `${title} | RevletMail`;
+  }, [mfaStep]);
+
   const [mfaUserEmail, setMfaUserEmail] = useState('');
   const [mfaMethod, setMfaMethod] = useState<'totp' | 'passkey' | 'secondary_email'>('totp');
   const [showMethodPicker, setShowMethodPicker] = useState(false);
@@ -94,7 +100,6 @@ export default function MailLoginPage() {
   };
 
   React.useEffect(() => {
-    document.title = 'Sign In | Revlet Mail';
     loadMfaChallenge();
   }, []);
 

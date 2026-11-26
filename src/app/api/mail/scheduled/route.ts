@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
 import { callStalwartJmap, resolveStalwartAccountId } from '@/lib/mail-server-client';
+import { evaluateOutboundGovernance } from '@/lib/governance-engine';
 
 export interface ScheduledMessage {
   id: string;
+  orgId: string;
+  actorUid: string;
   ownerEmail: string;
   fromEmail: string;
   fromName: string;
@@ -21,7 +24,35 @@ export interface ScheduledMessage {
 
 const scheduledQueue = new Map<string, ScheduledMessage>();
 
+class PolicyUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PolicyUnavailableError';
+  }
+}
+
 async function dispatchScheduledMessage(item: ScheduledMessage): Promise<void> {
+  // Enforce organization DLP and transport rules at dispatch time as well,
+  // failing closed (retryably) if policy cannot be verified.
+  const allRecipients = [...item.to, ...item.cc, ...item.bcc];
+  const gov = await evaluateOutboundGovernance({
+    orgId: item.orgId,
+    actorUid: item.actorUid,
+    senderEmail: item.fromEmail,
+    recipients: allRecipients,
+    subject: item.subject || '(No Subject)',
+    bodyText: item.bodyText || '',
+    bodyHtml: item.bodyHtml || '',
+  });
+  if (gov.policyUnavailable) {
+    throw new PolicyUnavailableError(
+      gov.blockReason || 'Organization mail policy could not be verified. Retrying later.'
+    );
+  }
+  if (!gov.allowed) {
+    throw new Error(gov.blockReason || 'Blocked by organization governance policy.');
+  }
+
   const accountId = await resolveStalwartAccountId(item.ownerEmail);
   if (!accountId) {
     throw new Error('Could not resolve Stalwart account');
@@ -48,7 +79,7 @@ async function dispatchScheduledMessage(item: ScheduledMessage): Promise<void> {
     throw new Error('Missing Sent mailbox or JMAP identity');
   }
 
-  const rcptTo = [...item.to, ...item.cc, ...item.bcc].map((email) => ({ email }));
+  const rcptTo = allRecipients.map((email) => ({ email }));
   const emailCreate = {
     mailboxIds: { [sentMb.id]: true },
     keywords: { $seen: true },
@@ -65,8 +96,8 @@ async function dispatchScheduledMessage(item: ScheduledMessage): Promise<void> {
       ],
     },
     bodyValues: {
-      text: { value: item.bodyText || '', isEncodingProblem: false, isTruncated: false },
-      html: { value: item.bodyHtml || item.bodyText || '', isEncodingProblem: false, isTruncated: false },
+      text: { value: gov.bodyText || '', isEncodingProblem: false, isTruncated: false },
+      html: { value: gov.bodyHtml || gov.bodyText || '', isEncodingProblem: false, isTruncated: false },
     },
   };
 
@@ -100,6 +131,11 @@ async function processDueMessagesForUser(ownerEmail: string) {
       await dispatchScheduledMessage(item);
       item.status = 'sent';
     } catch (err: any) {
+      if (err instanceof PolicyUnavailableError) {
+        // Leave scheduled so the message retries once policy verification recovers.
+        item.error = err.message;
+        continue;
+      }
       item.status = 'failed';
       item.error = err?.message || 'Dispatch failed';
     }
@@ -154,18 +190,55 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Invalid sendAt timestamp' }, { status: 400 });
     }
 
+    const subject = String(body.subject || '(No Subject)').slice(0, 500);
+    const bodyText = String(body.bodyText || '');
+    const bodyHtml = String(body.bodyHtml || '');
+
+    // Enforce DLP and transport rules at scheduling time as well
+    const gov = await evaluateOutboundGovernance({
+      orgId: session.orgId,
+      actorUid: session.userId || session.email,
+      senderEmail: fromEmail,
+      recipients: [...to, ...cc, ...bcc],
+      subject,
+      bodyText,
+      bodyHtml,
+    });
+    if (gov.policyUnavailable) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: gov.blockReason || 'Organization mail policy could not be verified. Try again shortly.',
+          retryable: true,
+        },
+        { status: 503 }
+      );
+    }
+    if (!gov.allowed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          quarantined: Boolean(gov.quarantined),
+          error: gov.blockReason || 'Message blocked by organization governance policy.',
+        },
+        { status: 403 }
+      );
+    }
+
     const id = `sched-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const record: ScheduledMessage = {
       id,
+      orgId: session.orgId,
+      actorUid: session.userId || session.email,
       ownerEmail: session.email.toLowerCase(),
       fromEmail,
       fromName: String(body.fromName || session.displayName || fromEmail),
       to,
       cc,
       bcc,
-      subject: String(body.subject || '(No Subject)').slice(0, 500),
-      bodyText: String(body.bodyText || ''),
-      bodyHtml: String(body.bodyHtml || ''),
+      subject,
+      bodyText,
+      bodyHtml,
       sendAt: sendAtDate.toISOString(),
       createdAt: new Date().toISOString(),
       status: 'scheduled',

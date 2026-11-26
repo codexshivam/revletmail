@@ -48,21 +48,14 @@ function getControlPlaneAuth() {
   return { controlPlaneUrl, internalSecret };
 }
 
-export async function fetchOrgGovernancePolicy(orgId: string): Promise<GovernancePolicyBundle> {
+export async function fetchOrgGovernancePolicy(orgId: string): Promise<GovernancePolicyBundle | null> {
   const cached = policyCache.get(orgId);
   if (cached && Date.now() - cached.fetchedAt < POLICY_TTL_MS) {
     return cached;
   }
 
-  const empty: GovernancePolicyBundle = {
-    legalHolds: [],
-    dlpRules: [],
-    transportRules: [],
-    fetchedAt: Date.now(),
-  };
-
   const { controlPlaneUrl, internalSecret } = getControlPlaneAuth();
-  if (!internalSecret || !orgId) return empty;
+  if (!internalSecret || !orgId) return null;
 
   try {
     const res = await fetch(
@@ -70,20 +63,25 @@ export async function fetchOrgGovernancePolicy(orgId: string): Promise<Governanc
       {
         headers: { Authorization: `Bearer ${internalSecret}` },
         cache: 'no-store',
+        signal: AbortSignal.timeout(5_000),
       }
     );
-    if (!res.ok) return empty;
+    if (!res.ok) return null;
     const data = await res.json().catch(() => ({}));
+    if (!data?.ok || data.orgId !== orgId ||
+        !Array.isArray(data.legalHolds) || !Array.isArray(data.dlpRules) ||
+        !Array.isArray(data.transportRules)) return null;
+
     const bundle: GovernancePolicyBundle = {
-      legalHolds: Array.isArray(data.legalHolds) ? data.legalHolds : [],
-      dlpRules: Array.isArray(data.dlpRules) ? data.dlpRules : [],
-      transportRules: Array.isArray(data.transportRules) ? data.transportRules : [],
+      legalHolds: data.legalHolds,
+      dlpRules: data.dlpRules,
+      transportRules: data.transportRules,
       fetchedAt: Date.now(),
     };
     policyCache.set(orgId, bundle);
     return bundle;
   } catch {
-    return cached || empty;
+    return null;
   }
 }
 
@@ -161,6 +159,8 @@ async function reportQuarantinedMessage(params: {
   subject: string;
   snippet: string;
   bodyText?: string;
+  bodyHtml?: string;
+  attachments?: Array<{ name: string }>;
   reason: 'SPAM' | 'DLP' | 'PHISHING' | 'ATTACHMENT_POLICY';
   matchedRule: string;
   score?: number;
@@ -221,11 +221,21 @@ export async function evaluateOutboundGovernance(input: {
 }): Promise<{
   allowed: boolean;
   quarantined?: boolean;
+  policyUnavailable?: boolean;
   blockReason?: string;
   bodyText: string;
   bodyHtml: string;
 }> {
   const policy = await fetchOrgGovernancePolicy(input.orgId);
+  if (!policy) {
+    return {
+      allowed: false,
+      policyUnavailable: true,
+      blockReason: 'Organization mail policy could not be verified. Try sending again shortly.',
+      bodyText: input.bodyText,
+      bodyHtml: input.bodyHtml,
+    };
+  }
   const combined = `${input.subject}\n${input.bodyText}\n${input.bodyHtml}`;
 
   // 1. Transport: Attachment extension blocking & External recipient moderation
@@ -248,6 +258,8 @@ export async function evaluateOutboundGovernance(input: {
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
+          bodyHtml: input.bodyHtml,
+          attachments: input.attachments,
           reason: 'ATTACHMENT_POLICY',
           matchedRule: `${tr.name} (${hit.name})`,
           score: 100,
@@ -279,6 +291,8 @@ export async function evaluateOutboundGovernance(input: {
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
+          bodyHtml: input.bodyHtml,
+          attachments: input.attachments,
           reason: 'DLP',
           matchedRule: `${tr.name} (External Moderation)`,
           score: 90,
@@ -306,6 +320,8 @@ export async function evaluateOutboundGovernance(input: {
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
+          bodyHtml: input.bodyHtml,
+          attachments: input.attachments,
           reason: 'DLP',
           matchedRule: dlp.name,
           score: 98,
@@ -329,7 +345,7 @@ export async function evaluateOutboundGovernance(input: {
     }
   }
 
-  // 3. Transport: Disclaimer & URL Sandboxing
+  // 3. Transport: Disclaimer & External Link Hardening (rel="noopener noreferrer")
   let nextText = input.bodyText;
   let nextHtml = input.bodyHtml;
   for (const tr of policy.transportRules) {
@@ -338,9 +354,10 @@ export async function evaluateOutboundGovernance(input: {
       nextText = `${nextText}\n\n---\n${tr.configValue}`;
       nextHtml = `${nextHtml}<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;"/><p style="font-size:11px;color:#64748b;">${tr.configValue}</p>`;
     } else if (tr.ruleType === 'sandbox_urls') {
+      // Adds rel="noopener noreferrer" link hardening attributes to external anchors
       nextHtml = nextHtml.replace(
         /<a\s+([^>]*href=["']https?:\/\/[^"']+["'][^>]*)>/gi,
-        '<a data-revlet-sandboxed="1" rel="noopener noreferrer" $1>'
+        '<a data-revlet-hardened-link="1" rel="noopener noreferrer" $1>'
       );
     }
   }

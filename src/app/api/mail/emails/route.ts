@@ -1070,7 +1070,7 @@ export async function POST(req: NextRequest) {
     if (!gov.allowed) {
       return NextResponse.json(
         { ok: false, error: gov.blockReason || 'Message blocked by organization DLP/Transport policy.' },
-        { status: 403 }
+        { status: gov.policyUnavailable ? 503 : 403 }
       );
     }
 

@@ -2039,11 +2039,6 @@ export function JmapWebmailClient({
       ? 'Trash'
       : activeFolder;
 
-  // Synchronize site title like "Inbox | Revlet Mail", "Spam | Revlet Mail"
-  useEffect(() => {
-    document.title = `${folderTitle} | Revlet Mail`;
-  }, [folderTitle]);
-
   const formatChatListDate = (dateInput: string | Date | number): string => {
     if (!dateInput) return '';
     const date = new Date(dateInput);
