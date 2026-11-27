@@ -18,7 +18,7 @@ export interface ScheduledMessage {
   bodyHtml: string;
   sendAt: string;
   createdAt: string;
-  status: 'scheduled' | 'sent' | 'failed';
+  status: 'scheduled' | 'dispatching' | 'sent' | 'failed';
   error?: string;
 }
 
@@ -127,12 +127,16 @@ async function processDueMessagesForUser(ownerEmail: string) {
     (m) => m.ownerEmail === normalized && m.status === 'scheduled' && new Date(m.sendAt).getTime() <= now
   );
   for (const item of due) {
+    // Claim synchronously before awaiting async I/O so concurrent requests cannot duplicate send
+    if (item.status !== 'scheduled') continue;
+    item.status = 'dispatching';
     try {
       await dispatchScheduledMessage(item);
       item.status = 'sent';
     } catch (err: any) {
       if (err instanceof PolicyUnavailableError) {
-        // Leave scheduled so the message retries once policy verification recovers.
+        // Revert to scheduled so the message retries once policy verification recovers.
+        item.status = 'scheduled';
         item.error = err.message;
         continue;
       }
