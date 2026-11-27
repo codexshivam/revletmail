@@ -275,8 +275,8 @@ export function FloatingComposeModal() {
   }, [sortedJmapIdentities, composeState.fromIdentityId]);
 
   const triggerSaveDraft = useCallback(
-    async (isManual = false) => {
-      if (isSavingDraftRef.current || draftSaveAbortedRef.current) return;
+    async (isManual = false): Promise<boolean> => {
+      if (isSavingDraftRef.current || draftSaveAbortedRef.current) return true;
 
       const cur = latestDraftRef.current;
       const extraTo = extractEmailList(recipientInput);
@@ -304,7 +304,7 @@ export function FloatingComposeModal() {
         if (isManual) {
           toast({ title: 'Add a recipient, subject, or message to save a draft' });
         }
-        return;
+        return true;
       }
 
       const currentSig = JSON.stringify({
@@ -317,7 +317,7 @@ export function FloatingComposeModal() {
         attachments: (cur.attachments || []).map((a) => a.blobId || a.name),
       });
       if (!isManual && lastSavedSigRef.current === currentSig) {
-        return;
+        return true;
       }
 
       isSavingDraftRef.current = true;
@@ -371,7 +371,8 @@ export function FloatingComposeModal() {
         }
       })();
       inFlightDraftPromiseRef.current = savePromise;
-      await savePromise;
+      const savedId = await savePromise;
+      return Boolean(savedId);
     },
     [recipientInput, ccInput, bccInput, saveDraft, toast, quotedText, updateComposeState]
   );
@@ -499,6 +500,30 @@ export function FloatingComposeModal() {
     }
   }, []);
 
+  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
+
+  // Track visualViewport height on mobile so composer controls & Send button stay reachable when keyboard opens
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const updateHeight = () => {
+      if (window.innerWidth < 640) {
+        setMobileViewportHeight(Math.round(vv.height));
+      } else {
+        setMobileViewportHeight(null);
+      }
+    };
+    updateHeight();
+    vv.addEventListener('resize', updateHeight);
+    vv.addEventListener('scroll', updateHeight);
+    window.addEventListener('resize', updateHeight);
+    return () => {
+      vv.removeEventListener('resize', updateHeight);
+      vv.removeEventListener('scroll', updateHeight);
+      window.removeEventListener('resize', updateHeight);
+    };
+  }, []);
+
   if (!composeState.isOpen || !selectedIdentity) return null;
 
   const isValidRecipientEmail = (email: string) =>
@@ -560,7 +585,15 @@ export function FloatingComposeModal() {
       attachments.length > 0;
 
     if (hasContent) {
-      await triggerSaveDraft(false);
+      const saved = await triggerSaveDraft(false);
+      if (saved === false) {
+        toast({
+          title: 'Could not save draft',
+          description: 'Your unsaved edits were kept open. Please retry saving before closing.',
+          variant: 'destructive',
+        });
+        return;
+      }
     }
     setRecipientInput('');
     setCcInput('');
@@ -789,11 +822,21 @@ export function FloatingComposeModal() {
   };
 
   const handleScheduleSend = async (presetLabel: string, scheduleDate: Date) => {
-    const extraTo = recipientInput
-      .split(/[,;\s]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => s.includes('@'));
+    if (isUploadingAttachment) {
+      toast({
+        title: 'Uploads in progress',
+        description: 'Wait for all attachments to finish uploading before scheduling.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const extraTo = extractEmailList(recipientInput);
+    const extraCc = extractEmailList(ccInput);
+    const extraBcc = extractEmailList(bccInput);
     const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
+    const finalCc = Array.from(new Set([...composeState.cc, ...extraCc]));
+    const finalBcc = Array.from(new Set([...composeState.bcc, ...extraBcc]));
 
     if (finalTo.length === 0) {
       toast({
@@ -812,11 +855,18 @@ export function FloatingComposeModal() {
           fromEmail: selectedIdentity.email,
           fromName: selectedIdentity.name,
           to: finalTo,
-          cc: composeState.cc,
-          bcc: composeState.bcc,
+          cc: finalCc,
+          bcc: finalBcc,
           subject: composeState.subject || '(No Subject)',
           bodyText: composeState.bodyText,
           bodyHtml: composeState.bodyHtml || '',
+          attachments: attachments.map((a) => ({
+            blobId: a.blobId,
+            name: a.name,
+            type: a.type,
+            size: a.size,
+            disposition: a.disposition || 'attachment',
+          })),
           sendAt: scheduleDate.toISOString(),
         }),
       });
@@ -1111,30 +1161,6 @@ export function FloatingComposeModal() {
       ),
     });
   };
-
-  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
-
-  // Track visualViewport height on mobile so composer controls & Send button stay reachable when keyboard opens
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.visualViewport) return;
-    const vv = window.visualViewport;
-    const updateHeight = () => {
-      if (window.innerWidth < 640) {
-        setMobileViewportHeight(Math.round(vv.height));
-      } else {
-        setMobileViewportHeight(null);
-      }
-    };
-    updateHeight();
-    vv.addEventListener('resize', updateHeight);
-    vv.addEventListener('scroll', updateHeight);
-    window.addEventListener('resize', updateHeight);
-    return () => {
-      vv.removeEventListener('resize', updateHeight);
-      vv.removeEventListener('scroll', updateHeight);
-      window.removeEventListener('resize', updateHeight);
-    };
-  }, []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -1701,11 +1727,6 @@ export function FloatingComposeModal() {
               onKeyUp={syncActiveFormats}
               onMouseUp={syncActiveFormats}
               onKeyDown={(e) => {
-                if (e.key === 'Tab') {
-                  e.preventDefault();
-                  applyFormatCommand(e.shiftKey ? 'outdent' : 'indent');
-                  return;
-                }
                 if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
                   e.preventDefault();
                   openInlineLinkPopover();

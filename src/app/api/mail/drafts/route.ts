@@ -80,6 +80,11 @@ export async function POST(req: NextRequest) {
     const allowedSenders = new Set([
       session.email.toLowerCase(),
       ...(Array.isArray(session.aliases) ? session.aliases.map((a) => a.toLowerCase()) : []),
+      ...(Array.isArray(session.sharedMailboxes)
+        ? session.sharedMailboxes
+            .filter((sm) => sm.accessLevel === 'FULL_ACCESS' || sm.accessLevel === 'SEND_AS')
+            .map((sm) => sm.email.toLowerCase())
+        : []),
     ]);
     const requestedFrom =
       typeof body.fromEmail === 'string' && body.fromEmail.trim()
@@ -132,6 +137,23 @@ export async function POST(req: NextRequest) {
 
     if (body.draftId && typeof body.draftId === 'string' && body.draftId.trim()) {
       const draftId = body.draftId.trim();
+      // Verify the target ID is an actual draft in the Drafts folder before replacing/destroying it
+      const verifyRes = await callStalwartJmap([
+        ['Email/get', { accountId, ids: [draftId], properties: ['id', 'mailboxIds', 'keywords'] }, 'dCheck'],
+      ]);
+      const existingMsg = verifyRes.find((r: any) => r[2] === 'dCheck')?.[1]?.list?.[0];
+      const isValidDraft = Boolean(
+        existingMsg &&
+          existingMsg.keywords?.['$draft'] === true &&
+          existingMsg.mailboxIds?.[draftsMailboxId] === true
+      );
+      if (existingMsg && !isValidDraft) {
+        return NextResponse.json(
+          { ok: false, error: 'Forbidden: Target message is not a draft.' },
+          { status: 403 }
+        );
+      }
+
       // In JMAP RFC 8621, Email message body and headers are immutable.
       // Replacing a draft is done atomically: create the new draft and destroy the previous draft.
       const replaceRes = await callStalwartJmap([
@@ -142,7 +164,7 @@ export async function POST(req: NextRequest) {
             create: {
               d1: draftData,
             },
-            destroy: [draftId],
+            ...(isValidDraft ? { destroy: [draftId] } : {}),
           },
           'dReplace',
         ],
@@ -195,8 +217,8 @@ export async function DELETE(req: NextRequest) {
   }
 
   const session = verifySessionToken(token);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
+  if (!session || session.mfaPending || !session.mfaVerified) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized or MFA verification required' }, { status: 401 });
   }
 
   try {
@@ -211,16 +233,39 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
     }
 
-    await callStalwartJmap([
+    // Verify target message is actually a draft before destroying it
+    const checkRes = await callStalwartJmap([
+      ['Email/get', { accountId, ids: [draftId.trim()], properties: ['id', 'keywords'] }, 'dChk'],
+    ]);
+    const targetMsg = checkRes.find((r: any) => r[2] === 'dChk')?.[1]?.list?.[0];
+    if (!targetMsg) {
+      return NextResponse.json({ ok: false, error: 'Draft not found' }, { status: 404 });
+    }
+    if (targetMsg.keywords?.['$draft'] !== true) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: Target message is not a draft.' },
+        { status: 403 }
+      );
+    }
+
+    const delRes = await callStalwartJmap([
       [
         'Email/set',
         {
           accountId,
-          destroy: [draftId],
+          destroy: [draftId.trim()],
         },
         'del',
       ],
     ]);
+    const delResp = delRes.find((r: any) => r[2] === 'del')?.[1];
+    if (delResp?.notDestroyed?.[draftId.trim()]) {
+      const desc =
+        delResp.notDestroyed[draftId.trim()]?.description ||
+        delResp.notDestroyed[draftId.trim()]?.type ||
+        'Mail server rejected draft deletion.';
+      return NextResponse.json({ ok: false, error: String(desc) }, { status: 500 });
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err: any) {

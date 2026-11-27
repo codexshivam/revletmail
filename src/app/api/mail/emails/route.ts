@@ -1034,11 +1034,16 @@ export async function POST(req: NextRequest) {
         .map((sm) => sm.email.toLowerCase()),
     ]);
     const requestedFrom =
-      typeof body.fromEmail === 'string' ? body.fromEmail.trim().toLowerCase() : '';
-    const senderEmail =
-      requestedFrom && allowedSenders.has(requestedFrom)
-        ? requestedFrom
+      typeof body.fromEmail === 'string' && body.fromEmail.trim()
+        ? body.fromEmail.trim().toLowerCase()
         : session.email.toLowerCase();
+    if (!allowedSenders.has(requestedFrom)) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: Selected sender address is no longer authorized for this account. Choose an available sender.' },
+        { status: 403 }
+      );
+    }
+    const senderEmail = requestedFrom;
     const senderName =
       (typeof body.fromName === 'string' && body.fromName.trim()) ||
       session.displayName ||
@@ -1061,6 +1066,9 @@ export async function POST(req: NextRequest) {
       actorUid: session.userId,
       senderEmail,
       recipients: Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc])),
+      to: cleanTo,
+      cc: cleanCc,
+      bcc: cleanBcc,
       subject: finalSubject,
       bodyText: rawText,
       bodyHtml: rawHtml,
@@ -1526,12 +1534,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 4. If sending was initiated from a saved draft, clean up the draft from Stalwart
+    // 4. If sending was initiated from a saved draft, verify it is still a draft before destroying
     if (typeof body.draftId === 'string' && body.draftId.trim()) {
+      const targetDraftId = body.draftId.trim();
       try {
-        await callStalwartJmap([
-          ['Email/set', { accountId, destroy: [body.draftId.trim()] }, 'delDraft'],
+        const checkRes = await callStalwartJmap([
+          ['Email/get', { accountId, ids: [targetDraftId], properties: ['id', 'keywords'] }, 'dChk'],
         ]);
+        const msg = checkRes.find((r: any) => r[2] === 'dChk')?.[1]?.list?.[0];
+        if (msg?.keywords?.['$draft'] === true) {
+          await callStalwartJmap([
+            ['Email/set', { accountId, destroy: [targetDraftId] }, 'delDraft'],
+          ]);
+        }
       } catch (err) {
         console.warn('[POST /api/mail/emails] Failed to destroy draft after sending:', err);
       }

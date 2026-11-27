@@ -156,6 +156,9 @@ async function reportQuarantinedMessage(params: {
   orgId: string;
   sender: string;
   recipients: string[];
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   snippet: string;
   bodyText?: string;
@@ -214,6 +217,9 @@ export async function evaluateOutboundGovernance(input: {
   actorUid: string;
   senderEmail: string;
   recipients: string[];
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   bodyText: string;
   bodyHtml: string;
@@ -255,6 +261,9 @@ export async function evaluateOutboundGovernance(input: {
           orgId: input.orgId,
           sender: input.senderEmail,
           recipients: input.recipients,
+          to: input.to,
+          cc: input.cc,
+          bcc: input.bcc,
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
@@ -288,6 +297,9 @@ export async function evaluateOutboundGovernance(input: {
           orgId: input.orgId,
           sender: input.senderEmail,
           recipients: input.recipients,
+          to: input.to,
+          cc: input.cc,
+          bcc: input.bcc,
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
@@ -317,6 +329,9 @@ export async function evaluateOutboundGovernance(input: {
           orgId: input.orgId,
           sender: input.senderEmail,
           recipients: input.recipients,
+          to: input.to,
+          cc: input.cc,
+          bcc: input.bcc,
           subject: input.subject,
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,

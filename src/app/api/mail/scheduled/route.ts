@@ -16,6 +16,7 @@ export interface ScheduledMessage {
   subject: string;
   bodyText: string;
   bodyHtml: string;
+  attachments?: Array<{ blobId: string; name: string; type: string; disposition?: string }>;
   sendAt: string;
   createdAt: string;
   status: 'scheduled' | 'dispatching' | 'sent' | 'failed';
@@ -40,9 +41,13 @@ async function dispatchScheduledMessage(item: ScheduledMessage): Promise<void> {
     actorUid: item.actorUid,
     senderEmail: item.fromEmail,
     recipients: allRecipients,
+    to: item.to,
+    cc: item.cc,
+    bcc: item.bcc,
     subject: item.subject || '(No Subject)',
     bodyText: item.bodyText || '',
     bodyHtml: item.bodyHtml || '',
+    attachments: item.attachments,
   });
   if (gov.policyUnavailable) {
     throw new PolicyUnavailableError(
@@ -99,6 +104,16 @@ async function dispatchScheduledMessage(item: ScheduledMessage): Promise<void> {
       text: { value: gov.bodyText || '', isEncodingProblem: false, isTruncated: false },
       html: { value: gov.bodyHtml || gov.bodyText || '', isEncodingProblem: false, isTruncated: false },
     },
+    ...(item.attachments && item.attachments.length > 0
+      ? {
+          attachments: item.attachments.map((a) => ({
+            blobId: a.blobId,
+            type: a.type || 'application/octet-stream',
+            name: a.name || 'attachment',
+            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
+          })),
+        }
+      : {}),
   };
 
   await callStalwartJmap([
@@ -172,6 +187,11 @@ export async function POST(req: NextRequest) {
     const allowed = new Set([
       session.email.toLowerCase(),
       ...(Array.isArray(session.aliases) ? session.aliases.map((a) => a.toLowerCase()) : []),
+      ...(Array.isArray(session.sharedMailboxes)
+        ? session.sharedMailboxes
+            .filter((sm) => sm.accessLevel === 'FULL_ACCESS' || sm.accessLevel === 'SEND_AS')
+            .map((sm) => sm.email.toLowerCase())
+        : []),
     ]);
 
     if (!allowed.has(fromEmail)) {
@@ -197,6 +217,16 @@ export async function POST(req: NextRequest) {
     const subject = String(body.subject || '(No Subject)').slice(0, 500);
     const bodyText = String(body.bodyText || '');
     const bodyHtml = String(body.bodyHtml || '');
+    const attachments = Array.isArray(body.attachments)
+      ? body.attachments
+          .filter((a: any) => a && typeof a.blobId === 'string' && a.blobId.trim())
+          .map((a: any) => ({
+            blobId: String(a.blobId).trim(),
+            name: String(a.name || 'attachment').slice(0, 200),
+            type: String(a.type || 'application/octet-stream').slice(0, 120),
+            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
+          }))
+      : [];
 
     // Enforce DLP and transport rules at scheduling time as well
     const gov = await evaluateOutboundGovernance({
@@ -204,9 +234,13 @@ export async function POST(req: NextRequest) {
       actorUid: session.userId || session.email,
       senderEmail: fromEmail,
       recipients: [...to, ...cc, ...bcc],
+      to,
+      cc,
+      bcc,
       subject,
       bodyText,
       bodyHtml,
+      attachments,
     });
     if (gov.policyUnavailable) {
       return NextResponse.json(
@@ -243,6 +277,7 @@ export async function POST(req: NextRequest) {
       subject,
       bodyText,
       bodyHtml,
+      attachments,
       sendAt: sendAtDate.toISOString(),
       createdAt: new Date().toISOString(),
       status: 'scheduled',

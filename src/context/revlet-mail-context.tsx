@@ -3413,12 +3413,16 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
   const discardDraft = useCallback(
     async (draftId: string): Promise<{ ok: boolean }> => {
       try {
-        setEmails((prev) => prev.filter((e) => e.id !== draftId));
-        await fetch('/api/mail/drafts', {
+        const res = await fetch('/api/mail/drafts', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ draftId }),
         });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          return { ok: false };
+        }
+        setEmails((prev) => prev.filter((e) => e.id !== draftId));
         fetchLiveEmails();
         return { ok: true };
       } catch {
