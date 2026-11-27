@@ -113,11 +113,19 @@ export function FloatingComposeModal() {
   }
   const [userSnippets, setUserSnippets] = useState<UserSnippet[]>([]);
 
+  const prevIsOpenRef = useRef(false);
   useEffect(() => {
-    setQuotedText(composeState.quotedText || '');
-    setShowQuotedText(false);
-    setAttachments(composeState.attachments ? [...composeState.attachments] : []);
-  }, [composeState.replyToMessageId, composeState.quotedText, composeState.draftId, composeState.attachments]);
+    const justOpened = composeState.isOpen && !prevIsOpenRef.current;
+    prevIsOpenRef.current = composeState.isOpen;
+    if (!composeState.isOpen) return;
+    // Hydrate quotedText & attachments only when opening a compose session or switching
+    // reply target — NEVER wipe live attachments when autosave updates composeState.draftId!
+    if (justOpened || composeState.replyToMessageId) {
+      setQuotedText(composeState.quotedText || '');
+      setShowQuotedText(false);
+      setAttachments(composeState.attachments ? [...composeState.attachments] : []);
+    }
+  }, [composeState.isOpen, composeState.replyToMessageId, composeState.quotedText, composeState.attachments]);
 
   useEffect(() => {
     const loadFromLocal = () => {
@@ -343,7 +351,7 @@ export function FloatingComposeModal() {
             // If the user already clicked Send while this save was in-flight,
             // don't re-populate composeState; return the new draftId so handleSend destroys it.
             if (!draftSaveAbortedRef.current) {
-              updateComposeState({ draftId: res.draftId });
+              updateComposeState({ draftId: res.draftId, attachments: cur.attachments });
               setDraftStatus('saved');
               if (isManual) {
                 toast({ title: 'Draft saved' });
@@ -717,7 +725,9 @@ export function FloatingComposeModal() {
         }
       }
       if (uploaded.length > 0) {
-        setAttachments((prev) => [...prev, ...uploaded]);
+        const nextAttachments = [...latestDraftRef.current.attachments, ...uploaded];
+        setAttachments(nextAttachments);
+        updateComposeState({ attachments: nextAttachments });
         toast({
           title: 'Files attached',
           description: `Uploaded ${uploaded.length} attachment(s).`,
@@ -800,7 +810,9 @@ export function FloatingComposeModal() {
           cid: `inline-${Date.now().toString(36)}@revlet.me`,
           disposition: 'inline',
         };
-        setAttachments((prev) => [...prev, att]);
+        const nextAttachments = [...latestDraftRef.current.attachments, att];
+        setAttachments(nextAttachments);
+        updateComposeState({ attachments: nextAttachments });
         const previewUrl = `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&type=${encodeURIComponent(att.type)}&inline=1`;
         const el = editorRef.current;
         if (el) {
@@ -1826,11 +1838,11 @@ export function FloatingComposeModal() {
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setAttachments((prev) =>
-                            prev.filter((x) => x.blobId !== att.blobId)
-                          )
-                        }
+                        onClick={() => {
+                          const nextAttachments = attachments.filter((x) => x.blobId !== att.blobId);
+                          setAttachments(nextAttachments);
+                          updateComposeState({ attachments: nextAttachments });
+                        }}
                         className="text-zinc-400 hover:text-red-600"
                       >
                         <Trash2 className="w-3 h-3" />

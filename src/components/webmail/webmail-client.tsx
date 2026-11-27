@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
@@ -85,6 +85,7 @@ import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { sanitizeUserError } from '@/lib/sanitize-error';
+import { normalizeMailPageSize } from '@/lib/mail-pagination';
 import { SandboxedEmailBody } from './sandboxed-email-body';
 
 const FloatingComposeModal = dynamic(
@@ -148,6 +149,7 @@ export function JmapWebmailClient({
     updateComposeState,
     isEmailsLoading,
     refreshMailbox,
+    emailTotal,
     hasMoreEmails,
     isLoadingMore,
     serverFolderCounts,
@@ -157,6 +159,7 @@ export function JmapWebmailClient({
     loadFullThread,
     loadMoreEmails,
     serverSearchEmails,
+    searchPage,
     userSettings,
     updateUserSettings,
   } = useRevletMail();
@@ -182,6 +185,7 @@ export function JmapWebmailClient({
   const [isSearchingServer, setIsSearchingServer] = useState(false);
   const searchContainerRef = React.useRef<HTMLDivElement>(null);
   const lastServerSearchRef = React.useRef('');
+  const pageSize = normalizeMailPageSize(userSettings?.pageSize);
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -193,11 +197,11 @@ export function JmapWebmailClient({
   // Automatic debounced full-text & operator search against Stalwart JMAP server
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (!trimmed && !lastServerSearchRef.current) return;
+    const searchKey = trimmed ? JSON.stringify([trimmed, pageSize, userSettings?.conversationView]) : '';
+    if (searchKey === lastServerSearchRef.current) return;
 
     const timer = setTimeout(async () => {
-      if (trimmed === lastServerSearchRef.current) return;
-      lastServerSearchRef.current = trimmed;
+      lastServerSearchRef.current = searchKey;
       setIsSearchingServer(true);
       try {
         await serverSearchEmails(trimmed);
@@ -207,7 +211,7 @@ export function JmapWebmailClient({
     }, 320);
 
     return () => clearTimeout(timer);
-  }, [searchQuery, serverSearchEmails]);
+  }, [searchQuery, pageSize, userSettings?.conversationView, serverSearchEmails]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -1279,35 +1283,17 @@ export function JmapWebmailClient({
     });
   };
 
-  const [pageSize, setPageSize] = useState<number>(() => {
-    if (userSettings?.pageSize) return userSettings.pageSize;
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('revlet_setting_pagesize');
-      if (saved) return parseInt(saved, 10) || 50;
-    }
-    return 50;
-  });
-
   const [defaultReplyPref, setDefaultReplyPref] = useState<'reply' | 'reply_all'>(
     () => userSettings?.defaultReplyMode || 'reply'
   );
 
-  // Re-read page size & preferences whenever userSettings hydrates or settings modal updates
   useEffect(() => {
-    if (userSettings?.pageSize) {
-      setPageSize(userSettings.pageSize);
-    }
-    if (userSettings?.defaultReplyMode) {
-      setDefaultReplyPref(userSettings.defaultReplyMode);
-    }
-  }, [userSettings?.pageSize, userSettings?.defaultReplyMode]);
+    if (userSettings?.defaultReplyMode) setDefaultReplyPref(userSettings.defaultReplyMode);
+  }, [userSettings?.defaultReplyMode]);
 
   useEffect(() => {
     const syncFromSettings = () => {
       if (typeof window !== 'undefined') {
-        const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
-        if (savedPageSize) setPageSize(parseInt(savedPageSize, 10) || 50);
-
         const savedReply = localStorage.getItem('revlet_setting_default_reply');
         if (savedReply === 'reply' || savedReply === 'reply_all') {
           setDefaultReplyPref(savedReply);
@@ -1333,24 +1319,47 @@ export function JmapWebmailClient({
   }, []);
 
   const [currentPage, setCurrentPage] = useState(1);
+  const [requestedPage, setRequestedPage] = useState<number | null>(null);
+  const [isLoadingSearchPage, setIsLoadingSearchPage] = useState(false);
+  const pageRequestRef = React.useRef(0);
   const listScrollRef = React.useRef<HTMLDivElement>(null);
+  const trimmedSearch = searchQuery.trim();
+  const hasMorePages = trimmedSearch
+    ? searchPage?.query === trimmedSearch && searchPage.hasMore
+    : hasMoreEmails;
+  const isLoadingPage = isLoadingMore || isLoadingSearchPage;
+  const isFilteredList = Boolean(trimmedSearch || selectedAliasFilter || userSettings?.blockedSenders?.length);
+  const exactTotal = !hasMorePages
+    ? filteredEmails.length
+    : !isFilteredList && emailTotal >= filteredEmails.length ? emailTotal : null;
 
-  // Reset pagination on filter or page size change
   useEffect(() => {
+    pageRequestRef.current += 1;
     setCurrentPage(1);
+    setRequestedPage(null);
+    setIsLoadingSearchPage(false);
     setCheckedIds(new Set());
-  }, [activeFolder, selectedAliasFilter, searchQuery, pageSize]);
+  }, [activeFolder, selectedAliasFilter, searchQuery, pageSize, currentUser?.userId, currentUser?.orgId, userSettings?.conversationView]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredEmails.length / pageSize));
+  const loadedPages = Math.max(1, Math.ceil(filteredEmails.length / pageSize));
+  const safePage = Math.min(currentPage, loadedPages);
+  const canGoNext = safePage < loadedPages || Boolean(hasMorePages);
 
-  // Clamp currentPage if messages are deleted/moved off the last page
   useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [currentPage, totalPages]);
+    if (currentPage > loadedPages) setCurrentPage(loadedPages);
+  }, [currentPage, loadedPages]);
 
-  const safePage = Math.min(currentPage, totalPages);
+  const selectPage = useCallback((page: number) => {
+    setCurrentPage(page);
+    setCheckedIds(new Set());
+    listScrollRef.current?.scrollTo({ top: 0 });
+  }, []);
+
+  useEffect(() => {
+    if (requestedPage === null) return;
+    if (requestedPage <= loadedPages) selectPage(requestedPage);
+    setRequestedPage(null);
+  }, [requestedPage, loadedPages, selectPage]);
 
   const paginatedEmails = useMemo(() => {
     const start = (safePage - 1) * pageSize;
@@ -1358,17 +1367,23 @@ export function JmapWebmailClient({
   }, [filteredEmails, safePage, pageSize]);
 
   const goToPage = async (nextPage: number) => {
-    if (nextPage > totalPages && hasMoreEmails && !isLoadingMore) {
-      await loadMoreEmails();
-      setCurrentPage(nextPage);
-      setCheckedIds(new Set());
-      listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    if (isLoadingPage || nextPage < 1) return;
+    if (nextPage <= loadedPages) {
+      selectPage(nextPage);
       return;
     }
-    const clamped = Math.max(1, Math.min(totalPages, nextPage));
-    setCurrentPage(clamped);
-    setCheckedIds(new Set());
-    listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!hasMorePages) return;
+
+    const request = ++pageRequestRef.current;
+    if (trimmedSearch) setIsLoadingSearchPage(true);
+    try {
+      const loaded = trimmedSearch
+        ? await serverSearchEmails(trimmedSearch, true)
+        : await loadMoreEmails();
+      if (loaded && request === pageRequestRef.current) setRequestedPage(nextPage);
+    } finally {
+      if (request === pageRequestRef.current) setIsLoadingSearchPage(false);
+    }
   };
 
   // Precompute thread message counts across email store (preferring server-computed threadMessageCount)
@@ -1391,13 +1406,13 @@ export function JmapWebmailClient({
     Map<string, { scrollTop: number; page: number }>
   >(new Map());
   const prevViewKeyRef = React.useRef<string>('');
-  const currentViewKey = `${activeMailbox?.id || 'default'}::${activeFolder}::${searchQuery.trim()}`;
+  const currentViewKey = `${activeMailbox?.id || 'default'}::${activeFolder}::${selectedAliasFilter ?? ''}::${searchQuery.trim()}::${pageSize}`;
 
-  // Fetch 50 summaries on demand when switching folders (0ms if folder is already loaded)
+  // Fetch summaries for this folder and the current page size.
   useEffect(() => {
     if (!currentUser || currentUser.mfaPending) return;
     void loadFolderEmails(activeFolder);
-  }, [activeFolder, currentUser, loadFolderEmails]);
+  }, [activeFolder, currentUser, loadFolderEmails, pageSize, userSettings?.conversationView]);
 
   // Save & restore scroll position + page when switching folders or returning from a thread
   useEffect(() => {
@@ -3765,48 +3780,32 @@ export function JmapWebmailClient({
             )}
           </div>
 
-          {/* Right Section: Range indicator (1–25 of 50) + Page size + Page controls */}
-          <div className={cn("flex items-center gap-2.5 sm:gap-3 shrink-0", checkedIds.size > 0 && "hidden md:flex")}>
-            <span className="text-xs font-medium text-slate-700 tabular-nums">
-              {filteredEmails.length === 0 ? (
-                `0 of 0 in ${folderTitle}`
-              ) : (
-                <>
-                  <span className="font-semibold text-slate-900">{startIdx}–{endIdx}</span>
-                  {' '}of {filteredEmails.length} in {folderTitle}
-                </>
-              )}
-              {selectedAliasFilter && (
-                <span className="font-mono text-slate-500 font-medium ml-1"> (to: {selectedAliasFilter})</span>
-              )}
+          <nav aria-label="Email list pagination" className={cn("flex shrink-0 items-center gap-1.5 sm:gap-3", checkedIds.size > 0 && "hidden md:flex")}>
+            <span className="text-xs font-medium tabular-nums text-zinc-700" aria-live="polite">
+              {isLoadingPage || isEmailsLoading ? "Loading…" : startIdx === 0 ? "0" : `${startIdx}–${endIdx}`}
+              {!isLoadingPage && !isEmailsLoading && exactTotal !== null && ` of ${exactTotal}`}
             </span>
-
-            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-300">
-              <span className="font-mono text-[11px] text-slate-700 font-semibold tabular-nums">
-                Page {safePage} of {totalPages}
-              </span>
-              <button
-                type="button"
-                onClick={() => goToPage(safePage - 1)}
-                disabled={safePage <= 1}
-                className="h-6 w-6 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-slate-700 transition-colors shadow-2xs"
-                title="Newer (Previous page)"
-                aria-label="Previous page"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void goToPage(safePage + 1)}
-                disabled={(safePage >= totalPages && !hasMoreEmails) || isLoadingMore}
-                className="h-6 w-6 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-slate-700 transition-colors shadow-2xs"
-                title="Older (Next page)"
-                aria-label="Next page"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+            <button
+              type="button"
+              onClick={() => void goToPage(safePage - 1)}
+              disabled={safePage <= 1 || isLoadingPage}
+              className="flex size-10 items-center justify-center rounded-lg text-zinc-700 hover:bg-zinc-100 disabled:opacity-35 sm:size-9"
+              title="Previous page"
+              aria-label="Previous page"
+            >
+              <ChevronLeft className="size-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void goToPage(safePage + 1)}
+              disabled={!canGoNext || isLoadingPage}
+              className="flex size-10 items-center justify-center rounded-lg text-zinc-700 hover:bg-zinc-100 disabled:opacity-35 sm:size-9"
+              title="Next page"
+              aria-label="Next page"
+            >
+              <ChevronRight className="size-4" aria-hidden="true" />
+            </button>
+          </nav>
         </div>
 
         {/* Master-Detail Split Pane */}
@@ -3841,6 +3840,11 @@ export function JmapWebmailClient({
                   </span>
                 </button>
               </div>
+            )}
+            {mailSyncError && (
+              <p role="status" className="border-b border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-700">
+                {mailSyncError}
+              </p>
             )}
             {(activeFolder === 'spam' || activeFolder === 'trash') && !isEmailsLoading && !isRefreshing && (
               <div
@@ -4187,18 +4191,7 @@ export function JmapWebmailClient({
               })
             )}
 
-            {hasMoreEmails && (
-              <div className="p-3 border-t border-zinc-200/70 bg-white flex flex-col gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={isLoadingMore}
-                  onClick={() => loadMoreEmails()}
-                  className="w-full py-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-[11px] font-semibold text-slate-800 transition-colors"
-                >
-                  {isLoadingMore ? 'Loading older emails...' : 'Load older emails'}
-                </button>
-              </div>
-            )}
+
           </div>
 
           {/* Reading Pane Column */}
@@ -5469,12 +5462,30 @@ export function JmapWebmailClient({
 
                           {/* Sandboxed Email Body with Auto-Height & Trim Toggle */}
                           <div className="pt-1">
-                            <SandboxedEmailBody
-                              html={threadMsg.bodyHtml}
-                              text={threadMsg.bodyText}
-                              compact={arr.length > 1}
-                              attachments={threadMsg.attachments}
-                            />
+                            {threadMsg.isSummaryOnly ? (
+                              <div className="flex flex-wrap items-center gap-2 py-2 text-sm text-zinc-600" role="status">
+                                {loadingThreadId ? "Loading message…" : (
+                                  <>
+                                    <span>The message body is unavailable.</span>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => void loadFullThread(threadMsg.threadId, threadMsg.id)}
+                                    >
+                                      Retry
+                                    </Button>
+                                  </>
+                                )}
+                              </div>
+                            ) : (
+                              <SandboxedEmailBody
+                                html={threadMsg.bodyHtml}
+                                text={threadMsg.bodyText}
+                                compact={arr.length > 1}
+                                attachments={threadMsg.attachments}
+                              />
+                            )}
                           </div>
 
                           {/* Per-Message Attachments */}

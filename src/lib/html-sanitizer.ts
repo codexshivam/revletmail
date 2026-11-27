@@ -146,9 +146,20 @@ export function sanitizeUrl(raw: string, allowRasterDataImage = false): string |
   return null;
 }
 
+// Preserve inline layout used by newsletters and receipts inside the sandboxed reader.
+const READING_STYLE_PROPERTIES = new Set([
+  'background-color', 'border', 'border-bottom', 'border-collapse', 'border-color',
+  'border-left', 'border-radius', 'border-right', 'border-spacing', 'border-style',
+  'border-top', 'border-width', 'color', 'font-family', 'font-size', 'font-style',
+  'font-weight', 'height', 'letter-spacing', 'line-height', 'margin', 'margin-bottom',
+  'margin-left', 'margin-right', 'margin-top', 'max-width', 'padding', 'padding-bottom',
+  'padding-left', 'padding-right', 'padding-top', 'text-align', 'text-decoration',
+  'vertical-align', 'white-space', 'width',
+]);
+
 export function sanitizeEmailHtml(
   rawHtml: string,
-  options: { resolveBlockedImages?: boolean } = {}
+  options: { resolveBlockedImages?: boolean; preserveReadingStyles?: boolean } = {}
 ): string {
   if (!rawHtml) return '';
   if (typeof DOMParser === 'undefined') {
@@ -209,6 +220,19 @@ export function sanitizeEmailHtml(
         const name = attr.name.toLowerCase();
         const val = attr.value;
 
+        if (name === 'style' && options.preserveReadingStyles) {
+          const style = (el as HTMLElement).style;
+          const declarations = Array.from(style).flatMap((property) => {
+            const value = style.getPropertyValue(property);
+            return READING_STYLE_PROPERTIES.has(property) && !/url\s*\(|var\s*\(|expression\s*\(/i.test(value)
+              ? [`${property}: ${value}`]
+              : [];
+          });
+          if (declarations.length) el.setAttribute('style', declarations.join('; '));
+          else el.removeAttribute('style');
+          return;
+        }
+
         if (name === 'href' && tag === 'a') {
           const safe = sanitizeUrl(val, false);
           if (safe) {
@@ -235,7 +259,7 @@ export function sanitizeEmailHtml(
 
         if (name === 'src' && tag === 'img') {
           const safe = sanitizeUrl(val, true);
-          if (safe) {
+          if (safe && (!options.preserveReadingStyles || !safe.startsWith('/') || safe.startsWith('/api/mail/attachments?'))) {
             el.setAttribute('src', safe);
           } else {
             el.removeAttribute(attr.name);

@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { useRevletMail } from '@/context/revlet-mail-context';
+import { MAIL_PAGE_SIZES } from '@/lib/mail-pagination';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import {
   Settings,
@@ -854,21 +855,21 @@ export function GmailSettingsModal({
             <div className="space-y-6 divide-y divide-slate-100 max-w-2xl">
               {/* Maximum Page Size */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                <div className="font-semibold text-slate-900">Conversations per page:</div>
+                <Label htmlFor="mail-page-size" className="font-semibold text-slate-900">Maximum conversations per page</Label>
                 <div className="sm:col-span-2 flex items-center gap-2">
                   <div className="relative inline-flex items-center">
                     <select
+                      id="mail-page-size"
+                      aria-describedby="mail-page-size-help"
                       value={pageSize}
                       onChange={(e) => setPageSize(e.target.value)}
                       className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-zinc-900 font-semibold cursor-pointer shadow-2xs"
                     >
-                      <option value="15">15 conversations</option>
-                      <option value="25">25 conversations</option>
-                      <option value="50">50 conversations</option>
-                      <option value="100">100 conversations</option>
+                      {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
                     </select>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
+                  <span id="mail-page-size-help" className="text-xs leading-relaxed text-zinc-600">Applies to messages when Conversation view is off.</span>
                 </div>
               </div>
 

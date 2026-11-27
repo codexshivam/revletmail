@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { JmapAttachment } from '@/types/schema';
+import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 
 interface SandboxedEmailBodyProps {
   html: string;
@@ -66,7 +67,7 @@ function splitQuotedContent(
 
   // 2. Plain-text fallback or plain-text-wrapped-in-div splitting
   const sourceText = (rawText || '').trim();
-  if (sourceText) {
+  if (!trimmedHtml && sourceText) {
     const quoteMatch = sourceText.match(
       /(?:^|\r?\n\r?\n)(On\s+.+?\s+wrote:\r?\n[\s\S]*|-----Original Message-----[\s\S]*|---------- Forwarded message ---------[\s\S]*)$/i
     );
@@ -99,7 +100,8 @@ export function SandboxedEmailBody({
   attachments = [],
 }: SandboxedEmailBodyProps) {
   const [showTrimmedContent, setShowTrimmedContent] = useState(false);
-  const [iframeHeight, setIframeHeight] = useState<number>(compact ? 120 : 200);
+  const [iframeHeight, setIframeHeight] = useState<number>(compact ? 96 : 160);
+  const quoteId = React.useId();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const { mainHtml, quotedHtml } = useMemo(
@@ -144,10 +146,10 @@ export function SandboxedEmailBody({
   }, [mainHtml, quotedHtml, showTrimmedContent, attachments]);
 
   const activeHtml = useMemo(() => {
-    if (!combinedSourceHtml && text) {
-      return `<pre style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; white-space: pre-wrap; color: #0f172a; margin: 0;">${escapeHtml(text)}</pre>`;
-    }
-    return combinedSourceHtml;
+    const sanitized = sanitizeEmailHtml(combinedSourceHtml, { preserveReadingStyles: true });
+    if (sanitized.trim()) return sanitized;
+    if (text?.trim()) return `<div style="white-space: pre-wrap">${escapeHtml(text)}</div>`;
+    return '';
   }, [combinedSourceHtml, text]);
 
   const srcDocContent = useMemo(() => {
@@ -157,6 +159,7 @@ export function SandboxedEmailBody({
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https: http: data:; style-src 'unsafe-inline'; form-action 'none'">
     <base target="_blank" />
     <style>
       *, *:before, *:after { box-sizing: border-box; }
@@ -167,13 +170,13 @@ export function SandboxedEmailBody({
         overflow-x: auto;
       }
       body {
-        padding: 4px 2px 10px 2px;
+        padding: 4px 2px 8px;
         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
         line-height: 1.6;
         color: #0f172a;
         word-break: break-word;
-        overflow-wrap: break-word;
+        overflow-wrap: anywhere;
       }
       p {
         margin: 0 0 10px 0;
@@ -208,8 +211,8 @@ export function SandboxedEmailBody({
         text-decoration: none !important;
       }
       img {
-        max-width: 100%;
-        height: auto;
+        max-width: 100% !important;
+        height: auto !important;
       }
       blockquote {
         margin: 8px 0 0 0;
@@ -228,12 +231,13 @@ export function SandboxedEmailBody({
         font-size: 13px;
       }
       table {
+        max-width: 100% !important;
         border-collapse: collapse;
       }
     </style>
   </head>
   <body>
-    ${activeHtml || '<span style="color:#94a3b8;font-style:italic;">(No message body)</span>'}
+    ${activeHtml || '<p style="color:#52525b">This message has no body text.</p>'}
   </body>
 </html>`;
   }, [activeHtml]);
@@ -248,12 +252,8 @@ export function SandboxedEmailBody({
       if (doc && doc.body) {
         const measure = () => {
           if (!doc.body) return;
-          const nextHeight = Math.max(
-            doc.documentElement?.scrollHeight || 0,
-            doc.body.scrollHeight || 0,
-            64
-          );
-          setIframeHeight(Math.min(nextHeight + 8, 8000));
+          const nextHeight = Math.max(doc.body.offsetHeight, doc.body.scrollHeight, 32);
+          setIframeHeight(nextHeight + 2);
         };
         measure();
         if (resizeObserverRef.current) {
@@ -308,10 +308,11 @@ export function SandboxedEmailBody({
         ref={iframeRef}
         onLoad={syncHeight}
         srcDoc={srcDocContent}
-        title="Email content preview"
+        id={quoteId}
+        title="Message body"
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         style={{ height: `${iframeHeight}px` }}
-        className="w-full border-0 rounded-md bg-white transition-[height] duration-150"
+        className="block w-full border-0 bg-white"
       />
 
       {quotedHtml && (
@@ -319,12 +320,12 @@ export function SandboxedEmailBody({
           <button
             type="button"
             onClick={() => setShowTrimmedContent((prev) => !prev)}
-            title={showTrimmedContent ? 'Hide trimmed content' : 'Show trimmed content'}
-            aria-label={showTrimmedContent ? 'Hide trimmed content' : 'Show trimmed content'}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-800 text-[11px] font-medium transition-colors"
+            aria-expanded={showTrimmedContent}
+            aria-controls={quoteId}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
           >
             <MoreHorizontal className="w-3.5 h-3.5" />
-            <span>{showTrimmedContent ? 'Hide trimmed content' : 'Show trimmed content'}</span>
+            <span>{showTrimmedContent ? 'Hide quoted text' : 'Show quoted text'}</span>
           </button>
         </div>
       )}

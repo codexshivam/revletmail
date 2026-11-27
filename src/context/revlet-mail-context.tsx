@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
+import { readMailPageCursor, normalizeMailPageSize } from '@/lib/mail-pagination';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 import { toast } from '@/hooks/use-toast';
 import {
@@ -182,8 +183,9 @@ interface RevletMailContextValue {
     emailId?: string,
     options?: { byMessageId?: boolean; signal?: AbortSignal }
   ) => Promise<JmapEmail[]>;
-  loadMoreEmails: () => Promise<void>;
-  serverSearchEmails: (query: string) => Promise<void>;
+  loadMoreEmails: () => Promise<boolean>;
+  serverSearchEmails: (query: string, append?: boolean) => Promise<boolean>;
+  searchPage: { query: string; hasMore: boolean } | null;
   userSettings: UserMailSettings;
   updateUserSettings: (updates: Partial<UserMailSettings>, persistServer?: boolean) => Promise<void>;
   refreshMailbox: () => Promise<void>;
@@ -278,6 +280,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const jmapStateRef = React.useRef<string | null>(null);
   const activeFolderRef = React.useRef<JmapFolderRole | 'starred' | 'all'>('inbox');
   const loadedFoldersRef = React.useRef<Set<string>>(new Set());
+  const folderPageCursorRef = React.useRef(new Map<string, {
+    nextPosition: number;
+    pageSize: number;
+    total: number;
+    hasMore: boolean;
+    collapseThreads: boolean;
+  }>());
+  const loadingMoreRef = React.useRef(false);
+  const searchCursorRef = React.useRef<{ query: string; nextPosition: number; hasMore: boolean } | null>(null);
+  const [searchPage, setSearchPage] = useState<{ query: string; hasMore: boolean } | null>(null);
   const [serverFolderCounts, setServerFolderCounts] = useState<
     Record<JmapFolderRole, { total: number; unread: number }>
   >({
@@ -478,18 +490,29 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     ) => {
       const user = currentUserRef.current;
       if (!user || user.mfaPending || !user.orgId || !user.userId || !user.email) return;
+      const folderChanged = activeFolderRef.current !== folder;
       activeFolderRef.current = folder;
-      if (!options?.force && loadedFoldersRef.current.has(folder)) {
+      if (folderChanged) folderAbortRef.current?.abort();
+      const collapseThreads = userSettingsRef.current.conversationView !== false;
+      const pageSize = normalizeMailPageSize(userSettingsRef.current.pageSize);
+      const cachedPage = folderPageCursorRef.current.get(folder);
+      if (!options?.force && loadedFoldersRef.current.has(folder) && cachedPage?.collapseThreads === collapseThreads && cachedPage.pageSize === pageSize) {
+        setEmailTotal(cachedPage.total);
+        setHasMoreEmails(cachedPage.hasMore);
+        setIsEmailsLoading(false);
         return;
+      }
+      if (folderChanged || cachedPage?.collapseThreads !== collapseThreads) {
+        setEmailTotal(0);
+        setHasMoreEmails(false);
       }
 
       const reqGen = authGenerationRef.current;
-      const collapseThreads = userSettingsRef.current.conversationView !== false;
 
       // Hydrate folder cache immediately if not yet loaded
       if (!loadedFoldersRef.current.has(folder)) {
         void readCachedEmails<JmapEmail>(user.orgId, user.userId, user.email, folder).then((snap) => {
-          if (authGenerationRef.current !== reqGen || !snap || snap.emails.length === 0) return;
+          if (authGenerationRef.current !== reqGen || activeFolderRef.current !== folder || loadedFoldersRef.current.has(folder) || !snap || snap.emails.length === 0) return;
           setEmails((prev) => {
             const byId = new Map(prev.map((e) => [e.id, e]));
             for (const item of snap.emails) {
@@ -512,7 +535,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       try {
         const qs = new URLSearchParams({
           folder,
-          limit: '50',
+          limit: String(pageSize),
           mode: 'summary',
           collapseThreads: collapseThreads ? 'true' : 'false',
         });
@@ -530,7 +553,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           return;
         }
         const data = await res.json();
-        if (authGenerationRef.current !== reqGen) return;
+        if (abortController.signal.aborted || authGenerationRef.current !== reqGen || activeFolderRef.current !== folder) return;
         if (data.ok && Array.isArray(data.emails)) {
           const mergedLive = applyPendingMutations(data.emails as JmapEmail[]);
           if (typeof data.state === 'string' && data.state) {
@@ -574,8 +597,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             );
           });
 
-          if (typeof data.total === 'number') setEmailTotal(data.total);
-          setHasMoreEmails(Boolean(data.hasMore));
+          const { nextPosition, total, hasMore } = readMailPageCursor(data, 0);
+          folderPageCursorRef.current.set(folder, { nextPosition, pageSize, total, hasMore, collapseThreads });
+          setEmailTotal(total);
+          setHasMoreEmails(hasMore);
 
           // Persist folder summaries asynchronously in tenant+account-scoped IndexedDB
           void writeCachedEmails(
@@ -608,8 +633,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           setEmailTotal((prev) => (prev === 0 ? snapshot.total : prev));
         }
       } finally {
-        isFetchingEmailsRef.current = false;
-        setIsEmailsLoading(false);
+        if (folderAbortRef.current === abortController) {
+          isFetchingEmailsRef.current = false;
+          if (!abortController.signal.aborted) setIsEmailsLoading(false);
+        }
       }
     },
     [applyPendingMutations, notifyNewUnread]
@@ -772,83 +799,114 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   );
 
   const loadMoreEmails = useCallback(async () => {
-    if (isLoadingMore || !hasMoreEmails) return;
     const user = currentUserRef.current;
-    if (!user || user.mfaPending) return;
     const folder = activeFolderRef.current;
-    const folderLoadedCount =
-      folder === 'all' || folder === 'starred'
-        ? emails.length
-        : emails.filter((e) => e.folder === folder).length;
+    const cursor = folderPageCursorRef.current.get(folder);
+    if (!user || user.mfaPending || !cursor?.hasMore || loadingMoreRef.current) return false;
+
+    const reqGen = authGenerationRef.current;
+    const isCurrent = () =>
+      authGenerationRef.current === reqGen &&
+      activeFolderRef.current === folder &&
+      folderPageCursorRef.current.get(folder) === cursor &&
+      cursor.collapseThreads === (userSettingsRef.current.conversationView !== false) &&
+      cursor.pageSize === normalizeMailPageSize(userSettingsRef.current.pageSize);
+
+    loadingMoreRef.current = true;
     setIsLoadingMore(true);
+    setMailSyncError(null);
     try {
       const qs = new URLSearchParams({
         folder,
-        position: String(folderLoadedCount),
-        limit: '50',
+        position: String(cursor.nextPosition),
+        limit: String(cursor.pageSize),
         mode: 'summary',
-        collapseThreads: userSettingsRef.current.conversationView !== false ? 'true' : 'false',
+        collapseThreads: String(cursor.collapseThreads),
       });
       const res = await fetch(`/api/mail/emails?${qs.toString()}`, { cache: 'no-store' });
-      if (!res.ok) return;
+      if (!isCurrent()) return false;
       const data = await res.json();
-      if (data.ok && Array.isArray(data.emails)) {
-        setEmails((prev) => {
-          const seen = new Set(prev.map((e) => e.id));
-          const extra = data.emails.filter((e: JmapEmail) => !seen.has(e.id));
-          return [...prev, ...extra];
-        });
-        if (typeof data.total === 'number') setEmailTotal(data.total);
-        if (data.folderCounts && typeof data.folderCounts === 'object') {
-          setServerFolderCounts(data.folderCounts);
+      if (!isCurrent()) return false;
+      if (!res.ok || !data.ok || !Array.isArray(data.emails)) throw new Error('Could not load the next page');
+
+      const page = applyPendingMutations(data.emails as JmapEmail[]);
+      setEmails((prev) => {
+        const byId = new Map(prev.map((item) => [item.id, item]));
+        for (const item of page) {
+          const existing = byId.get(item.id);
+          if (!existing || existing.isSummaryOnly) byId.set(item.id, item);
         }
-        setHasMoreEmails(Boolean(data.hasMore));
-      }
-    } catch (err) {
-      console.warn('[RevletMailContext] loadMoreEmails error:', err);
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+        );
+      });
+      const { nextPosition, total, hasMore } = readMailPageCursor(data, cursor.nextPosition);
+      folderPageCursorRef.current.set(folder, { ...cursor, nextPosition, total, hasMore });
+      setEmailTotal(total);
+      setHasMoreEmails(hasMore);
+      if (data.folderCounts && typeof data.folderCounts === 'object') setServerFolderCounts(data.folderCounts);
+      return data.emails.length > 0;
+    } catch {
+      if (isCurrent()) setMailSyncError('Could not load the next page. Please try again.');
+      return false;
     } finally {
+      loadingMoreRef.current = false;
       setIsLoadingMore(false);
     }
-  }, [emails, hasMoreEmails, isLoadingMore]);
+  }, [applyPendingMutations]);
 
-  const serverSearchEmails = useCallback(async (query: string) => {
+  const serverSearchEmails = useCallback(async (query: string, append = false) => {
     const clean = query.trim();
-    if (searchAbortRef.current) {
-      searchAbortRef.current.abort();
+    const cursor = searchCursorRef.current;
+    if (append && (cursor?.query !== clean || !cursor.hasMore)) return false;
+    searchAbortRef.current?.abort();
+    if (!append) {
+      searchCursorRef.current = null;
+      setSearchPage(null);
     }
-    if (!clean) {
-      await fetchLiveEmails();
-      return;
-    }
+    if (!clean) return false;
+
     const reqGen = authGenerationRef.current;
     const abortController = new AbortController();
     searchAbortRef.current = abortController;
+    const isCurrent = () => !abortController.signal.aborted && authGenerationRef.current === reqGen;
+    const position = append && cursor ? cursor.nextPosition : 0;
+    const params = new URLSearchParams({
+      q: clean,
+      position: String(position),
+      limit: String(normalizeMailPageSize(userSettingsRef.current.pageSize)),
+      mode: 'summary',
+      collapseThreads: String(userSettingsRef.current.conversationView !== false),
+    });
+    setMailSyncError(null);
     try {
-      const res = await fetch(`/api/mail/emails?q=${encodeURIComponent(clean)}&limit=50&mode=summary`, {
+      const res = await fetch(`/api/mail/emails?${params.toString()}`, {
         cache: 'no-store',
         signal: abortController.signal,
       });
-      if (abortController.signal.aborted || authGenerationRef.current !== reqGen || !res.ok) return;
+      if (!isCurrent()) return false;
       const data = await res.json();
-      if (abortController.signal.aborted || authGenerationRef.current !== reqGen) return;
-      if (data.ok && Array.isArray(data.emails)) {
-        setEmails((prev) => {
-          const byId = new Map(prev.map((e) => [e.id, e]));
-          for (const item of data.emails as JmapEmail[]) {
-            if (!byId.has(item.id) || byId.get(item.id)?.isSummaryOnly) {
-              byId.set(item.id, item);
-            }
-          }
-          return Array.from(byId.values()).sort(
-            (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
-          );
-        });
-      }
-    } catch (err: any) {
-      if (err?.name === 'AbortError' || abortController.signal.aborted) return;
-      console.warn('[RevletMailContext] serverSearchEmails error:', err);
+      if (!isCurrent()) return false;
+      if (!res.ok || !data.ok || !Array.isArray(data.emails)) throw new Error('Could not load search results');
+
+      setEmails((prev) => {
+        const byId = new Map(prev.map((item) => [item.id, item]));
+        for (const item of data.emails as JmapEmail[]) {
+          if (!byId.has(item.id) || byId.get(item.id)?.isSummaryOnly) byId.set(item.id, item);
+        }
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+        );
+      });
+      const { nextPosition, hasMore } = readMailPageCursor(data, position);
+      searchCursorRef.current = { query: clean, nextPosition, hasMore };
+      setSearchPage({ query: clean, hasMore });
+      return data.emails.length > 0;
+    } catch {
+      if (isCurrent()) setMailSyncError('Could not load search results. Please try again.');
+      return false;
     }
-  }, [fetchLiveEmails]);
+  }, []);
 
   const updateUserSettings = useCallback(
     async (updates: Partial<UserMailSettings>, persistServer = true) => {
@@ -918,6 +976,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         verifiedAccountKeyRef.current = '';
         jmapStateRef.current = null;
         loadedFoldersRef.current.clear();
+        folderPageCursorRef.current.clear();
+    searchCursorRef.current = null;
+    setSearchPage(null);
         setCurrentUser(null);
         setEmails([]);
         setEmailTotal(0);
@@ -945,6 +1006,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             authGenerationRef.current += 1;
             jmapStateRef.current = null;
             loadedFoldersRef.current.clear();
+            folderPageCursorRef.current.clear();
+            searchCursorRef.current = null;
+            setSearchPage(null);
+            setHasMoreEmails(false);
             setEmails([]);
             setEmailTotal(0);
             knownEmailIdsRef.current.clear();
@@ -1387,6 +1452,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const logout = useCallback(async () => {
     authGenerationRef.current += 1;
     verifiedAccountKeyRef.current = '';
+    folderPageCursorRef.current.clear();
+        searchCursorRef.current = null;
+        setSearchPage(null);
     setCurrentUser(null);
     setEmails([]);
     setEmailTotal(0);
@@ -1411,6 +1479,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     return subscribeAuthClear(() => {
       authGenerationRef.current += 1;
       verifiedAccountKeyRef.current = '';
+      folderPageCursorRef.current.clear();
+      searchCursorRef.current = null;
+      setSearchPage(null);
       setCurrentUser(null);
       setEmails([]);
       setEmailTotal(0);
@@ -3571,6 +3642,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       loadFullThread,
       loadMoreEmails,
       serverSearchEmails,
+      searchPage,
       userSettings,
       updateUserSettings,
       refreshMailbox,
@@ -3650,6 +3722,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       loadFullThread,
       loadMoreEmails,
       serverSearchEmails,
+      searchPage,
       userSettings,
       updateUserSettings,
       refreshMailbox,

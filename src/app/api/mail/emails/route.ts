@@ -567,7 +567,7 @@ function buildJmapSearchFilter(
           collapseThreads,
           position,
           limit,
-          ...(q || effectiveFolder === 'starred' ? { calculateTotal: true } : {}),
+          ...(isSummaryMode || q || effectiveFolder === 'starred' ? { calculateTotal: true } : {}),
         },
         'q',
       ],
@@ -607,6 +607,11 @@ function buildJmapSearchFilter(
     const getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1];
     const threadResponse = responses.find((r: any) => r[0] === 'Thread/get' && r[2] === 'th')?.[1];
 
+    if (!Array.isArray(qResponse?.ids) || !Array.isArray(getResponse?.list)) {
+      return NextResponse.json({ ok: false, error: 'Could not load this page of mail.' }, { status: 502 });
+    }
+    const nextPosition = position + qResponse.ids.length;
+
     const rawEmails: any[] = getResponse?.list || [];
     const threadCountMap = new Map<string, number>();
     if (Array.isArray(threadResponse?.list)) {
@@ -637,10 +642,12 @@ function buildJmapSearchFilter(
       emails: liveEmails,
       total: totalCount,
       position,
+      nextPosition,
+      totalIsExact: typeof qResponse.total === 'number',
       hasMore:
-        typeof qResponse?.total === 'number'
-          ? position + liveEmails.length < qResponse.total
-          : liveEmails.length >= limit,
+        qResponse.ids.length > 0 && (typeof qResponse.total === 'number'
+          ? nextPosition < qResponse.total
+          : qResponse.ids.length >= limit),
       state: typeof getResponse?.state === 'string' ? getResponse.state : null,
       folderCounts,
       folder: effectiveFolder,
