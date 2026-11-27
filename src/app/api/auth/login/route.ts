@@ -108,12 +108,20 @@ export async function POST(req: NextRequest) {
     const enforceMfa = Boolean(data.organization?.enforceMfa);
     const trustedCookie = req.cookies.get('revletmail_mfa_trusted')?.value;
     const trustedSession = trustedCookie ? verifySessionToken(trustedCookie) : null;
+    // Bind remembered-device trust strictly to the immutable mailbox userId (never email alone)
     const isTrustedDevice = Boolean(
       trustedSession &&
         trustedSession.mfaVerified &&
-        trustedSession.email?.toLowerCase() === String(data.mailbox.primaryEmail || '').toLowerCase()
+        trustedSession.userId === data.mailbox.id &&
+        trustedSession.orgId === data.organization.id
     );
-    const mfaPending = mfaEnabled && !isTrustedDevice;
+    const mfaSetupRequired = enforceMfa && !mfaEnabled;
+    const mfaPending = mfaSetupRequired || (mfaEnabled && !isTrustedDevice);
+    const authState = mfaSetupRequired
+      ? 'mfa_setup_required'
+      : mfaPending
+      ? 'mfa_verification_required'
+      : 'signed_in';
 
     const sessionPayload: Omit<MailUserSession, 'exp'> = {
       userId: data.mailbox.id,
@@ -147,13 +155,14 @@ export async function POST(req: NextRequest) {
       actorEmail: sessionPayload.email,
       action: 'MAIL_USER_LOGIN',
       target: sessionPayload.email,
-      metadata: { role: sessionPayload.role, mfaPending },
+      metadata: { role: sessionPayload.role, authState, mfaPending },
     }).catch(() => {});
 
     const response = NextResponse.json({
       ok: true,
+      authState,
       mfaRequired: mfaPending,
-      mfaEnforceSetup: enforceMfa && !mfaEnabled,
+      mfaEnforceSetup: mfaSetupRequired,
       enrolledMethods,
       user: sessionPayload,
     });
@@ -169,7 +178,8 @@ export async function POST(req: NextRequest) {
       secure: isHttps,
       sameSite: 'lax',
       path: '/',
-      maxAge: SESSION_COOKIE_MAX_AGE,
+      // Pending verification / first-time setup sessions are strictly short-lived (10 min)
+      maxAge: mfaPending ? 600 : SESSION_COOKIE_MAX_AGE,
     });
 
     return response;

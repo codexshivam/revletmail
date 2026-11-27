@@ -40,7 +40,7 @@ export function requireSession(req: NextRequest): AuthResult {
   const auth = requireSessionAllowPendingMfa(req);
   if (!auth.ok) return auth;
 
-  if (auth.session.mfaPending && !auth.session.mfaVerified) {
+  if (auth.session.mfaPending || !auth.session.mfaVerified) {
     return {
       ok: false,
       response: NextResponse.json(

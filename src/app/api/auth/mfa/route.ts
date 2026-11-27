@@ -33,6 +33,36 @@ interface UserMfaRecord {
 }
 
 const mfaStore = new Map<string, UserMfaRecord>();
+const mfaAttemptTracker = new Map<string, { failures: number; lockedUntil: number }>();
+const mfaResendCooldown = new Map<string, number>();
+
+const MAX_MFA_FAILURES = 5;
+const MFA_LOCKOUT_MS = 15 * 60 * 1000;
+const MFA_RESEND_COOLDOWN_MS = 30_000;
+
+function checkMfaLockout(userId: string): { locked: boolean; retryMinutes: number } {
+  const entry = mfaAttemptTracker.get(userId);
+  if (entry && entry.lockedUntil > Date.now()) {
+    return { locked: true, retryMinutes: Math.max(1, Math.ceil((entry.lockedUntil - Date.now()) / 60_000)) };
+  }
+  return { locked: false, retryMinutes: 0 };
+}
+
+function recordMfaFailure(userId: string): boolean {
+  const now = Date.now();
+  const prev = mfaAttemptTracker.get(userId);
+  const nextFailures = prev && prev.lockedUntil <= now ? prev.failures + 1 : (prev ? prev.failures + 1 : 1);
+  const locked = nextFailures >= MAX_MFA_FAILURES;
+  mfaAttemptTracker.set(userId, {
+    failures: nextFailures,
+    lockedUntil: locked ? now + MFA_LOCKOUT_MS : 0,
+  });
+  return locked;
+}
+
+function clearMfaFailures(userId: string) {
+  mfaAttemptTracker.delete(userId);
+}
 
 function getMfaControlPlane() {
   const url = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
@@ -90,11 +120,9 @@ async function loadMfaRecord(
 }
 
 async function saveMfaRecord(orgId: string, email: string, userId: string, rec: UserMfaRecord) {
-  mfaStore.set(userId, rec);
   const { url, secret } = getMfaControlPlane();
-  if (!secret || !orgId || !email) return;
-  try {
-    await fetch(`${url}/api/mail/v1/mfa`, {
+  if (secret && orgId && email) {
+    const res = await fetch(`${url}/api/mail/v1/mfa`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -117,9 +145,11 @@ async function saveMfaRecord(orgId: string, email: string, userId: string, rec: 
         },
       }),
     });
-  } catch {
-    // non-fatal
+    if (!res.ok) {
+      throw new Error('Failed to persist MFA configuration to control plane.');
+    }
   }
+  mfaStore.set(userId, rec);
 }
 
 function getEnrolledMethods(rec: UserMfaRecord): string[] {
@@ -274,6 +304,40 @@ export async function POST(req: NextRequest) {
   const { rec, enforceMfa } = await loadMfaRecord(session.orgId, session.email, session.userId);
   const body = await req.json().catch(() => ({}));
   const action = typeof body.action === 'string' ? body.action : '';
+
+  // Strictly separate pending sign-in verification, first-time mandatory enrollment,
+  // and authenticated factor-management operations.
+  const enrolledBefore = getEnrolledMethods(rec);
+  const isFirstTimeSetup =
+    (session.mfaPending || !session.mfaVerified) &&
+    (enforceMfa || session.enforceMfa) &&
+    enrolledBefore.length === 0;
+  const isFullyVerified = !session.mfaPending && Boolean(session.mfaVerified);
+
+  const MANAGEMENT_ONLY_ACTIONS = new Set([
+    'totp_disable',
+    'backup_codes_generate',
+    'passkey_remove',
+  ]);
+  const ENROLLMENT_ACTIONS = new Set([
+    'totp_setup',
+    'totp_enable',
+    'passkey_register_options',
+    'passkey_register_verify',
+  ]);
+
+  if (MANAGEMENT_ONLY_ACTIONS.has(action) && !isFullyVerified) {
+    return NextResponse.json(
+      { ok: false, error: 'Complete 2-Step Verification before managing security factors.' },
+      { status: 403 }
+    );
+  }
+  if (ENROLLMENT_ACTIONS.has(action) && !isFullyVerified && !isFirstTimeSetup) {
+    return NextResponse.json(
+      { ok: false, error: 'Verify an existing 2-Step Verification factor before enrolling a new method.' },
+      { status: 403 }
+    );
+  }
 
   if (action === 'totp_setup') {
     const secret = generateTotpSecret();
@@ -484,39 +548,70 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'secondary_email_send') {
-    const targetEmail =
+    const requestedEmail =
       typeof body.secondaryEmail === 'string' && body.secondaryEmail.includes('@')
         ? body.secondaryEmail.trim().toLowerCase()
-        : rec.secondaryEmail || '';
+        : '';
+    // Prevent a pending sign-in session from changing the recovery email address
+    if (requestedEmail && requestedEmail !== rec.secondaryEmail && !isFullyVerified && !isFirstTimeSetup) {
+      return NextResponse.json(
+        { ok: false, error: 'Complete 2-Step Verification before changing your recovery email.' },
+        { status: 403 }
+      );
+    }
+    const targetEmail = requestedEmail || rec.secondaryEmail || '';
     if (!targetEmail || !targetEmail.includes('@')) {
       return NextResponse.json({ ok: false, error: 'Valid secondary email required.' }, { status: 400 });
     }
+    const lastSent = mfaResendCooldown.get(session.userId) || 0;
+    if (Date.now() - lastSent < MFA_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((MFA_RESEND_COOLDOWN_MS - (Date.now() - lastSent)) / 1000);
+      return NextResponse.json(
+        { ok: false, error: `Please wait ${waitSec}s before requesting another code.` },
+        { status: 429 }
+      );
+    }
+
+    const code = String(crypto.randomInt(100000, 999999));
+    const { url, secret } = getMfaControlPlane();
+    if (!secret) {
+      return NextResponse.json(
+        { ok: false, error: 'Email verification delivery service is not configured.' },
+        { status: 503 }
+      );
+    }
+
+    const sendRes = await fetch(`${url}/api/mail/v1/mfa`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({
+        action: 'send_email_otp',
+        orgId: session.orgId,
+        email: session.email,
+        targetEmail,
+        code,
+      }),
+    }).catch(() => null);
+
+    if (!sendRes || !sendRes.ok) {
+      return NextResponse.json(
+        { ok: false, error: 'Could not deliver verification code. Please try again shortly.' },
+        { status: 502 }
+      );
+    }
+
+    // Only persist the new OTP hash after delivery is accepted so prior valid codes aren't clobbered on failure
     if (targetEmail !== rec.secondaryEmail) {
       rec.secondaryEmail = targetEmail;
       rec.secondaryEmailVerified = false;
     }
-    const code = String(crypto.randomInt(100000, 999999));
     rec.secondaryOtpHash = crypto.createHash('sha256').update(`${session.userId}:${code}`).digest('hex');
     rec.secondaryOtpExpiresAt = Date.now() + 600_000;
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
-
-    const { url, secret } = getMfaControlPlane();
-    if (secret) {
-      await fetch(`${url}/api/mail/v1/mfa`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${secret}`,
-        },
-        body: JSON.stringify({
-          action: 'send_email_otp',
-          orgId: session.orgId,
-          email: session.email,
-          targetEmail,
-          code,
-        }),
-      }).catch(() => {});
-    }
+    mfaResendCooldown.set(session.userId, Date.now());
 
     return NextResponse.json({
       ok: true,
@@ -525,11 +620,28 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'secondary_email_verify') {
+    const lock = checkMfaLockout(session.userId);
+    if (lock.locked) {
+      return NextResponse.json(
+        { ok: false, error: `Too many failed verification attempts. Try again in ${lock.retryMinutes} minute(s).` },
+        { status: 429 }
+      );
+    }
     const code = typeof body.code === 'string' ? body.code.trim() : '';
     const hash = crypto.createHash('sha256').update(`${session.userId}:${code}`).digest('hex');
     if (!rec.secondaryOtpHash || !rec.secondaryOtpExpiresAt || rec.secondaryOtpExpiresAt < Date.now() || hash !== rec.secondaryOtpHash) {
-      return NextResponse.json({ ok: false, error: 'Invalid or expired email code.' }, { status: 400 });
+      const nowLocked = recordMfaFailure(session.userId);
+      return NextResponse.json(
+        {
+          ok: false,
+          error: nowLocked
+            ? 'Too many failed verification attempts. Locked for 15 minutes.'
+            : 'Invalid or expired email code.',
+        },
+        { status: nowLocked ? 429 : 400 }
+      );
     }
+    clearMfaFailures(session.userId);
     rec.secondaryEmailVerified = true;
     rec.secondaryOtpHash = undefined;
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
@@ -548,10 +660,24 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'step_up_verify') {
+    const lock = checkMfaLockout(session.userId);
+    if (lock.locked) {
+      return NextResponse.json(
+        { ok: false, error: `Too many failed verification attempts. Try again in ${lock.retryMinutes} minute(s).` },
+        { status: 429 }
+      );
+    }
     const method = body.method as 'totp' | 'passkey' | 'secondary_email';
     if (method === 'totp') {
       if (!rec.totpEnabled || !rec.totpSecret || !verifyTotpCode(rec.totpSecret, String(body.code || ''))) {
-        return NextResponse.json({ ok: false, error: 'Invalid authenticator code.' }, { status: 400 });
+        const nowLocked = recordMfaFailure(session.userId);
+        return NextResponse.json(
+          {
+            ok: false,
+            error: nowLocked ? 'Too many failed verification attempts. Locked for 15 minutes.' : 'Invalid authenticator code.',
+          },
+          { status: nowLocked ? 429 : 400 }
+        );
       }
     } else if (method === 'passkey') {
       if (!rec.pendingChallenge || rec.pendingChallenge.type !== 'get' || rec.pendingChallenge.expiresAt < Date.now()) {
@@ -560,6 +686,7 @@ export async function POST(req: NextRequest) {
       const credentialId = typeof body.credentialId === 'string' ? body.credentialId : '';
       const matchedPasskey = rec.passkeys.find((p) => p.id === credentialId);
       if (!matchedPasskey) {
+        recordMfaFailure(session.userId);
         return NextResponse.json({ ok: false, error: 'Unrecognized passkey credential.' }, { status: 400 });
       }
       const assertion = verifyPasskeyAssertion({
@@ -571,6 +698,7 @@ export async function POST(req: NextRequest) {
         signature: String(body.signature || ''),
       });
       if (!assertion.ok) {
+        recordMfaFailure(session.userId);
         return NextResponse.json({ ok: false, error: assertion.error }, { status: 400 });
       }
       matchedPasskey.signCount = assertion.nextSignCount;
@@ -579,7 +707,14 @@ export async function POST(req: NextRequest) {
       const code = String(body.code || '').trim();
       const hash = crypto.createHash('sha256').update(`${session.userId}:${code}`).digest('hex');
       if (!rec.secondaryEmailVerified || !rec.secondaryOtpHash || !rec.secondaryOtpExpiresAt || rec.secondaryOtpExpiresAt < Date.now() || hash !== rec.secondaryOtpHash) {
-        return NextResponse.json({ ok: false, error: 'Invalid or expired email code.' }, { status: 400 });
+        const nowLocked = recordMfaFailure(session.userId);
+        return NextResponse.json(
+          {
+            ok: false,
+            error: nowLocked ? 'Too many failed verification attempts. Locked for 15 minutes.' : 'Invalid or expired email code.',
+          },
+          { status: nowLocked ? 429 : 400 }
+        );
       }
       rec.secondaryOtpHash = undefined;
     } else if ((method as string) === 'backup_code') {
@@ -587,7 +722,14 @@ export async function POST(req: NextRequest) {
       const hash = crypto.createHash('sha256').update(`${session.userId}:${normalized}`).digest('hex');
       const idx = (rec.backupCodes || []).findIndex((c) => !c.usedAt && c.hash === hash);
       if (idx === -1) {
-        return NextResponse.json({ ok: false, error: 'Invalid or already used backup code.' }, { status: 400 });
+        const nowLocked = recordMfaFailure(session.userId);
+        return NextResponse.json(
+          {
+            ok: false,
+            error: nowLocked ? 'Too many failed verification attempts. Locked for 15 minutes.' : 'Invalid or already used backup code.',
+          },
+          { status: nowLocked ? 429 : 400 }
+        );
       }
       rec.backupCodes = (rec.backupCodes || []).map((c, i) =>
         i === idx ? { ...c, usedAt: new Date().toISOString() } : c
@@ -596,6 +738,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Unsupported MFA method.' }, { status: 400 });
     }
 
+    clearMfaFailures(session.userId);
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     const stepUpToken = createStepUpToken(session.userId, method);
     await emitSiemAuditEvent({

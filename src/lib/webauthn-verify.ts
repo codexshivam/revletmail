@@ -11,20 +11,17 @@ export interface StoredPasskey {
 }
 
 export function resolveExpectedRpId(req: NextRequest): string {
-  const host = req.nextUrl.hostname || 'mail.revlet.me';
+  const configured = (process.env.WEBAUTHN_RP_ID || '').trim().toLowerCase();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') {
+    return 'mail.revlet.me';
+  }
+  const host = req.nextUrl.hostname || 'localhost';
   return host === '127.0.0.1' ? 'localhost' : host;
 }
 
 export function resolveAllowedOrigins(req: NextRequest): string[] {
-  const origins = new Set<string>();
-  const reqOrigin = req.nextUrl.origin;
-  if (reqOrigin && reqOrigin !== 'null') origins.add(reqOrigin);
-  const headerOrigin = (req.headers.get('origin') || '').trim();
-  const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').trim();
-  const proto = (req.headers.get('x-forwarded-proto') || (req.nextUrl.protocol.replace(':', '') || 'https')).trim();
-  if (host) {
-    origins.add(`${proto}://${host}`);
-  }
+  const origins = new Set<string>(['https://mail.revlet.me']);
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
   if (appUrl) {
     try {
@@ -33,17 +30,11 @@ export function resolveAllowedOrigins(req: NextRequest): string[] {
       // ignore invalid env URL
     }
   }
-  // Only accept headerOrigin if its hostname matches expected RP ID
-  if (headerOrigin) {
-    try {
-      const parsed = new URL(headerOrigin);
-      const rpId = resolveExpectedRpId(req);
-      if (parsed.hostname === rpId || (rpId === 'localhost' && parsed.hostname === '127.0.0.1')) {
-        origins.add(parsed.origin);
-      }
-    } catch {
-      // ignore
-    }
+  if (process.env.NODE_ENV !== 'production') {
+    origins.add('http://localhost:9003');
+    origins.add('http://127.0.0.1:9003');
+    const reqOrigin = req.nextUrl.origin;
+    if (reqOrigin && reqOrigin !== 'null') origins.add(reqOrigin);
   }
   return Array.from(origins);
 }

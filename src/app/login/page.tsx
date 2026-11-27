@@ -43,13 +43,14 @@ export default function MailLoginPage() {
   }, [mfaStep]);
 
   const [mfaUserEmail, setMfaUserEmail] = useState('');
-  const [mfaMethod, setMfaMethod] = useState<'totp' | 'passkey' | 'secondary_email'>('totp');
+  const [mfaMethod, setMfaMethod] = useState<'totp' | 'passkey' | 'secondary_email' | 'backup_code'>('totp');
   const [showMethodPicker, setShowMethodPicker] = useState(false);
   const [mfaStatus, setMfaStatus] = useState<{
     totpEnabled: boolean;
     passkeyCount: number;
     secondaryEmail: string;
     secondaryEmailVerified: boolean;
+    backupCodesRemaining: number;
   } | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaBusy, setMfaBusy] = useState(false);
@@ -72,6 +73,7 @@ export default function MailLoginPage() {
           passkeyCount: pkCount,
           secondaryEmail: d.mfa?.secondaryEmail || '',
           secondaryEmailVerified: secVerified,
+          backupCodesRemaining: Number(d.mfa?.backupCodesRemaining || 0),
         });
         if (d.hasEnrolledMfa) {
           setMfaMethod(totpOn ? 'totp' : pkCount > 0 ? 'passkey' : 'secondary_email');
@@ -142,7 +144,7 @@ export default function MailLoginPage() {
         );
       }
 
-      if (data.mfaRequired) {
+      if (data.mfaRequired || data.mfaEnforceSetup || data.authState === 'mfa_setup_required' || data.authState === 'mfa_verification_required') {
         setMfaUserEmail(data.user?.email || trimmedEmail);
         await loadMfaChallenge(data.user?.email || trimmedEmail);
         return;
@@ -416,6 +418,24 @@ export default function MailLoginPage() {
                     </div>
                   </button>
                 )}
+                {(mfaStatus?.backupCodesRemaining || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaMethod('backup_code');
+                      setShowMethodPicker(false);
+                      setMfaCode('');
+                      setErrorMessage(null);
+                    }}
+                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                  >
+                    <KeyRound className="w-4 h-4 text-zinc-900 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">Use a backup code</div>
+                      <div className="text-[11px] text-slate-500">Single-use recovery code ({mfaStatus?.backupCodesRemaining} remaining)</div>
+                    </div>
+                  </button>
+                )}
               </div>
             ) : (
               <form onSubmit={handleVerifyMfa} className="space-y-4">
@@ -429,9 +449,11 @@ export default function MailLoginPage() {
                       value={mfaCode}
                       onChange={(e) => setMfaCode(e.target.value)}
                       placeholder="000000"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
                       maxLength={6}
                       autoFocus
-                      className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                      className="h-11 text-base sm:text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
                     />
                   </div>
                 )}
@@ -467,6 +489,23 @@ export default function MailLoginPage() {
                       placeholder="6-digit email code"
                       maxLength={6}
                       className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                    />
+                  </div>
+                )}
+
+                {mfaMethod === 'backup_code' && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="mail-backup-code" className="text-xs font-medium text-slate-700">
+                      Enter a single-use backup code
+                    </Label>
+                    <Input
+                      id="mail-backup-code"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="XXXX-XXXX"
+                      autoComplete="one-time-code"
+                      autoFocus
+                      className="h-11 text-base sm:text-sm font-mono tracking-widest uppercase border-slate-200 bg-white rounded-lg"
                     />
                   </div>
                 )}
@@ -511,7 +550,7 @@ export default function MailLoginPage() {
           </div>
 
           {errorMessage && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200/80 flex items-start gap-2.5 text-xs text-rose-800 animate-in fade-in">
+            <div role="alert" aria-live="assertive" className="p-3 rounded-lg bg-rose-50 border border-rose-200/80 flex items-start gap-2.5 text-xs text-rose-800 animate-in fade-in">
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div className="leading-relaxed flex-1">{errorMessage}</div>
             </div>
@@ -520,24 +559,24 @@ export default function MailLoginPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="email" className="text-xs font-medium text-slate-700">
-                Organization Email
+                Work email address
               </Label>
               <Input
                 id="email"
                 type="email"
                 required
                 autoComplete="email"
-                placeholder="user@example.com"
+                placeholder="you@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={isLoading}
-                className="h-10 text-xs border-slate-200 bg-white focus:border-slate-900 focus:ring-slate-900/10 rounded-lg transition-colors font-mono"
+                className="h-11 text-base sm:text-sm border-slate-200 bg-white focus:border-slate-900 focus:ring-slate-900/10 rounded-lg transition-colors font-mono"
               />
             </div>
 
             <div className="space-y-1.5">
               <Label htmlFor="password" className="text-xs font-medium text-slate-700">
-                Password
+                Mailbox password
               </Label>
               <div className="relative">
                 <Input
@@ -549,7 +588,7 @@ export default function MailLoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={isLoading}
-                  className="h-10 text-xs border-slate-200 bg-white pr-10 focus:border-slate-900 focus:ring-slate-900/10 rounded-lg transition-colors font-mono"
+                  className="h-11 text-base sm:text-sm border-slate-200 bg-white pr-11 focus:border-slate-900 focus:ring-slate-900/10 rounded-lg transition-colors font-mono"
                 />
                 <button
                   type="button"
@@ -575,15 +614,15 @@ export default function MailLoginPage() {
             <Button
               type="submit"
               disabled={isLoading}
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium h-10 px-4 rounded-lg text-xs transition-colors shadow-xs"
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium h-11 px-4 rounded-lg text-sm transition-colors shadow-xs"
             >
               {isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Signing In...
+                  Signing in...
                 </>
               ) : (
-                'Sign In'
+                'Sign in'
               )}
             </Button>
           </form>

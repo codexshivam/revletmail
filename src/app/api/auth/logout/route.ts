@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { SESSION_COOKIE_NAME, verifySessionToken, revokeSession } from '@/lib/session';
+import {
+  SESSION_COOKIE_NAME,
+  STEPUP_COOKIE_NAME,
+  verifySessionToken,
+  revokeSession,
+} from '@/lib/session';
 
 export async function POST(req: NextRequest) {
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -10,15 +15,18 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const secure = process.env.NODE_ENV === 'production';
   const response = NextResponse.json({ ok: true });
-  response.cookies.set({
-    name: SESSION_COOKIE_NAME,
-    value: '',
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-  });
+  for (const name of [SESSION_COOKIE_NAME, STEPUP_COOKIE_NAME, 'revletmail_mfa_trusted']) {
+    response.cookies.set({
+      name,
+      value: '',
+      httpOnly: true,
+      secure,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 0,
+    });
+  }
   return response;
 }
