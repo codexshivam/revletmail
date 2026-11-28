@@ -1112,6 +1112,7 @@ export function FloatingComposeModal() {
 
       toast({
         title: 'Send scheduled',
+        mailMotion: 'schedule',
         description: scheduleDate.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
       });
       window.dispatchEvent(new Event('revlet-scheduled-changed'));
@@ -1283,14 +1284,19 @@ export function FloatingComposeModal() {
             });
           } else if (result.deliveryState === 'queued') {
             toast({
-              title: 'Sending message…',
+              title: 'Sent for delivery',
+              mailMotion: 'send',
             });
           } else {
             toast({
               title: 'Message sent',
+              mailMotion: 'send',
             });
           }
         }
+      } catch {
+        restoreStashedCompose();
+        toast({ title: 'Could not confirm send', description: 'Check Sent before trying again.', variant: 'destructive' });
       } finally {
         setIsSending(false);
       }
@@ -1314,30 +1320,33 @@ export function FloatingComposeModal() {
       return;
     }
 
-    let isCancelled = false;
+    let undoAvailable = true;
     const timer = setTimeout(() => {
-      if (isCancelled) return;
+      if (!undoAvailable) return;
+      undoAvailable = false;
+      undoTimeoutRef.current = null;
+      pendingSend.dismiss();
       void dispatchMessage();
     }, undoDelayMs);
 
     undoTimeoutRef.current = timer;
 
-    toast({
-      title: 'Sending...',
-      description: `Sending to ${finalTo.join(', ')} in ${undoSeconds}s`,
+    const pendingSend = toast({
+      title: 'Send pending',
+      description: `Sending in ${undoSeconds} s`,
       duration: undoDelayMs + 1000,
       action: (
         <Button
           size="sm"
           variant="ghost"
-          className="h-7 px-2.5 text-xs text-zinc-200 font-semibold hover:bg-zinc-800 hover:text-white"
+          className="h-9 px-2.5 text-xs text-zinc-200 font-semibold hover:bg-zinc-800 hover:text-white"
           onClick={() => {
-            isCancelled = true;
+            if (!undoAvailable) return;
+            undoAvailable = false;
             clearTimeout(timer);
+            undoTimeoutRef.current = null;
             restoreStashedCompose();
-            toast({
-              title: 'Send cancelled',
-            });
+            toast({ title: 'Send cancelled' });
           }}
         >
           Undo
@@ -1366,7 +1375,7 @@ export function FloatingComposeModal() {
       role="region"
       style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
       className={cn(
-        'mail-compose-enter fixed z-50 flex flex-col overflow-hidden bg-white',
+        'fixed z-50 flex flex-col overflow-hidden bg-white',
         // Mobile screen: full screen with safe-area padding
         'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
         // Desktop / tablet: bottom-right floating
@@ -2182,7 +2191,7 @@ export function FloatingComposeModal() {
                 <Button
                   type="button"
                   disabled={deliveryDisabled}
-                  data-mail-pop
+                  data-mail-icon-motion
                   onClick={() => void handleSend()}
                   className="h-11 px-3 sm:px-4 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
                 >
