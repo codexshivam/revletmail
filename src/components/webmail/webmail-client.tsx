@@ -3436,9 +3436,9 @@ export function JmapWebmailClient({
         )}
 
         {isScheduledFolder ? <ScheduledMessages key={currentUser?.email} onCompose={openComposeNew} /> : <>
-        {/* Folder actions */}
-        <div className={cn("flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 text-zinc-800 md:px-5", isReading && "hidden md:flex")}>
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+        {/* Folder actions — flush to left & right edges */}
+        <div className={cn("flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-2.5 text-zinc-800 md:px-3", isReading && "hidden md:flex")}>
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
             <button
               type="button"
               onClick={() => {
@@ -3448,7 +3448,7 @@ export function JmapWebmailClient({
                   setCheckedIds(new Set(paginatedEmails.map((e) => e.id)));
                 }
               }}
-              className="grid size-9 shrink-0 place-items-center rounded-lg text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-40 transition-colors"
+              className="grid size-8 shrink-0 place-items-center rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-40 transition-colors"
               disabled={paginatedEmails.length === 0}
               aria-label="Select this page"
               title="Select this page"
@@ -3628,13 +3628,15 @@ export function JmapWebmailClient({
             ) : null}
           </div>
 
-          <nav aria-label="Email list pagination" aria-busy={isLoadingPage} className={cn("flex shrink-0 items-center gap-2 sm:gap-3", checkedIds.size > 0 && "hidden md:flex")}>
+          <nav aria-label="Email list pagination" aria-busy={isLoadingPage} className={cn("flex shrink-0 items-center gap-2 sm:gap-2.5", checkedIds.size > 0 && "hidden md:flex")}>
             <span className="text-xs font-medium tabular-nums text-zinc-700" aria-live="polite">
               {isLoadingPage
-                ? "Loading page…"
+                ? "Loading…"
                 : isEmailsLoading && !paginatedEmails.length
                 ? "Loading…"
-                : `Showing page ${safePage} of ${Math.max(loadedPages, exactTotal !== null ? Math.max(1, Math.ceil(exactTotal / pageSize)) : loadedPages)}`}
+                : startIdx === 0
+                ? "Showing 0 of 0"
+                : `Showing ${startIdx}–${endIdx} of ${exactTotal !== null ? exactTotal : filteredEmails.length}`}
             </span>
             <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-white divide-x divide-zinc-200 shadow-2xs overflow-hidden">
               <button
@@ -3775,30 +3777,14 @@ export function JmapWebmailClient({
                     const isolatedFolder = email.folder === 'spam' || email.folder === 'trash';
                     const isRowUnread = email.isUnread || (!isolatedFolder && Boolean(email.threadId && unreadThreadIds.has(email.threadId)));
                     const isRowStarred = email.isFlagged || (!isolatedFolder && Boolean(email.threadId && starredThreadIds.has(email.threadId)));
-                    const person = isDraft || isSent ? email.to?.[0] : email.from;
-                    const name = person?.name || person?.email || 'No recipient';
-                    const extras = isDraft || isSent ? Math.max(0, (email.to?.length || 1) - 1) : 0;
-                    const subject = email.subject || '(No subject)';
+                    const subject = email.subject || '(No Subject)';
+                    const isReply = subject.trim().toLowerCase().startsWith('re:');
                     const count = !isolatedFolder && email.threadId ? threadCounts.get(email.threadId) || 1 : 1;
-                    const currentDate = new Date(email.receivedAt);
-                    const isSameDay = Number.isFinite(currentDate.getTime()) && currentDate.toDateString() === new Date(mailClock).toDateString();
-                    const isSameYear = Number.isFinite(currentDate.getTime()) && currentDate.getFullYear() === new Date(mailClock).getFullYear();
-                    const compactTime = !Number.isFinite(currentDate.getTime())
-                      ? ''
-                      : isSameDay
-                      ? mailTime.format(currentDate)
-                      : currentDate.toLocaleDateString(undefined, isSameYear
-                          ? { month: 'short', day: 'numeric' }
-                          : { month: 'short', day: 'numeric', year: 'numeric' });
                     const cleanSnippet = (() => {
                       const raw = (email.snippet || '').trim();
                       if (!raw || raw.toLowerCase() === 'none' || raw.toLowerCase() === 'null') return '';
                       return raw;
                     })();
-                    const address = !selectedAliasFilter && !isDraft
-                      ? isSent && email.from.email.toLowerCase() !== activeMailbox?.primary_email.toLowerCase()
-                        ? email.from.email : resolveEmailAliasOrGroup(email)?.address
-                      : undefined;
 
                     const openMessage = () => {
                       if (checkedIds.size > 0) {
@@ -3823,65 +3809,97 @@ export function JmapWebmailClient({
                     };
 
                     return (
-                      <li key={email.id} data-message-row={email.id}
+                      <li
+                        key={email.id}
+                        data-message-row={email.id}
                         draggable={!isReadOnlySharedView && !isDraft && !checkedIds.size}
                         onDragStart={(event) => {
                           event.dataTransfer.setData('text/plain', email.id);
                           event.dataTransfer.effectAllowed = 'move';
                         }}
+                        onClick={openMessage}
                         className={cn(
-                          'group relative flex items-start gap-2.5 px-3 py-2.5 transition-colors',
+                          'group relative px-3.5 py-3.5 cursor-pointer transition-colors text-left flex gap-2.5',
                           isSelected
-                            ? 'bg-zinc-100 before:absolute before:left-0 before:inset-y-0 before:w-[3px] before:bg-zinc-950'
+                            ? 'bg-zinc-100/90'
                             : isChecked
-                            ? 'bg-zinc-100/80'
-                            : 'bg-white hover:bg-zinc-50',
+                            ? 'bg-zinc-100/75'
+                            : isRowUnread
+                            ? 'bg-white hover:bg-zinc-50/90'
+                            : 'bg-zinc-50/40 hover:bg-zinc-100/60',
                         )}
                       >
-                        <button type="button" onClick={openMessage}
-                          className="absolute inset-0 z-10 rounded-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-700"
-                          aria-label={checkedIds.size > 0 ? `${isChecked ? 'Deselect' : 'Select'} ${subject}` : `${isDraft ? 'Edit draft' : 'Open'} ${subject}, ${name}${isRowUnread ? ', unread' : ''}`}
-                          aria-current={isSelected ? 'true' : undefined} />
+                        {/* Left Active Marker */}
+                        {isSelected && (
+                          <span className="hidden md:block absolute left-0 top-0 bottom-0 w-1 bg-zinc-950" />
+                        )}
 
-                        {/* Compact Checkbox */}
-                        <button type="button" data-mail-icon-motion aria-label="Select message" aria-pressed={isChecked} onClick={() => toggleSelectRow(email.id)}
-                          className="relative z-20 mt-0.5 grid size-5 shrink-0 place-items-center rounded text-zinc-500 hover:text-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-600">
-                          <span className="grid place-items-center" aria-hidden="true">
-                            <Square size={14} className={cn('col-start-1 row-start-1', isChecked ? 'text-zinc-950' : 'text-zinc-400 group-hover:text-zinc-600')} />
-                            {isChecked && <Check size={9} className="col-start-1 row-start-1 text-zinc-950 stroke-[3]" />}
-                          </span>
-                        </button>
+                        {/* Selection Checkbox */}
+                        <div
+                          className="pt-0.5 shrink-0"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectRow(email.id);
+                          }}
+                        >
+                          <Checkbox
+                            checked={isChecked}
+                            onCheckedChange={() => toggleSelectRow(email.id)}
+                            aria-label="Select message"
+                            className="h-3.5 w-3.5 rounded border-zinc-300 data-[state=checked]:bg-zinc-950 data-[state=checked]:border-zinc-950"
+                          />
+                        </div>
 
-                        {/* Message Content */}
-                        <div className="pointer-events-none min-w-0 flex-1 space-y-0.5">
-                          {/* Line 1: Sender + Time + Star */}
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          {/* Top Row: Sender + Unread Dot + Count + Star + Timestamp */}
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-1.5 text-[13px] leading-tight">
-                              {isRowUnread && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-zinc-950" />}
-                              {isDraft && <span className="shrink-0 text-[11px] font-semibold text-red-600">Draft</span>}
-                              {isSent && <span className="shrink-0 text-[11px] font-medium text-zinc-500">To</span>}
-                              <span className={cn('truncate', isRowUnread || isSelected ? 'font-bold text-zinc-950' : 'font-semibold text-zinc-900')}>
-                                {name}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {isRowUnread && (
+                                <span className="w-2 h-2 rounded-full bg-zinc-950 shrink-0" title="Unread" />
+                              )}
+                              <span
+                                className={cn(
+                                  'truncate text-[13px] leading-snug',
+                                  isRowUnread || isSelected ? 'font-bold text-zinc-950' : 'font-semibold text-zinc-800'
+                                )}
+                              >
+                                {isDraft || activeFolder === 'drafts' ? (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span className="text-red-600 font-semibold">Draft</span>
+                                    {email.to?.[0] ? (
+                                      <span className="text-zinc-600 font-normal">
+                                        to: {email.to[0].name && email.to[0].name !== email.to[0].email
+                                          ? email.to[0].name
+                                          : email.to[0].email.split('@')[0] || email.to[0].email}
+                                        {(email.to?.length || 0) > 1 ? `, +${(email.to?.length || 0) - 1}` : ''}
+                                      </span>
+                                    ) : (
+                                      <span className="text-zinc-400 font-normal">(no recipient)</span>
+                                    )}
+                                  </span>
+                                ) : isSent ? (() => {
+                                  const firstTo = email.to?.[0];
+                                  if (!firstTo) return 'to: (No recipient)';
+                                  const targetName = firstTo.name && firstTo.name !== firstTo.email
+                                    ? firstTo.name
+                                    : (firstTo.email.split('@')[0] || firstTo.email);
+                                  const extra = (email.to?.length || 0) > 1 ? `, +${(email.to?.length || 0) - 1}` : '';
+                                  return `to: ${targetName}${extra}`;
+                                })() : (email.from.name || email.from.email)}
                               </span>
-                              {extras > 0 && <span className="shrink-0 text-[11px] font-medium text-zinc-500">+{extras}</span>}
                               {count > 1 && (
-                                <span className="shrink-0 rounded bg-zinc-100 border border-zinc-200 px-1 text-[10px] font-semibold tabular-nums text-zinc-700">
-                                  {count}<span className="sr-only"> messages</span>
+                                <span className="font-mono text-[10px] font-bold text-zinc-600 bg-zinc-200/80 px-1.5 py-0.5 rounded-full shrink-0">
+                                  {count}
                                 </span>
                               )}
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {compactTime && (
-                                <time className={cn('whitespace-nowrap text-[11px] tabular-nums', isRowUnread ? 'font-bold text-zinc-950' : 'font-medium text-zinc-600')}
-                                  dateTime={currentDate.toISOString()} title={formatFullDate(email.receivedAt)}>
-                                  {compactTime}
-                                </time>
-                              )}
+                            <div className="flex items-center gap-1.5 shrink-0">
                               {!isDraft && !isReadOnlySharedView && (
                                 <button
                                   type="button"
                                   onClick={async (event) => {
+                                    event.stopPropagation();
                                     const button = event.currentTarget;
                                     if (!isRowStarred) {
                                       if (await toggleEmailStar(email.id, true)) playStar(button);
@@ -3901,36 +3919,120 @@ export function JmapWebmailClient({
                                   }}
                                   aria-label={isRowStarred ? 'Remove star' : 'Add star'}
                                   aria-pressed={isRowStarred}
-                                  className={cn("pointer-events-auto relative z-20 grid size-5 place-items-center rounded text-zinc-400 hover:text-zinc-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-600",
-                                    isRowStarred && "text-amber-500")}
+                                  title={isRowStarred ? 'Starred' : 'Not starred'}
+                                  className={cn(
+                                    'p-1 -m-1 rounded-full transition-all duration-150 active:scale-90',
+                                    isRowStarred
+                                      ? 'text-amber-500 hover:bg-amber-50'
+                                      : 'text-zinc-400 group-hover:text-zinc-500 hover:!text-amber-500 hover:bg-amber-50/70'
+                                  )}
                                 >
-                                  <Star className={cn("size-3.5", isRowStarred && "fill-amber-400 text-amber-500")} aria-hidden="true" />
+                                  <Star
+                                    className={cn(
+                                      'w-3.5 h-3.5 transition-transform duration-150',
+                                      isRowStarred && 'fill-amber-400 text-amber-500 scale-105'
+                                    )}
+                                  />
                                 </button>
                               )}
+                              <span
+                                className="font-mono text-[11px] text-zinc-700 font-semibold tabular-nums"
+                                title={formatFullDate(email.receivedAt)}
+                              >
+                                {formatChatListDate(email.receivedAt)}
+                              </span>
                             </div>
                           </div>
 
-                          {/* Line 2: Subject + Attachment + Inline Alias Tag */}
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className={cn('truncate text-[13px] leading-snug', isRowUnread ? 'font-bold text-zinc-950' : isSelected ? 'font-semibold text-zinc-900' : 'font-medium text-zinc-800')}>
-                              {highlightSearchText(subject)}
-                            </span>
-                            {email.hasAttachment && <Paperclip className="size-3 shrink-0 text-zinc-500" aria-label="Has attachments" />}
-                            {address && (
-                              <span className="ml-auto max-w-[130px] shrink-0 truncate rounded bg-zinc-100 border border-zinc-200 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700" title={address}>
-                                {address.split('@')[0]}
+                          {/* Subject with Gmail-style Reply Indicator & extra line height */}
+                          <div
+                            className={cn(
+                              'text-[13px] leading-5 truncate flex items-center gap-1.5',
+                              isRowUnread ? 'font-bold text-zinc-950' : 'font-semibold text-zinc-800'
+                            )}
+                          >
+                            {isReply && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-zinc-900 bg-zinc-100 border border-zinc-200 px-1 rounded shrink-0"
+                                title="Reply to earlier message"
+                              >
+                                <Reply className="w-2.5 h-2.5 text-zinc-900" />
+                                <span>Re:</span>
                               </span>
                             )}
+                            <span className="truncate">{highlightSearchText(subject)}</span>
+                            {email.hasAttachment && <Paperclip className="w-3 h-3 shrink-0 text-zinc-500" aria-label="Has attachments" />}
                           </div>
 
-                          {/* Line 3: Clean Snippet or Snooze Time */}
-                          {email.folder === 'snoozed' && email.snoozedUntil ? (
-                            <p className="truncate text-xs font-medium text-zinc-600">
-                              Snoozed until {new Date(email.snoozedUntil).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                          {/* Snippet */}
+                          {cleanSnippet && (
+                            <p className="text-xs text-zinc-600 font-medium truncate leading-relaxed">
+                              {highlightSearchText(cleanSnippet)}
                             </p>
-                          ) : cleanSnippet ? (
-                            <p className={cn("truncate text-xs font-normal", isRowUnread ? "text-zinc-700" : "text-zinc-500")}>{highlightSearchText(cleanSnippet)}</p>
-                          ) : null}
+                          )}
+
+                          {/* Snoozed Until Indicator */}
+                          {(activeFolder === 'snoozed' || email.folder === 'snoozed') && email.snoozedUntil && (
+                            <div className="pt-0.5 flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                              <Clock className="w-3 h-3 text-amber-600 shrink-0" />
+                              <span>
+                                Snoozed until{' '}
+                                {new Date(email.snoozedUntil).toLocaleString([], {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Quiet Target Alias / Group Indicator */}
+                          {(() => {
+                            const primaryLower = activeMailbox?.primary_email.toLowerCase();
+                            if (isSent) {
+                              const fromEmail = email.from?.email?.toLowerCase();
+                              if (fromEmail && fromEmail !== primaryLower) {
+                                return (
+                                  <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-500">
+                                    <AtSign className="w-2.5 h-2.5 text-zinc-500 shrink-0" />
+                                    <span className="truncate">{email.from.email}</span>
+                                  </div>
+                                );
+                              }
+                              const sentGroup = [
+                                ...(email.to || []).map((t) => (t.email || '').trim().toLowerCase()),
+                                ...(email.cc || []).map((c) => (c.email || '').trim().toLowerCase()),
+                              ].find((addr) => groupEmailSet.has(addr));
+                              if (sentGroup) {
+                                return (
+                                  <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-900">
+                                    <Users className="w-2.5 h-2.5 text-zinc-900 shrink-0" />
+                                    <span className="truncate">{sentGroup}</span>
+                                  </div>
+                                );
+                              }
+                              return null;
+                            }
+                            const match = resolveEmailAliasOrGroup(email);
+                            if (match?.kind === 'group') {
+                              return (
+                                <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-900">
+                                  <Users className="w-2.5 h-2.5 text-zinc-900 shrink-0" />
+                                  <span className="truncate">{match.address}</span>
+                                </div>
+                              );
+                            }
+                            if (match?.kind === 'alias') {
+                              return (
+                                <div className="pt-0.5 flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-500">
+                                  <AtSign className="w-2.5 h-2.5 text-zinc-500 shrink-0" />
+                                  <span className="truncate">{match.address}</span>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                       </li>
                     );
