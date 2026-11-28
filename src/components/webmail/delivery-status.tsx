@@ -8,9 +8,9 @@ type Result = {
 };
 
 const recipientStatus = (state: Result['recipientStatus'][number]) =>
-  state.state === 'delivered' ? 'Accepted by recipient server' :
+  state.state === 'delivered' ? 'Accepted by recipient’s mail service' :
     state.state === 'failed' ? 'Delivery failed' :
-      state.providerEvent === 'Send' || state.smtpReply?.startsWith('250') ? 'Accepted by outbound relay' :
+      state.providerEvent === 'Send' || state.smtpReply?.startsWith('250') ? 'Sent for delivery' :
         state.providerEvent === 'DeliveryDelay' ? 'Delivery delayed' : 'Queued';
 
 export function DeliveryStatus({ submissionId }: { submissionId: string }) {
@@ -53,7 +53,7 @@ export function DeliveryStatus({ submissionId }: { submissionId: string }) {
   if (!result) {
     return <p className="text-xs text-zinc-600">{unavailable ? 'Delivery information unavailable' : 'Checking delivery…'}</p>;
   }
-  const summary = result.deliveryState === 'delivered' ? 'Accepted by all recipient servers'
+  const summary = result.deliveryState === 'delivered' ? 'Accepted by all recipients’ mail services'
     : result.deliveryState === 'failed' ? 'Delivery failed'
       : result.deliveryState === 'partial' ? 'Some recipients could not be reached'
         : 'Awaiting delivery confirmation';
