@@ -1370,18 +1370,18 @@ export function FloatingComposeModal() {
         // Mobile screen: full screen with safe-area padding
         'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
         // Desktop / tablet: bottom-right floating
-        'sm:inset-auto sm:bottom-4 sm:right-6 sm:rounded-2xl sm:border sm:border-zinc-200 sm:shadow-xl',
+        'sm:inset-auto sm:bottom-3 sm:right-4 sm:rounded-xl sm:border sm:border-zinc-200 sm:shadow-xl',
         isMinimized
           ? 'sm:w-80 sm:h-12'
           : isExpanded
           ? 'sm:w-[94vw] sm:max-w-4xl sm:h-[min(82dvh,56rem)]'
-          : 'sm:w-[min(38rem,calc(100vw-3rem))] sm:h-[min(37rem,calc(100dvh-3rem))]'
+          : 'sm:w-[min(35rem,calc(100vw-2rem))] sm:h-[min(32.5rem,calc(100dvh-2rem))]'
       )}
     >
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="flex min-h-14 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 text-zinc-950 sm:min-h-12 sm:bg-zinc-950 sm:text-white"
+        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 text-zinc-950 sm:min-h-12 sm:bg-zinc-950 sm:text-white"
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1833,7 +1833,7 @@ export function FloatingComposeModal() {
               );
             })}
 
-          <div className="shrink-0 border-b border-zinc-200 px-4 py-3 sm:px-5">
+          <div className="shrink-0 border-b border-zinc-200 px-4 py-2">
             <div className="mb-1.5 flex items-center justify-between gap-3">
               <label htmlFor={subjectId} className="text-xs font-semibold text-zinc-800">
                 Subject
@@ -1920,7 +1920,7 @@ export function FloatingComposeModal() {
               handleFileUpload(e.dataTransfer.files);
             }}
             className={cn(
-              'flex flex-1 flex-col p-4 space-y-3 relative transition-colors bg-white',
+              'relative flex flex-1 flex-col space-y-2 bg-white px-4 py-3 transition-colors',
               isDragging ? 'bg-zinc-100/80 border-2 border-dashed border-zinc-400' : ''
             )}
           >
@@ -2175,7 +2175,7 @@ export function FloatingComposeModal() {
           )}
 
           {/* Bottom Action Footer */}
-          <div className="flex shrink-0 items-center justify-between gap-1 border-t border-zinc-200 bg-white px-3 py-2 sm:gap-2 sm:px-5">
+          <div className="flex shrink-0 items-center justify-between gap-1 border-t border-zinc-200 bg-white px-3 py-1.5 sm:gap-2 sm:px-4">
             <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
               {/* Split Send Button with Scheduled Send */}
               <div className="inline-flex items-center rounded-lg shadow-xs overflow-hidden border border-zinc-950 bg-zinc-950">
