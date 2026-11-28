@@ -1369,28 +1369,35 @@ export function FloatingComposeModal() {
   const deliveryDisabled = isSending || uploadsInProgress;
 
   return (
-    <div
-      onKeyDown={handleKeyDown}
-      aria-label={composeState.replyInReplyTo?.length ? 'Reply' : 'New message'}
-      role="region"
-      style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
-      className={cn(
-        'fixed z-50 flex flex-col overflow-hidden bg-white',
-        // Mobile screen: full screen with safe-area padding
-        'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
-        // Desktop / tablet: bottom-right floating
-        'sm:inset-auto sm:bottom-3 sm:right-4 sm:rounded-xl sm:border sm:border-zinc-200 sm:shadow-xl',
-        isMinimized
-          ? 'sm:w-80 sm:h-12'
-          : isExpanded
-          ? 'sm:w-[94vw] sm:max-w-4xl sm:h-[min(82dvh,56rem)]'
-          : 'sm:w-[min(35rem,calc(100vw-2rem))] sm:h-[min(32.5rem,calc(100dvh-2rem))]'
+    <>
+      {isExpanded && !isMinimized && (
+        <div
+          aria-hidden="true"
+          onClick={() => setIsExpanded(false)}
+          className="fixed inset-0 z-40 hidden bg-zinc-950/35 backdrop-blur-[1px] sm:block"
+        />
       )}
-    >
+      <div
+        onKeyDown={handleKeyDown}
+        aria-label={composeState.replyInReplyTo?.length ? 'Reply' : 'New message'}
+        role="region"
+        style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
+        className={cn(
+          'fixed z-50 flex flex-col overflow-hidden bg-white',
+          // Mobile screen: full screen with safe-area padding
+          'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
+          // Desktop / tablet: Gmail-style bottom-docked floating or centered full-height expanded
+          isMinimized
+            ? 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-80 sm:h-11 sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-zinc-200 sm:shadow-xl'
+            : isExpanded
+            ? 'sm:inset-0 sm:m-auto sm:w-[min(92vw,68rem)] sm:h-[90dvh] sm:rounded-xl sm:border sm:border-zinc-200 sm:shadow-2xl'
+            : 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-[min(36rem,calc(100vw-2rem))] sm:h-[min(37rem,calc(100dvh-2rem))] sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-zinc-200 sm:shadow-2xl'
+        )}
+      >
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 text-zinc-950 sm:min-h-12 sm:bg-zinc-950 sm:text-white"
+        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 text-zinc-950 sm:min-h-11 sm:border-zinc-900 sm:bg-zinc-950 sm:px-5 sm:text-white"
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1842,28 +1849,15 @@ export function FloatingComposeModal() {
               );
             })}
 
-          <div className="shrink-0 border-b border-zinc-200 px-4 py-2">
-            <div className="mb-1.5 flex items-center justify-between gap-3">
-              <label htmlFor={subjectId} className="text-xs font-semibold text-zinc-800">
+          {/* Subject Row — sleek inline Gmail-style input */}
+          <div className={cn(
+            'shrink-0 border-b px-4 py-1.5 sm:px-5',
+            subjectError ? 'border-red-400 bg-red-50/30' : 'border-zinc-200'
+          )}>
+            <div className="flex min-h-9 items-center gap-2">
+              <label htmlFor={subjectId} className="sr-only">
                 Subject
               </label>
-              <div className="flex items-center gap-1 text-xs text-zinc-600" role="status">
-                {draftStatus === 'saving' && 'Saving draft…'}
-                {draftStatus === 'saved' && (
-                  <>
-                    <Check className="size-3.5" aria-hidden="true" />
-                    Draft saved
-                  </>
-                )}
-                {draftStatus === 'error' && <span className="text-red-700">Draft not saved</span>}
-              </div>
-            </div>
-            <div className={cn(
-              'flex min-h-11 items-center rounded-lg border bg-white focus-within:ring-1',
-              subjectError
-                ? 'border-red-500 focus-within:ring-red-500'
-                : 'border-zinc-200 focus-within:border-zinc-700 focus-within:ring-zinc-700'
-            )}>
               <input
                 ref={subjectInputRef}
                 id={subjectId}
@@ -1885,32 +1879,46 @@ export function FloatingComposeModal() {
                     editorRef.current?.focus();
                   }
                 }}
-                placeholder="Add a subject"
-                className="min-w-0 flex-1 bg-transparent px-3 py-2 text-base font-medium text-zinc-950 outline-none placeholder:font-normal placeholder:text-zinc-500"
+                placeholder="Subject"
+                className="min-w-0 flex-1 bg-transparent py-1 text-base sm:text-sm font-medium text-zinc-950 outline-none placeholder:font-normal placeholder:text-zinc-500"
               />
-              {showSubjectCount && (
-                <span id={`${subjectId}-count`} className="shrink-0 pl-1.5 text-xs tabular-nums text-zinc-600">
-                  {composeState.subject.length}/{MAIL_SUBJECT_MAX_LENGTH}
-                </span>
-              )}
-              {composeState.subject && (
-                <button
-                  type="button"
-                  aria-label="Clear subject"
-                  title="Clear subject"
-                  onClick={() => {
-                    setDraftStatus('idle');
-                    updateComposeState({ subject: '' });
-                    subjectInputRef.current?.focus();
-                  }}
-                  className="flex size-11 shrink-0 items-center justify-center rounded-r-lg text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-700 sm:size-10"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </button>
-              )}
+              <div className="flex shrink-0 items-center gap-2">
+                {draftStatus !== 'idle' && (
+                  <div className="flex items-center gap-1 text-[11px] font-medium text-zinc-500" role="status">
+                    {draftStatus === 'saving' && 'Saving…'}
+                    {draftStatus === 'saved' && (
+                      <>
+                        <Check className="size-3 text-zinc-600" aria-hidden="true" />
+                        <span>Saved</span>
+                      </>
+                    )}
+                    {draftStatus === 'error' && <span className="text-red-600">Not saved</span>}
+                  </div>
+                )}
+                {showSubjectCount && (
+                  <span id={`${subjectId}-count`} className="text-[11px] tabular-nums text-zinc-500">
+                    {composeState.subject.length}/{MAIL_SUBJECT_MAX_LENGTH}
+                  </span>
+                )}
+                {composeState.subject && (
+                  <button
+                    type="button"
+                    aria-label="Clear subject"
+                    title="Clear subject"
+                    onClick={() => {
+                      setDraftStatus('idle');
+                      updateComposeState({ subject: '' });
+                      subjectInputRef.current?.focus();
+                    }}
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
             {subjectError && (
-              <p id={`${subjectId}-error`} className="mt-1.5 text-xs text-red-700">
+              <p id={`${subjectId}-error`} className="mt-1 text-xs text-red-700">
                 {subjectError}
               </p>
             )}
@@ -1929,7 +1937,7 @@ export function FloatingComposeModal() {
               handleFileUpload(e.dataTransfer.files);
             }}
             className={cn(
-              'relative flex flex-1 flex-col space-y-2 bg-white px-4 py-3 transition-colors',
+              'relative flex flex-1 flex-col space-y-2 bg-white px-4 py-3.5 sm:px-5 transition-colors',
               isDragging ? 'bg-zinc-100/80 border-2 border-dashed border-zinc-400' : ''
             )}
           >
@@ -1985,7 +1993,10 @@ export function FloatingComposeModal() {
                   else void handleFileUpload(files.files);
                 }
               }}
-              className="flex-1 min-h-[150px] bg-white outline-none text-base text-zinc-800 leading-relaxed [overflow-wrap:anywhere] empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+              className={cn(
+                'flex-1 bg-white outline-none text-base sm:text-sm text-zinc-900 leading-relaxed [overflow-wrap:anywhere] empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5',
+                isExpanded ? 'min-h-[380px]' : 'min-h-[220px]'
+              )}
             />
             {isUploadingAttachment && (
               <div className="flex items-center gap-1.5 text-xs text-zinc-900 pt-1">
@@ -2495,6 +2506,7 @@ export function FloatingComposeModal() {
           </form>
         </DialogContent>
       </Dialog>
-    </div>
+      </div>
+    </>
   );
 }
