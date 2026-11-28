@@ -768,12 +768,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           ...m,
           isSummaryOnly: false,
         }));
+        const nonTrashCount = fullMsgs.filter(
+          (m) => m.folder !== 'trash' && m.folder !== 'spam'
+        ).length;
         setEmails((prev) => {
           const byId = new Map(prev.map((e) => [e.id, e]));
           for (const msg of fullMsgs) {
             byId.set(msg.id, {
               ...msg,
-              threadMessageCount: fullMsgs.length,
+              threadMessageCount:
+                msg.folder === 'trash' || msg.folder === 'spam'
+                  ? fullMsgs.length
+                  : Math.max(1, nonTrashCount),
             });
           }
           return Array.from(byId.values()).sort(
