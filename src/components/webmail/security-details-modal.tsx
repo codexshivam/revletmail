@@ -26,7 +26,6 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
     dkim: 'NONE',
     dmarc: 'NONE',
     tlsVersion: 'Not reported',
-    cipher: 'Not reported',
   };
 
   const senderDomain = (email.from.email || '').split('@')[1] || '';
@@ -37,20 +36,20 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
     switch (status) {
       case 'PASS':
         return (
-          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-100 font-mono">
-            PASS
+          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-100">
+            Passed
           </Badge>
         );
       case 'FAIL':
         return (
-          <Badge className="bg-red-100 text-red-800 border-red-200 hover:bg-red-100 font-mono">
-            FAIL
+          <Badge className="bg-red-100 text-red-800 border-red-200 hover:bg-red-100">
+            Failed
           </Badge>
         );
       default:
         return (
-          <Badge className="bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-100 font-mono">
-            {status}
+          <Badge className="bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-100">
+            {status === 'NONE' ? 'Unavailable' : 'Could not verify'}
           </Badge>
         );
     }
@@ -58,7 +57,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-md sm:max-w-lg max-h-[85vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100%-2rem)] max-w-md sm:max-w-lg max-h-[85dvh] overflow-y-auto rounded-xl">
         <DialogHeader>
           <div className="flex items-center space-x-2.5">
             <div
@@ -76,10 +75,10 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
             </div>
             <div>
               <DialogTitle className="text-base font-semibold text-zinc-900">
-                Security &amp; Authentication Details
+                Message security
               </DialogTitle>
               <DialogDescription className="text-xs text-zinc-500">
-                Verified delivery credentials and transport encryption status.
+                Checks recorded when this message arrived.
               </DialogDescription>
             </div>
           </div>
@@ -118,25 +117,9 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
             </div>
             {senderDomain && (
               <div className="flex justify-between items-start gap-4 text-zinc-600">
-                <span className="font-medium text-zinc-700 shrink-0">Mailed-by:</span>
+                <span className="font-medium text-zinc-700 shrink-0">Sender domain</span>
                 <span className="font-mono text-zinc-900 text-right break-all">
                   {senderDomain}
-                </span>
-              </div>
-            )}
-            {senderDomain && security.dkim === 'PASS' && (
-              <div className="flex justify-between items-start gap-4 text-zinc-600">
-                <span className="font-medium text-zinc-700 shrink-0">Signed-by:</span>
-                <span className="font-mono text-zinc-900 text-right break-all">
-                  {senderDomain}
-                </span>
-              </div>
-            )}
-            {email.headers?.messageId && (
-              <div className="flex justify-between items-start gap-4 text-zinc-600">
-                <span className="font-medium text-zinc-700 shrink-0">Message-ID:</span>
-                <span className="font-mono text-[11px] text-zinc-600 text-right break-all">
-                  {email.headers.messageId}
                 </span>
               </div>
             )}
@@ -144,17 +127,17 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
           {/* Authentication Standards (SPF / DKIM / DMARC) */}
           <div className="space-y-2">
-            <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wider">
-              Sender Authentication
+            <h4 className="text-sm font-semibold text-zinc-800">
+              Sender checks
             </h4>
             <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
               <div className="flex items-center justify-between p-3 gap-3">
                 <div>
                   <div className="font-medium text-zinc-900">
-                    SPF (Sender Policy Framework)
+                    Sending address
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    Authorizes sending mail servers for {senderDomain || 'this domain'}
+                    Checked whether the sender allowed this connection.
                   </p>
                 </div>
                 {getStatusBadge(security.spf)}
@@ -163,10 +146,10 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
               <div className="flex items-center justify-between p-3 gap-3">
                 <div>
                   <div className="font-medium text-zinc-900">
-                    DKIM (DomainKeys Identified Mail)
+                    Message signature
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    Cryptographic signature verifies message integrity in transit
+                    Checked whether the signature matches the message.
                   </p>
                 </div>
                 {getStatusBadge(security.dkim)}
@@ -175,10 +158,10 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
               <div className="flex items-center justify-between p-3 gap-3">
                 <div>
                   <div className="font-medium text-zinc-900">
-                    DMARC (Domain-based Message Authentication)
+                    Sender match
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    Enforces domain alignment and protection against spoofing
+                    Checked whether the verified sender matches the From address.
                   </p>
                 </div>
                 {getStatusBadge(security.dmarc)}
@@ -186,34 +169,9 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
             </div>
           </div>
 
-          {/* Transport Security (TLS) */}
-          <div className="space-y-2">
-            <h4 className="text-xs font-semibold text-zinc-700 uppercase tracking-wider">
-              Transport Security &amp; Encryption
-            </h4>
-            <div className="rounded-lg border border-zinc-200 bg-white p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center space-x-1.5 text-zinc-700">
-                  <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="font-medium">Protocol:</span>
-                </span>
-                <span className="font-mono text-zinc-900 font-semibold text-right">
-                  {security.tlsVersion} (Standard Encryption)
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-700 font-medium">Cipher Suite:</span>
-                <span className="font-mono text-[11px] text-zinc-600 text-right break-all">
-                  {security.cipher}
-                </span>
-              </div>
-              {security.clientIp && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-700 font-medium">Sender IP:</span>
-                  <span className="font-mono text-[11px] text-zinc-600">{security.clientIp}</span>
-                </div>
-              )}
-            </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 p-3 text-sm">
+            <span className="inline-flex items-center gap-2 font-medium"><Lock size={15} /> Encrypted in transit</span>
+            <span>{/^TLS/i.test(security.tlsVersion) ? 'Confirmed' : 'Unavailable'}</span>
           </div>
         </div>
       </DialogContent>
