@@ -16,11 +16,11 @@ function EmptyInboxShell() {
 
   return (
     <div className="flex h-screen h-[100dvh] w-full overflow-hidden bg-white pt-[env(safe-area-inset-top)]">
-      <aside aria-hidden="true" className="hidden w-56 shrink-0 bg-zinc-950 p-4 lg:block">
-        <div className="h-8 w-32 rounded-lg bg-zinc-800" />
-        <div className="mt-4 h-9 rounded-lg bg-zinc-800" />
+      <aside aria-hidden="true" className="hidden w-60 shrink-0 border-r border-zinc-200 bg-zinc-50 p-4 lg:block">
+        <div className="h-8 w-32 rounded-lg bg-zinc-200" />
+        <div className="mt-4 h-9 rounded-lg bg-zinc-200" />
         <div className="mt-6 space-y-3">
-          {Array.from({ length: 5 }).map((_, index) => <div key={index} className="h-5 w-3/4 rounded bg-zinc-900" />)}
+          {Array.from({ length: 5 }).map((_, index) => <div key={index} className="h-5 w-3/4 rounded bg-zinc-100" />)}
         </div>
       </aside>
       <div className="min-w-0 flex-1">
@@ -37,7 +37,7 @@ function EmptyInboxShell() {
             </p>
           )}
         </div>
-        <div aria-hidden="true" className="divide-y divide-zinc-200">
+        <div aria-hidden="true" className="w-full divide-y divide-zinc-200 md:w-[340px] md:border-r md:border-zinc-200 lg:w-[375px]">
           {Array.from({ length: 7 }).map((_, index) => (
             <div key={index} className="flex min-h-[68px] items-center gap-2.5 px-3 py-2 md:px-5 xl:min-h-14">
               <span className="size-8 shrink-0 rounded-lg bg-zinc-100" />
