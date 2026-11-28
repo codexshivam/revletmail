@@ -1,17 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
 import { evaluateOutboundGovernance, emitSiemAuditEvent } from '@/lib/governance-engine';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
 import {
   callStalwartJmap as callStalwartJmapRaw,
-  resolveStalwartAccountId,
   resolveStalwartAccountIdForSession,
   StalwartResolutionError,
 } from '@/lib/mail-server-client';
-import { fetchPersistedUserState } from '@/lib/user-settings-store';
 import { submitOutboundMail } from '@/lib/mail-submission';
 import { requireSession } from '@/lib/route-auth';
+import { fetchSnoozeQueue, isPhysicalFolder, mailboxRole, moveMailMessages, snoozeDate } from '@/lib/mail-folder-actions';
 import { getMailSubjectError } from '@/lib/mail-subject';
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
@@ -60,18 +58,12 @@ function buildMailboxMaps(mailboxes: any[]) {
     if (role) searchMailboxMap.set(role, String(mb.id));
     if (name) searchMailboxMap.set(name, String(mb.id));
 
-    let mapped: JmapFolderRole = 'inbox';
-    if (role === 'inbox' || name === 'inbox') mapped = 'inbox';
-    else if (role === 'sent' || name === 'sent' || name.includes('sent')) mapped = 'sent';
-    else if (role === 'drafts' || name === 'drafts' || name.includes('draft')) mapped = 'drafts';
-    else if (role === 'trash' || name === 'trash' || name.includes('deleted')) mapped = 'trash';
-    else if (role === 'junk' || role === 'spam' || name === 'junk' || name.includes('junk') || name.includes('spam')) mapped = 'spam';
-    else if (role === 'snoozed' || name === 'snoozed' || name.includes('snooze')) mapped = 'snoozed';
-    else if (role === 'archive' || name === 'archive' || name.includes('archive')) mapped = 'archive';
-
+    const mapped = mailboxRole(mb);
+    if (!mapped) continue;
     mailboxRoleMap.set(String(mb.id), mapped);
-    if (!roleToMailboxId.has(mapped)) {
+    if (!roleToMailboxId.has(mapped) || role) {
       roleToMailboxId.set(mapped, String(mb.id));
+      searchMailboxMap.set(mapped, String(mb.id));
     }
     folderCounts[mapped].total += Number(mb.totalEmails || 0);
     folderCounts[mapped].unread += Number(mb.unreadEmails || 0);
@@ -85,7 +77,8 @@ function mapRawJmapEmail(
   session: any,
   mailboxRoleMap: Map<string, JmapFolderRole>,
   isSummaryOnly: boolean,
-  threadCounts?: Map<string, number>
+  threadCounts?: Map<string, number>,
+  preferredFolder?: string
 ): JmapEmail {
   let folder: JmapFolderRole = 'inbox';
   if (e.mailboxIds && typeof e.mailboxIds === 'object') {
@@ -97,6 +90,7 @@ function mapRawJmapEmail(
     if (roles.includes('trash')) folder = 'trash';
     else if (roles.includes('spam')) folder = 'spam';
     else if (roles.includes('snoozed')) folder = 'snoozed';
+    else if (preferredFolder === 'sent' && roles.includes('sent')) folder = 'sent';
     else if (roles.includes('archive')) folder = 'archive';
     else if (roles.includes('drafts')) folder = 'drafts';
     else if (roles.includes('sent')) folder = 'sent';
@@ -118,7 +112,7 @@ function mapRawJmapEmail(
   const isSesMailerDaemon = /^mailer-daemon@(?:[\w-]+\.)*amazonses\.com$/i.test(rawFromEmail);
   const fromAddress = isSesMailerDaemon
     ? {
-        name: 'Mail Delivery Subsystem',
+        name: 'Mail Delivery',
         email: (process.env.REVLET_MAILER_DAEMON_EMAIL || 'mailer-daemon@revlet.me').trim(),
       }
     : {
@@ -215,6 +209,7 @@ function mapRawJmapEmail(
     mailboxId: session.userId,
     orgId: session.orgId,
     folder,
+    snoozedUntil: folder === 'snoozed' ? snoozeDate(e.keywords) : null,
     category,
     listUnsubscribe,
     ...(dispositionNotificationTo ? { dispositionNotificationTo } : {}),
@@ -258,15 +253,9 @@ function mapRawJmapEmail(
  * - Delta sync mode (?sinceState=...): returns JMAP Email/changes (created/updated/destroyed) by ID.
  */
 export async function GET(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const session = verifySessionToken(token);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
-  }
+  const auth = requireSession(req);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   try {
     const accountId = await resolveStalwartAccountIdForSession(session);
@@ -346,12 +335,10 @@ function buildJmapSearchFilter(
       }
     } else if (key === 'in' && mailboxRoleMap) {
       const norm = val.toLowerCase();
-      if (norm !== 'all' && norm !== 'anywhere') {
-        const normalizedRole = norm === 'spam' ? 'junk' : norm === 'sent' ? 'sent' : norm;
-        const mbId = mailboxRoleMap.get(normalizedRole) || mailboxRoleMap.get(norm);
-        if (mbId) {
-          conditions.push({ inMailbox: mbId });
-        }
+      if (norm === 'starred') conditions.push({ hasKeyword: '$flagged' });
+      else if (norm !== 'all' && norm !== 'anywhere') {
+        const mbId = mailboxRoleMap.get(norm);
+        if (mbId) conditions.push({ inMailbox: mbId });
       }
     }
     return '';
@@ -371,7 +358,7 @@ function buildJmapSearchFilter(
     conditions.push({ text: freeText });
   }
 
-  if (conditions.length === 0) return { text: trimmed };
+  if (conditions.length === 0) return undefined;
   if (conditions.length === 1) return conditions[0];
   return { operator: 'AND', conditions };
 }
@@ -390,7 +377,7 @@ function buildJmapSearchFilter(
 
     // Fetch lightweight Mailbox/get metadata (role -> id + sidebar counters)
     const mbOnlyRes = await callStalwartJmap([
-      ['Mailbox/get', { accountId, ids: null, properties: ['id', 'name', 'role', 'totalEmails', 'unreadEmails'] }, 'mb'],
+      ['Mailbox/get', { accountId, ids: null, properties: ['id', 'name', 'role', 'parentId', 'totalEmails', 'unreadEmails'] }, 'mb'],
     ]);
     const mailboxes: any[] = mbOnlyRes.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1]?.list || [];
     const { mailboxRoleMap, roleToMailboxId, searchMailboxMap, folderCounts } = buildMailboxMaps(mailboxes);
@@ -518,10 +505,14 @@ function buildJmapSearchFilter(
     // 3. Fast folder-scoped summary query (defaults to 50 conversation summaries for inbox)
     const isSummaryMode = modeParam !== 'full';
     const effectiveFolder = rawFolder || (q ? 'all' : 'inbox');
+    const scopeMatch = q.match(/(?:^|\s)in:(?:"([^"]+)"|(\S+))/i);
+    const searchScope = (scopeMatch?.[1] || scopeMatch?.[2] || '').toLowerCase();
     const collapseThreads =
-      collapseThreadsParam !== null
-        ? collapseThreadsParam !== 'false'
-        : !q && effectiveFolder !== 'drafts' && effectiveFolder !== 'trash' && effectiveFolder !== 'spam';
+      !['drafts', 'trash', 'spam', 'junk'].includes(searchScope || effectiveFolder)
+      && (collapseThreadsParam === null ? !q : collapseThreadsParam !== 'false');
+    const hiddenFolderConditions = [...mailboxRoleMap]
+      .filter(([, role]) => role === 'spam' || role === 'trash')
+      .map(([id]) => ({ operator: 'NOT', conditions: [{ inMailbox: id }] }));
 
     let folderFilter: Record<string, unknown> | undefined;
     if (effectiveFolder === 'starred') {
@@ -546,10 +537,14 @@ function buildJmapSearchFilter(
     }
 
     const searchFilter = q ? buildJmapSearchFilter(q, searchMailboxMap) : undefined;
-    const jmapFilter =
-      searchFilter && folderFilter && !/\bin:(?:"[^"]+"|\S+)/i.test(q)
-        ? { operator: 'AND', conditions: [folderFilter, searchFilter] }
-        : searchFilter || folderFilter;
+    const conditions: Record<string, unknown>[] = [];
+    if (folderFilter && !searchScope) conditions.push(folderFilter);
+    if (searchFilter) conditions.push(searchFilter);
+    if (effectiveFolder === 'starred' && !searchScope
+      || q && (!searchScope || searchScope === 'all' || searchScope === 'starred')) {
+      conditions.push(...hiddenFolderConditions);
+    }
+    const jmapFilter = conditions.length > 1 ? { operator: 'AND', conditions } : conditions[0];
 
     const queryCalls: [string, Record<string, unknown>, string][] = [
       [
@@ -617,7 +612,7 @@ function buildJmapSearchFilter(
     }
 
     const liveEmails: JmapEmail[] = rawEmails.map((e: any) =>
-      mapRawJmapEmail(e, session, mailboxRoleMap, isSummaryMode, threadCountMap)
+      mapRawJmapEmail(e, session, mailboxRoleMap, isSummaryMode, threadCountMap, effectiveFolder)
     );
 
     const folderTotal =
@@ -668,15 +663,9 @@ function buildJmapSearchFilter(
  * Supports single emailId or batch emailIds.
  */
 export async function PATCH(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const session = verifySessionToken(token);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
-  }
+  const auth = requireSession(req);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   try {
     const body = await req.json().catch(() => ({}));
@@ -685,10 +674,11 @@ export async function PATCH(req: NextRequest) {
       : body.emailId
       ? [body.emailId]
       : [];
-    const emailIds = rawIds.filter((id: unknown): id is string => typeof id === 'string' && Boolean(id));
+    const emailIds = [...new Set<string>(rawIds.filter((id: unknown): id is string =>
+      typeof id === 'string' && id.length > 0 && id.length <= 256))];
 
-    if (emailIds.length === 0) {
-      return NextResponse.json({ ok: false, error: 'Missing emailId or emailIds' }, { status: 400 });
+    if (emailIds.length === 0 || emailIds.length > 250) {
+      return NextResponse.json({ ok: false, error: 'Select between 1 and 250 messages.' }, { status: 400 });
     }
 
     const { action } = body;
@@ -709,14 +699,9 @@ export async function PATCH(req: NextRequest) {
         ],
       ]);
       const setPayload = destroyRes.find((r: any) => r[0] === 'Email/set')?.[1];
-      if (setPayload?.notDestroyed && Object.keys(setPayload.notDestroyed).length > 0) {
-        const firstErr = Object.values(setPayload.notDestroyed)[0] as any;
-        return NextResponse.json(
-          { ok: false, error: firstErr?.description || 'Failed to permanently delete message(s).' },
-          { status: 400 }
-        );
-      }
-      return NextResponse.json({ ok: true });
+      const updatedIds: string[] = Array.isArray(setPayload?.destroyed) ? setPayload.destroyed : [];
+      const ok = updatedIds.length === emailIds.length;
+      return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not delete all selected messages.' }) }, { status: ok ? 200 : 409 });
     }
 
     if (action === 'send_read_receipt') {
@@ -812,170 +797,39 @@ export async function PATCH(req: NextRequest) {
       updatePatch['keywords/$flagged'] = true;
     } else if (action === 'unstar') {
       updatePatch['keywords/$flagged'] = null;
-    } else if (action === 'move' && body.folder) {
-      // Find mailbox id for target role/name in Stalwart
-      const mbRes = await callStalwartJmap([['Mailbox/get', { accountId, ids: null }, 'mb']]);
-      const mbList: any[] = mbRes.find((r: any) => r[0] === 'Mailbox/get')?.[1]?.list || [];
-      const targetFolder = String(body.folder).toLowerCase();
-
-      let targetMb: any = null;
-      if (targetFolder === 'spam' || targetFolder === 'junk') {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && (m.role.toLowerCase() === 'junk' || m.role.toLowerCase() === 'spam')) ||
-            (m.name && (m.name.toLowerCase().includes('junk') || m.name.toLowerCase().includes('spam')))
-        );
-        if (!targetMb) {
-          const createMbRes = await callStalwartJmap([
-            [
-              'Mailbox/set',
-              {
-                accountId,
-                create: {
-                  junk: { name: 'Junk', role: 'junk' },
-                },
-              },
-              'mset',
-            ],
-          ]);
-          const created = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.junk;
-          if (created?.id) {
-            targetMb = { id: created.id, role: 'junk', name: 'Junk' };
-          }
-        }
-        updatePatch['keywords/$junk'] = true;
-        updatePatch['keywords/$notjunk'] = null;
-      } else if (targetFolder === 'inbox') {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && m.role.toLowerCase() === 'inbox') ||
-            (m.name && m.name.toLowerCase() === 'inbox')
-        );
-        updatePatch['keywords/$junk'] = null;
-        updatePatch['keywords/$notjunk'] = true;
-      } else if (targetFolder === 'archive') {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && m.role.toLowerCase() === 'archive') ||
-            (m.name && m.name.toLowerCase().includes('archive'))
-        );
-        if (!targetMb) {
-          // Provision Archive mailbox on the fly in Stalwart if it does not exist
-          const createMbRes = await callStalwartJmap([
-            [
-              'Mailbox/set',
-              {
-                accountId,
-                create: {
-                  arch: { name: 'Archive', role: 'archive' },
-                },
-              },
-              'mset',
-            ],
-          ]);
-          const createdArch = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.arch;
-          if (createdArch?.id) {
-            targetMb = { id: createdArch.id };
-          }
-        }
-      } else if (targetFolder === 'snoozed') {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && m.role.toLowerCase() === 'snoozed') ||
-            (m.name && m.name.toLowerCase().includes('snooze'))
-        );
-        if (!targetMb) {
-          // Provision Snoozed mailbox on the fly in Stalwart if it does not exist
-          const createMbRes = await callStalwartJmap([
-            [
-              'Mailbox/set',
-              {
-                accountId,
-                create: {
-                  snz: { name: 'Snoozed', role: null },
-                },
-              },
-              'mset',
-            ],
-          ]);
-          const createdSnz = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.snz;
-          if (createdSnz?.id) {
-            targetMb = { id: createdSnz.id };
-          }
-        }
-      } else if (targetFolder === 'trash') {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && m.role.toLowerCase() === 'trash') ||
-            (m.name && (m.name.toLowerCase().includes('deleted') || m.name.toLowerCase().includes('trash')))
-        );
-        if (!targetMb) {
-          const createMbRes = await callStalwartJmap([
-            [
-              'Mailbox/set',
-              {
-                accountId,
-                create: {
-                  tr: { name: 'Trash', role: 'trash' },
-                },
-              },
-              'mset',
-            ],
-          ]);
-          const createdTrash = createMbRes.find((r: any) => r[0] === 'Mailbox/set')?.[1]?.created?.tr;
-          if (createdTrash?.id) {
-            targetMb = { id: createdTrash.id, role: 'trash', name: 'Trash' };
-          }
-        }
-      } else if (targetFolder === 'drafts') {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && m.role.toLowerCase() === 'drafts') ||
-            (m.name && m.name.toLowerCase().includes('draft'))
-        );
-      } else if (targetFolder === 'sent') {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && m.role.toLowerCase() === 'sent') ||
-            (m.name && m.name.toLowerCase().includes('sent'))
-        );
-      } else {
-        targetMb = mbList.find(
-          (m) =>
-            (m.role && m.role.toLowerCase() === targetFolder) ||
-            (m.name && m.name.toLowerCase() === targetFolder)
-        );
+    } else if (action === 'move') {
+      const folder = body.folder === 'junk' ? 'spam' : body.folder;
+      if (typeof folder !== 'string' || !isPhysicalFolder(folder)) {
+        return NextResponse.json({ ok: false, error: 'Choose a folder.' }, { status: 400 });
       }
-
-      if (targetMb && targetMb.id) {
-        updatePatch['mailboxIds'] = { [targetMb.id]: true };
-      } else {
-        console.warn(`[PATCH /api/mail/emails] Target mailbox for folder "${targetFolder}" not resolved.`);
+      let until: number | undefined;
+      if (folder === 'snoozed') {
+        until = typeof body.until === 'string' ? Date.parse(body.until) : NaN;
+        const now = Date.now();
+        if (!Number.isFinite(until) || until <= now || until > now + 366 * 86_400_000) {
+          return NextResponse.json({ ok: false, error: 'Choose a future time within one year.' }, { status: 400 });
+        }
+        const queued = await fetchSnoozeQueue({
+          method: 'POST',
+          body: JSON.stringify({ accountId, emailIds, until }),
+        });
+        if (!queued.ok) throw new Error('Could not save snooze');
       }
+      const { updated: updatedIds } = await moveMailMessages({ accountId, ids: emailIds, folder, until });
+      const ok = updatedIds.length === emailIds.length;
+      return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not move all selected messages.' }) }, { status: ok ? 200 : 409 });
+    } else {
+      return NextResponse.json({ ok: false, error: 'Choose a message action.' }, { status: 400 });
     }
 
-    if (Object.keys(updatePatch).length > 0) {
-      const updateMap: Record<string, Record<string, unknown>> = {};
-      for (const id of emailIds) {
-        updateMap[id] = updatePatch;
-      }
-
-      await callStalwartJmap([
-        [
-          'Email/set',
-          {
-            accountId,
-            update: updateMap,
-          },
-          '0',
-        ],
-      ]);
-    }
-
-    return NextResponse.json({ ok: true, count: emailIds.length });
+    const update = Object.fromEntries(emailIds.map((id) => [id, updatePatch]));
+    const response = await callStalwartJmap([['Email/set', { accountId, update }, 'update']]);
+    const updatedIds = Object.keys(response.find((item: [string, Record<string, unknown>, string]) => item[0] === 'Email/set')?.[1].updated || {});
+    const ok = updatedIds.length === emailIds.length;
+    return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not update all selected messages.' }) }, { status: ok ? 200 : 409 });
   } catch (err: any) {
     console.error('[PATCH /api/mail/emails] Error:', err);
-    return NextResponse.json({ ok: false, error: err?.message || 'Update failed' }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'Could not update messages. Try again.' }, { status: 500 });
   }
 }
 
