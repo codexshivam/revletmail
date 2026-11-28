@@ -193,17 +193,17 @@ interface RevletMailContextValue {
   refreshMailbox: () => Promise<void>;
   isUnifiedInbox: boolean;
   setIsUnifiedInbox: (val: boolean) => void;
-  toggleEmailStar: (emailId: string, forceStarred?: boolean) => void;
+  toggleEmailStar: (emailId: string, forceStarred?: boolean) => Promise<boolean>;
   toggleEmailRead: (emailId: string, forceRead?: boolean) => void;
-  moveEmailToFolder: (emailId: string, folder: JmapFolderRole) => void;
-  snoozeEmail: (emailId: string, until: Date | string) => Promise<void>;
-  batchSnoozeEmails: (emailIds: string[], until: Date | string) => Promise<void>;
-  unsnoozeEmails: (emailIds: string[]) => Promise<void>;
+  moveEmailToFolder: (emailId: string, folder: JmapFolderRole) => Promise<boolean>;
+  snoozeEmail: (emailId: string, until: Date | string) => Promise<boolean>;
+  batchSnoozeEmails: (emailIds: string[], until: Date | string) => Promise<boolean>;
+  unsnoozeEmails: (emailIds: string[]) => Promise<boolean>;
   batchActionEmails: (
     emailIds: string[],
     action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'destroy'
-  ) => void;
-  permanentlyDeleteEmails: (emailIds: string[]) => Promise<void>;
+  ) => Promise<boolean>;
+  permanentlyDeleteEmails: (emailIds: string[]) => Promise<boolean>;
   sendOutboundEmail: (input: {
     fromIdentityId: string;
     to: string[];
@@ -369,32 +369,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     >
   >(new Map());
 
-  const readSnoozeMap = (): Record<string, string> => {
-    if (typeof window === 'undefined') return {};
-    try {
-      const raw = localStorage.getItem('revlet_snoozed_until_map');
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  };
-
-  const writeSnoozeMap = (updater: (map: Record<string, string>) => void) => {
-    if (typeof window === 'undefined') return;
-    try {
-      const next = readSnoozeMap();
-      updater(next);
-      localStorage.setItem('revlet_snoozed_until_map', JSON.stringify(next));
-    } catch {}
-  };
-
   const isFetchingEmailsRef = React.useRef(false);
   const folderAbortRef = React.useRef<AbortController | null>(null);
   const searchAbortRef = React.useRef<AbortController | null>(null);
 
   const applyPendingMutations = useCallback((incoming: JmapEmail[]): JmapEmail[] => {
     const now = Date.now();
-    const snoozeMap = readSnoozeMap();
     return incoming
       .filter((e: JmapEmail) => {
         const pending = pendingMutationsRef.current.get(e.id);
@@ -406,13 +386,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       })
       .map((e: JmapEmail) => {
         const pending = pendingMutationsRef.current.get(e.id);
-        const persistedSnooze = e.folder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null;
-        if (!pending) {
-          return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
-        }
+        if (!pending) return e;
         if (now - pending.timestamp > 15000) {
           pendingMutationsRef.current.delete(e.id);
-          return persistedSnooze ? { ...e, snoozedUntil: persistedSnooze } : e;
+          return e;
         }
         let stillPending = false;
         let nextFlagged = e.isFlagged;
@@ -436,7 +413,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           isFlagged: nextFlagged,
           isUnread: nextUnread,
           folder: nextFolder,
-          snoozedUntil: nextFolder === 'snoozed' ? snoozeMap[e.id] || e.snoozedUntil || null : null,
+          snoozedUntil: nextFolder === 'snoozed' ? e.snoozedUntil || null : null,
         };
       });
   }, []);
@@ -556,8 +533,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           return;
         }
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          setMailSyncError(errData.error || 'Mail server temporarily unavailable. Please retry.');
+          setMailSyncError('Could not load mail. Try again.');
           return;
         }
         const data = await res.json();
@@ -629,7 +605,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         if (err?.name === 'AbortError' || abortController.signal.aborted) return;
         if (authGenerationRef.current !== reqGen) return;
         console.warn('[RevletMailContext] Failed to fetch live emails:', err);
-        setMailSyncError('Could not reach mail server. Showing cached messages if available.');
+        setMailSyncError('Could not load mail. Try again.');
         const snapshot = await readCachedEmails<JmapEmail>(
           user.orgId,
           user.userId,
@@ -855,7 +831,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       if (data.folderCounts && typeof data.folderCounts === 'object') setServerFolderCounts(data.folderCounts);
       return data.emails.length > 0;
     } catch {
-      if (isCurrent()) setMailSyncError('Could not load the next page. Please try again.');
+      if (isCurrent()) setMailSyncError('Could not load the next page. Try again.');
       return false;
     } finally {
       loadingMoreRef.current = false;
@@ -911,7 +887,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       setSearchPage({ query: clean, hasMore });
       return data.emails.length > 0;
     } catch {
-      if (isCurrent()) setMailSyncError('Could not load search results. Please try again.');
+      if (isCurrent()) setMailSyncError('Could not load search results. Try again.');
       return false;
     }
   }, []);
@@ -2175,53 +2151,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   );
 
   // JMAP Email Optimistic Actions with Pending State Protection & Targeted Rollback
-  const toggleEmailStar = useCallback(
-    async (emailId: string, forceStarred?: boolean) => {
-      const currentEmail = emails.find((e) => e.id === emailId);
-      const prevFlagged = currentEmail?.isFlagged ?? false;
-      const nextFlagged =
-        typeof forceStarred === 'boolean'
-          ? forceStarred
-          : !prevFlagged;
-
-      setEmails((prev) =>
-        prev.map((e) => (e.id === emailId ? { ...e, isFlagged: nextFlagged } : e))
-      );
-
-      const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
-      pendingMutationsRef.current.set(emailId, {
-        ...existing,
-        isFlagged: nextFlagged,
-        timestamp: Date.now(),
-      });
-
-      try {
-        const res = await fetch('/api/mail/emails', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emailId, action: nextFlagged ? 'star' : 'unstar' }),
-        });
-        if (!res.ok) {
-          throw new Error(`Star update failed (${res.status})`);
-        }
-      } catch (err) {
-        console.warn('[toggleEmailStar] Error:', err);
-        pendingMutationsRef.current.delete(emailId);
-        setEmails((prev) =>
-          prev.map((e) => (e.id === emailId ? { ...e, isFlagged: prevFlagged } : e))
-        );
-        toast({
-          variant: 'destructive',
-          title: 'Could not update star',
-          description: 'Your change was reverted. Please try again.',
-        });
-      } finally {
-        fetchLiveEmails();
-      }
-    },
-    [emails, fetchLiveEmails]
-  );
-
   const toggleEmailRead = useCallback(
     async (emailId: string, forceRead?: boolean) => {
       const currentEmail = emails.find((e) => e.id === emailId);
@@ -2267,383 +2196,110 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [emails, fetchLiveEmails]
   );
 
-  const moveEmailToFolder = useCallback(
-    async (emailId: string, folder: JmapFolderRole) => {
-      // If deleting a draft, permanently destroy it instead of sending to trash
-      const targetEmail = emails.find((e) => e.id === emailId);
-      const prevFolder = targetEmail?.folder;
-      if (targetEmail?.folder === 'drafts' && folder === 'trash') {
-        setEmails((prev) => prev.filter((e) => e.id !== emailId));
-        pendingMutationsRef.current.delete(emailId);
-        try {
-          const res = await fetch('/api/mail/emails', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ emailId, action: 'destroy' }),
-          });
-          if (!res.ok) {
-            throw new Error(`Draft delete failed (${res.status})`);
-          }
-        } catch (err) {
-          console.warn('[moveEmailToFolder:destroyDraft] Error:', err);
-          setEmails((prev) =>
-            prev.some((e) => e.id === emailId) ? prev : [targetEmail, ...prev]
-          );
-          toast({
-            variant: 'destructive',
-            title: 'Could not delete draft',
-            description: 'The draft was restored. Please try again.',
-          });
-        } finally {
-          fetchLiveEmails();
-        }
-        return;
-      }
-
-      setEmails((prev) =>
-        prev.map((e) => (e.id === emailId ? { ...e, folder } : e))
-      );
-
-      const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
-      pendingMutationsRef.current.set(emailId, {
-        ...existing,
-        folder,
-        timestamp: Date.now(),
-      });
-
-      try {
+  const applyMailboxUpdate = useCallback(async (
+    ids: string[],
+    action: 'move' | 'destroy' | 'star' | 'unstar' | 'read' | 'unread',
+    folder?: JmapFolderRole,
+    until?: string,
+  ) => {
+    if (!ids.length) return false;
+    const user = currentUserRef.current;
+    const generation = authGenerationRef.current;
+    const matchesUser = () => authGenerationRef.current === generation && currentUserRef.current?.email === user?.email
+      && currentUserRef.current?.orgId === user?.orgId;
+    const updated = new Set<string>();
+    let uncertain = false;
+    try {
+      for (let i = 0; i < ids.length; i += 250) {
+        if (!matchesUser()) return false;
         const res = await fetch('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emailId, action: 'move', folder }),
+          body: JSON.stringify({ emailIds: ids.slice(i, i + 250), action, folder, until }),
         });
-        if (!res.ok) {
-          throw new Error(`Move failed (${res.status})`);
-        }
-      } catch (err) {
-        console.warn('[moveEmailToFolder] Error:', err);
-        pendingMutationsRef.current.delete(emailId);
-        if (prevFolder) {
-          setEmails((prev) =>
-            prev.map((e) => (e.id === emailId ? { ...e, folder: prevFolder } : e))
-          );
-        }
-        toast({
-          variant: 'destructive',
-          title: 'Could not move message',
-          description: 'Your change was reverted. Please try again.',
-        });
-      } finally {
-        fetchLiveEmails();
+        const data = await res.json().catch(() => ({}));
+        if (!matchesUser()) return false;
+        for (const id of data.updatedIds || []) updated.add(id);
+        if (!res.ok && !Array.isArray(data.updatedIds)) uncertain = true;
       }
-    },
-    [emails, fetchLiveEmails]
-  );
+    } catch (error) {
+      console.warn('[mailbox update]', error);
+      uncertain = true;
+    }
+    if (!matchesUser()) return false;
+    if (updated.size) {
+      const timestamp = Date.now();
+      for (const id of updated) {
+        pendingMutationsRef.current.set(id, {
+          ...pendingMutationsRef.current.get(id),
+          ...(action === 'destroy' ? { destroyed: true } : {}),
+          ...(folder ? { folder } : {}),
+          ...(action === 'star' || action === 'unstar' ? { isFlagged: action === 'star' } : {}),
+          ...(action === 'read' || action === 'unread' ? { isUnread: action === 'unread' } : {}),
+          timestamp,
+        });
+      }
+      setEmails((previous) => previous.flatMap((item) => {
+        if (!updated.has(item.id)) return [item];
+        if (action === 'destroy') return [];
+        return [{
+          ...item,
+          ...(folder ? { folder, snoozedUntil: until || null } : {}),
+          ...(action === 'star' || action === 'unstar' ? { isFlagged: action === 'star' } : {}),
+          ...(action === 'read' || action === 'unread' ? { isUnread: action === 'unread' } : {}),
+        }];
+      }));
+      loadedFoldersRef.current.clear();
+    }
+    if (updated.size || uncertain) void fetchLiveEmails();
+    if (updated.size === ids.length) return true;
+    toast({
+      variant: 'destructive',
+      title: updated.size ? 'Some messages could not be updated' : action === 'destroy'
+        ? 'Could not delete messages' : until ? 'Could not snooze messages' : 'Could not update messages',
+      description: 'Try again.',
+    });
+    return false;
+  }, [fetchLiveEmails, toast]);
 
   const permanentlyDeleteEmails = useCallback(
-    async (emailIds: string[]) => {
-      if (!emailIds.length) return;
-      const idSet = new Set(emailIds);
-      const removedEmails = emails.filter((e) => idSet.has(e.id));
-      setEmails((prev) => prev.filter((e) => !idSet.has(e.id)));
-      const now = Date.now();
-      for (const id of emailIds) {
-        pendingMutationsRef.current.set(id, {
-          destroyed: true,
-          timestamp: now,
-        });
-      }
-
-      try {
-        const res = await fetch('/api/mail/emails', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emailIds, action: 'destroy' }),
-        });
-        if (!res.ok) {
-          throw new Error(`Permanent delete failed (${res.status})`);
-        }
-      } catch (err) {
-        console.warn('[permanentlyDeleteEmails] Error:', err);
-        for (const id of emailIds) {
-          pendingMutationsRef.current.delete(id);
-        }
-        if (removedEmails.length > 0) {
-          setEmails((prev) => {
-            const existingIds = new Set(prev.map((e) => e.id));
-            const restored = removedEmails.filter((e) => !existingIds.has(e.id));
-            return [...restored, ...prev];
-          });
-        }
-        toast({
-          variant: 'destructive',
-          title: 'Could not delete messages',
-          description: 'Your messages were restored. Please try again.',
-        });
-      } finally {
-        fetchLiveEmails();
-      }
-    },
-    [emails, fetchLiveEmails]
+    (emailIds: string[]) => applyMailboxUpdate(emailIds, 'destroy'),
+    [applyMailboxUpdate],
   );
 
-  const snoozeEmail = useCallback(
-    async (emailId: string, until: Date | string) => {
-      const untilIso = typeof until === 'string' ? until : until.toISOString();
-      writeSnoozeMap((map) => {
-        map[emailId] = untilIso;
-      });
-      setEmails((prev) =>
-        prev.map((e) =>
-          e.id === emailId ? { ...e, folder: 'snoozed', snoozedUntil: untilIso } : e
-        )
-      );
+  const moveEmailToFolder = useCallback((emailId: string, folder: JmapFolderRole) => {
+    if (folder === 'trash' && emails.find((item) => item.id === emailId)?.folder === 'drafts') {
+      return permanentlyDeleteEmails([emailId]);
+    }
+    return applyMailboxUpdate([emailId], 'move', folder);
+  }, [applyMailboxUpdate, emails, permanentlyDeleteEmails]);
 
-      const existing = pendingMutationsRef.current.get(emailId) || { timestamp: Date.now() };
-      pendingMutationsRef.current.set(emailId, {
-        ...existing,
-        folder: 'snoozed',
-        timestamp: Date.now(),
-      });
+  const toggleEmailStar = useCallback((emailId: string, forceStarred?: boolean) => {
+    const starred = forceStarred ?? !emails.find((item) => item.id === emailId)?.isFlagged;
+    return applyMailboxUpdate([emailId], starred ? 'star' : 'unstar');
+  }, [applyMailboxUpdate, emails]);
 
-      try {
-        await fetch('/api/mail/emails', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emailId, action: 'move', folder: 'snoozed' }),
-        });
-      } catch (err) {
-        console.warn('[snoozeEmail] Error:', err);
-      } finally {
-        fetchLiveEmails();
-      }
-    },
-    [fetchLiveEmails]
-  );
+  const batchSnoozeEmails = useCallback((ids: string[], until: Date | string) => (
+    applyMailboxUpdate(ids, 'move', 'snoozed', typeof until === 'string' ? until : until.toISOString())
+  ), [applyMailboxUpdate]);
+  const snoozeEmail = useCallback((id: string, until: Date | string) => batchSnoozeEmails([id], until), [batchSnoozeEmails]);
+  const unsnoozeEmails = useCallback((ids: string[]) => applyMailboxUpdate(ids, 'move', 'inbox'), [applyMailboxUpdate]);
 
-  const batchSnoozeEmails = useCallback(
-    async (emailIds: string[], until: Date | string) => {
-      if (!emailIds.length) return;
-      const untilIso = typeof until === 'string' ? until : until.toISOString();
-      const idSet = new Set(emailIds);
-      writeSnoozeMap((map) => {
-        for (const id of emailIds) map[id] = untilIso;
-      });
-      setEmails((prev) =>
-        prev.map((e) =>
-          idSet.has(e.id) ? { ...e, folder: 'snoozed', snoozedUntil: untilIso } : e
-        )
-      );
-
-      for (const id of emailIds) {
-        const existing = pendingMutationsRef.current.get(id) || { timestamp: Date.now() };
-        pendingMutationsRef.current.set(id, {
-          ...existing,
-          folder: 'snoozed',
-          timestamp: Date.now(),
-        });
-      }
-
-      try {
-        await fetch('/api/mail/emails', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emailIds, action: 'move', folder: 'snoozed' }),
-        });
-      } catch (err) {
-        console.warn('[batchSnoozeEmails] Error:', err);
-      } finally {
-        fetchLiveEmails();
-      }
-    },
-    [fetchLiveEmails]
-  );
-
-  const unsnoozeEmails = useCallback(
-    async (emailIds: string[]) => {
-      if (!emailIds.length) return;
-      const idSet = new Set(emailIds);
-      writeSnoozeMap((map) => {
-        for (const id of emailIds) delete map[id];
-      });
-      setEmails((prev) =>
-        prev.map((e) =>
-          idSet.has(e.id) ? { ...e, folder: 'inbox', snoozedUntil: null } : e
-        )
-      );
-      const now = Date.now();
-      for (const id of emailIds) {
-        const existing = pendingMutationsRef.current.get(id) || { timestamp: now };
-        pendingMutationsRef.current.set(id, {
-          ...existing,
-          folder: 'inbox',
-          timestamp: now,
-        });
-      }
-      try {
-        await fetch('/api/mail/emails', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emailIds, action: 'move', folder: 'inbox' }),
-        });
-      } catch (err) {
-        console.warn('[unsnoozeEmails] Error:', err);
-      } finally {
-        fetchLiveEmails();
-      }
-    },
-    [fetchLiveEmails]
-  );
-
-  // Auto-resurface snoozed emails when due date is reached (persisting to Stalwart JMAP)
-  useEffect(() => {
-    const checkDueSnoozes = async () => {
-      const now = Date.now();
-      const dueIds: string[] = [];
-      for (const e of emails) {
-        if (e.folder === 'snoozed' && e.snoozedUntil) {
-          const untilTime = new Date(e.snoozedUntil).getTime();
-          if (!isNaN(untilTime) && now >= untilTime) {
-            dueIds.push(e.id);
-          }
-        }
-      }
-      if (!dueIds.length) return;
-
-      const dueSet = new Set(dueIds);
-      writeSnoozeMap((map) => {
-        for (const id of dueIds) delete map[id];
-      });
-      setEmails((prev) =>
-        prev.map((e) =>
-          dueSet.has(e.id)
-            ? { ...e, folder: 'inbox' as JmapFolderRole, isUnread: true, snoozedUntil: null }
-            : e
-        )
-      );
-      for (const id of dueIds) {
-        const existing = pendingMutationsRef.current.get(id) || { timestamp: now };
-        pendingMutationsRef.current.set(id, {
-          ...existing,
-          folder: 'inbox',
-          isUnread: true,
-          timestamp: now,
-        });
-      }
-      try {
-        await Promise.all([
-          fetch('/api/mail/emails', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ emailIds: dueIds, action: 'move', folder: 'inbox' }),
-          }),
-          fetch('/api/mail/emails', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ emailIds: dueIds, action: 'unread' }),
-          }),
-        ]);
-      } catch (err) {
-        console.warn('[autoResurfaceSnoozed] Error:', err);
-      } finally {
-        fetchLiveEmails();
-      }
-    };
-
-    const timer = setInterval(() => {
-      void checkDueSnoozes();
-    }, 10000);
-    return () => clearInterval(timer);
-  }, [emails, fetchLiveEmails]);
-
-  const batchActionEmails = useCallback(
-    async (
-      emailIds: string[],
-      action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'destroy'
-    ) => {
-      if (!emailIds.length) return;
-      const idSet = new Set(emailIds);
-
-      if (action === 'destroy') {
-        return permanentlyDeleteEmails(emailIds);
-      }
-
-      // If user chose delete, and some or all are drafts, permanently destroy drafts instead of moving to trash
-      const draftsToDestroy = emailIds.filter((id) => {
-        const item = emails.find((e) => e.id === id);
-        return item?.folder === 'drafts';
-      });
-
-      if (action === 'delete' && draftsToDestroy.length > 0) {
-        await permanentlyDeleteEmails(draftsToDestroy);
-        emailIds = emailIds.filter((id) => !draftsToDestroy.includes(id));
-        if (emailIds.length === 0) return;
-      }
-
-      const targetFolder: JmapFolderRole | undefined =
-        action === 'archive'
-          ? 'archive'
-          : action === 'delete'
-          ? 'trash'
-          : action === 'spam'
-          ? 'spam'
-          : action === 'inbox'
-          ? 'inbox'
-          : undefined;
-      const targetUnread: boolean | undefined =
-        action === 'read' ? false : action === 'unread' ? true : undefined;
-      const targetFlagged: boolean | undefined =
-        action === 'star' ? true : action === 'unstar' ? false : undefined;
-
-      setEmails((prev) =>
-        prev.map((e) => {
-          if (!idSet.has(e.id)) return e;
-          return {
-            ...e,
-            ...(targetFolder ? { folder: targetFolder } : {}),
-            ...(targetUnread !== undefined ? { isUnread: targetUnread } : {}),
-            ...(targetFlagged !== undefined ? { isFlagged: targetFlagged } : {}),
-          };
-        })
-      );
-
-      const now = Date.now();
-      for (const id of emailIds) {
-        const existing = pendingMutationsRef.current.get(id) || { timestamp: now };
-        pendingMutationsRef.current.set(id, {
-          ...existing,
-          ...(targetFolder ? { folder: targetFolder } : {}),
-          ...(targetUnread !== undefined ? { isUnread: targetUnread } : {}),
-          ...(targetFlagged !== undefined ? { isFlagged: targetFlagged } : {}),
-          timestamp: now,
-        });
-      }
-
-      try {
-        const patchBody =
-          action === 'archive'
-            ? { emailIds, action: 'move', folder: 'archive' }
-            : action === 'delete'
-            ? { emailIds, action: 'move', folder: 'trash' }
-            : action === 'spam'
-            ? { emailIds, action: 'move', folder: 'spam' }
-            : action === 'inbox'
-            ? { emailIds, action: 'move', folder: 'inbox' }
-            : { emailIds, action };
-
-        await fetch('/api/mail/emails', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(patchBody),
-        });
-      } catch (err) {
-        console.warn('[batchActionEmails] Error:', err);
-      } finally {
-        fetchLiveEmails();
-      }
-    },
-    [emails, fetchLiveEmails, permanentlyDeleteEmails]
-  );
+  const batchActionEmails = useCallback(async (
+    ids: string[],
+    action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'destroy',
+  ) => {
+    if (action === 'delete') {
+      const drafts = new Set(emails.filter((item) => item.folder === 'drafts').map((item) => item.id));
+      const draftIds = ids.filter((id) => drafts.has(id));
+      const messageIds = ids.filter((id) => !drafts.has(id));
+      const deleted = !draftIds.length || await permanentlyDeleteEmails(draftIds);
+      const moved = !messageIds.length || await applyMailboxUpdate(messageIds, 'move', 'trash');
+      return deleted && moved;
+    }
+    if (action === 'archive' || action === 'spam' || action === 'inbox') return applyMailboxUpdate(ids, 'move', action);
+    return applyMailboxUpdate(ids, action);
+  }, [applyMailboxUpdate, emails, permanentlyDeleteEmails]);
 
   // Outbound Email Submission via Quota & Alias Verification Proxy + Stalwart JMAP Submission
   const sendOutboundEmail = useCallback(
