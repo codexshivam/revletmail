@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { useRevletMail } from '@/context/revlet-mail-context';
-import { MAIL_PAGE_SIZES } from '@/lib/mail-pagination';
+import { MAIL_PAGE_SIZES, normalizeMailPageSize } from '@/lib/mail-pagination';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import {
   Settings,
@@ -166,7 +166,7 @@ export function GmailSettingsModal({
   const [mobileView, setMobileView] = useState<'menu' | 'detail'>('menu');
 
   // General Settings State
-  const [pageSize, setPageSize] = useState(String(userSettings?.pageSize || 50));
+  const [pageSize, setPageSize] = useState(() => normalizeMailPageSize(userSettings?.pageSize));
   const [undoSendSeconds, setUndoSendSeconds] = useState(String(userSettings?.undoSendSeconds ?? 5));
   const [defaultReplyBehavior, setDefaultReplyBehavior] = useState<'reply' | 'reply_all'>(
     userSettings?.defaultReplyMode || 'reply'
@@ -430,7 +430,7 @@ export function GmailSettingsModal({
     setNewPassword('');
     setConfirmPassword('');
     if (userSettings) {
-      setPageSize(String(userSettings.pageSize || 50));
+      setPageSize(normalizeMailPageSize(userSettings.pageSize));
       setUndoSendSeconds(String(userSettings.undoSendSeconds ?? 5));
       setDefaultReplyBehavior(userSettings.defaultReplyMode || 'reply');
       setKeyboardShortcuts(userSettings.keyboardShortcuts ?? true);
@@ -441,7 +441,7 @@ export function GmailSettingsModal({
     }
     try {
       const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
-      if (savedPageSize && !userSettings) setPageSize(savedPageSize);
+      if (savedPageSize && !userSettings) setPageSize(normalizeMailPageSize(Number(savedPageSize)));
 
       const savedUndo = localStorage.getItem('revlet_setting_undosend');
       if (savedUndo && !userSettings) setUndoSendSeconds(savedUndo);
@@ -510,7 +510,6 @@ export function GmailSettingsModal({
     setIsSaving(true);
     try {
       // 1. Save general preferences to localStorage and server
-      localStorage.setItem('revlet_setting_pagesize', pageSize);
       localStorage.setItem('revlet_setting_undosend', undoSendSeconds);
       localStorage.setItem('revlet_setting_default_reply', defaultReplyBehavior);
       localStorage.setItem('revlet_setting_shortcuts', String(keyboardShortcuts));
@@ -518,7 +517,7 @@ export function GmailSettingsModal({
 
       await updateUserSettings(
         {
-          pageSize: Number(pageSize) || 50,
+          pageSize,
           undoSendSeconds: Number.isFinite(Number(undoSendSeconds)) ? Number(undoSendSeconds) : 5,
           defaultReplyMode: defaultReplyBehavior,
           keyboardShortcuts,
@@ -823,14 +822,14 @@ export function GmailSettingsModal({
                       id="mail-page-size"
                       aria-describedby="mail-page-size-help"
                       value={pageSize}
-                      onChange={(e) => setPageSize(e.target.value)}
+                      onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
                       className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-zinc-900 font-semibold cursor-pointer shadow-2xs"
                     >
                       {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
                     </select>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
-                  <span id="mail-page-size-help" className="text-xs leading-relaxed text-zinc-600">Applies to messages when Conversation view is off.</span>
+                  <span id="mail-page-size-help" className="text-xs leading-relaxed text-zinc-600">Sets the limit for each page. With Conversation view off, the limit counts individual messages.</span>
                 </div>
               </div>
 
