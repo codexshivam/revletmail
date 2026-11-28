@@ -102,9 +102,9 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
 
   return (
     <section aria-labelledby="scheduled-heading" className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white">
-      <div className="mx-auto w-full max-w-3xl px-4 pb-8 sm:px-8">
-        <div className="flex items-center justify-between gap-4 border-b border-zinc-200 py-4 sm:py-6">
-          <h1 id="scheduled-heading" className="text-2xl font-semibold tracking-tight text-zinc-950">Scheduled</h1>
+      <div className="mx-auto w-full max-w-3xl px-4 pb-6 sm:px-6">
+        <div className="flex items-center justify-between gap-3 border-b border-zinc-200 py-2 sm:py-3">
+          <h1 id="scheduled-heading" className="text-xl font-semibold tracking-tight text-zinc-950">Scheduled</h1>
           <button type="button" aria-label="Refresh scheduled messages" className={`${button} grid size-11 place-items-center px-0`} onClick={() => void refresh()}>
             <RefreshCw size={17} aria-hidden="true" />
           </button>
@@ -128,7 +128,7 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
           {items?.map((item) => {
             const recipients = [...(item.to || []), ...(item.cc || []), ...(item.bcc || [])];
             return (
-              <li key={item.id} className="flex min-w-0 flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <li key={item.id} className="flex min-w-0 flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className="break-words text-[15px] font-semibold">{item.subject || '(No subject)'}</p>
                   <p className="mt-0.5 truncate text-sm text-zinc-600" title={recipients.join(', ')}>
