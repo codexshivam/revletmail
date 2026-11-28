@@ -4,24 +4,24 @@
 
 @layer base {
   :root {
-    --background: 207 22% 97.6%; /* Institutional Slate matching app.revlet.me */
-    --foreground: 204 9% 10.8%;
+    --background: 0 0% 98%; /* #FAFAFA Neutral Zinc-50 */
+    --foreground: 240 10% 3.9%; /* #09090B Sovereign Obsidian */
     --card: 0 0% 100%;
-    --card-foreground: 204 9% 10.8%;
+    --card-foreground: 240 10% 3.9%;
     --popover: 0 0% 100%;
-    --popover-foreground: 204 9% 10.8%;
+    --popover-foreground: 240 10% 3.9%;
     --primary: 240 10% 3.9%; /* #09090B Sovereign Obsidian */
     --primary-foreground: 0 0% 98%;
-    --secondary: 217 17% 39%;
-    --secondary-foreground: 0 0% 100%;
-    --muted: 210 16% 96%;
-    --muted-foreground: 215 16% 47%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%; /* #F4F4F5 Zinc-100 */
+    --muted-foreground: 240 5.2% 33.9%; /* #52525B Architectural Slate */
     --accent: 240 10% 3.9%;
     --accent-foreground: 0 0% 98%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 100%;
-    --border: 214 32% 91%; /* #E2E8F0 Crisp 1px Border */
-    --input: 214 32% 91%;
+    --border: 240 5.9% 90%; /* #E4E4E7 Crisp Neutral Zinc-200 */
+    --input: 240 5.9% 90%;
     --ring: 240 10% 3.9%;
     --radius: 0.25rem;
   }
