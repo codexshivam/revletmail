@@ -100,8 +100,6 @@ export function SandboxedEmailBody({
   attachments = [],
 }: SandboxedEmailBodyProps) {
   const [showTrimmedContent, setShowTrimmedContent] = useState(false);
-  const [showExternalImages, setShowExternalImages] = useState(false);
-  useEffect(() => setShowExternalImages(false), [html, text]);
   const [iframeHeight, setIframeHeight] = useState<number>(compact ? 96 : 160);
   const quoteId = React.useId();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -148,11 +146,15 @@ export function SandboxedEmailBody({
   }, [mainHtml, quotedHtml, showTrimmedContent, attachments]);
 
   const activeHtml = useMemo(() => {
-    const sanitized = sanitizeEmailHtml(combinedSourceHtml, { preserveReadingStyles: true, blockRemoteImages: !showExternalImages });
+    const sanitized = sanitizeEmailHtml(combinedSourceHtml, {
+      preserveReadingStyles: true,
+      blockRemoteImages: false,
+      resolveBlockedImages: true,
+    });
     if (sanitized.trim()) return sanitized;
     if (text?.trim()) return `<div style="white-space: pre-wrap">${escapeHtml(text)}</div>`;
     return '';
-  }, [combinedSourceHtml, text, showExternalImages]);
+  }, [combinedSourceHtml, text]);
 
   const srcDocContent = useMemo(() => {
     return `<!DOCTYPE html>
@@ -161,7 +163,7 @@ export function SandboxedEmailBody({
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: ${showExternalImages ? 'https: http:' : ''}; style-src 'unsafe-inline'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline'; form-action 'none'">
     <base target="_blank" />
     <style>
       *, *:before, *:after { box-sizing: border-box; }
@@ -242,7 +244,7 @@ export function SandboxedEmailBody({
     ${activeHtml || '<p style="color:#52525b">This message has no body text.</p>'}
   </body>
 </html>`;
-  }, [activeHtml, showExternalImages]);
+  }, [activeHtml]);
 
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
@@ -306,14 +308,6 @@ export function SandboxedEmailBody({
 
   return (
     <div className="w-full flex flex-col space-y-2.5">
-      {!showExternalImages && activeHtml.includes('data-revlet-remote-image="blocked"') && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
-          <span>External images are hidden.</span>
-          <button type="button" className="font-medium underline" onClick={() => setShowExternalImages(true)}>
-            Show external images
-          </button>
-        </div>
-      )}
       <iframe
         ref={iframeRef}
         onLoad={syncHeight}
