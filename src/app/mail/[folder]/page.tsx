@@ -6,6 +6,7 @@ const FOLDER_ALIASES: Record<string, string> = {
   inbox: 'inbox',
   starred: 'starred',
   snoozed: 'snoozed',
+  scheduled: 'scheduled',
   sent: 'sent',
   drafts: 'drafts',
   draft: 'drafts',
