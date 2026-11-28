@@ -115,15 +115,15 @@ export function SieveRuleBuilderModal({
       });
       if (!res.ok) {
         toast({
-          title: 'Server filter sync failed',
-          description: 'Rule was saved locally, but server Sieve sync failed.',
+          title: 'Filter isn’t active yet',
+          description: 'Try saving it again.',
           variant: 'destructive',
         });
       }
     } catch {
       toast({
-        title: 'Server filter sync failed',
-        description: 'Could not reach server to activate Sieve filter.',
+        title: 'Could not save filter',
+        description: 'Try again.',
         variant: 'destructive',
       });
     }
