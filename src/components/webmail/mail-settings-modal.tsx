@@ -74,7 +74,7 @@ export function GmailSettingsModal({
   } = useRevletMail();
   const { toast } = useToast();
 
-  // Security & MFA state
+  // Sign-in security state
   const [mfaTotpEnabled, setMfaTotpEnabled] = useState(false);
   const [mfaTotpSecret, setMfaTotpSecret] = useState<string | null>(null);
   const [mfaTotpUri, setMfaTotpUri] = useState<string | null>(null);
@@ -122,27 +122,19 @@ export function GmailSettingsModal({
       }
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        throw new Error(d.error || 'Failed to export SIEM audit logs');
+        throw new Error(d.error || 'Could not download activity log');
       }
       const text = await res.text();
-      const count = res.headers.get('X-Siem-Event-Count') || String(text.split('\n').filter(Boolean).length);
       const blob = new Blob([text], { type: 'application/x-ndjson' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `revletmail-siem-${new Date().toISOString().slice(0, 10)}.ndjson`;
+      a.download = `revletmail-activity-${new Date().toISOString().slice(0, 10)}.ndjson`;
       a.click();
       URL.revokeObjectURL(url);
-      toast({
-        title: 'SIEM audit logs exported',
-        description: `Downloaded ${count} security log event(s) in NDJSON format.`,
-      });
-    } catch (err: any) {
-      toast({
-        title: 'SIEM export failed',
-        description: sanitizeUserError(err, 'Unable to export SIEM audit logs.'),
-        variant: 'destructive',
-      });
+      toast({ title: 'Activity log downloaded' });
+    } catch {
+      toast({ title: 'Could not download activity log', variant: 'destructive' });
     } finally {
       setIsExportingSiem(false);
     }
@@ -210,7 +202,7 @@ export function GmailSettingsModal({
   const [blockedSenders, setBlockedSenders] = useState<string[]>([]);
   const [newBlockedSender, setNewBlockedSender] = useState('');
 
-  // Snippets & Templates State
+  // Saved text State
   interface SnippetItem {
     id: string;
     title: string;
@@ -710,31 +702,31 @@ export function GmailSettingsModal({
     {
       id: 'general',
       label: 'General',
-      description: 'Page size, undo send, reply mode & notifications',
+      description: 'Reading, sending and notifications',
       icon: Sliders,
     },
     {
       id: 'accounts',
-      label: 'Signatures & Accounts',
-      description: 'Email signatures, identities & out-of-office',
+      label: 'Addresses and signatures',
+      description: 'Sending addresses and automatic replies',
       icon: User,
     },
     {
       id: 'snippets',
-      label: 'Snippets & Templates',
-      description: 'Reusable canned responses and templates',
+      label: 'Saved text',
+      description: 'Text you can insert while writing',
       icon: FileText,
     },
     {
       id: 'filters',
-      label: 'Filters & Blocked',
-      description: 'Inbox filter rules & blocked sender list',
+      label: 'Filters and blocked senders',
+      description: 'Organize incoming mail',
       icon: Shield,
     },
     {
       id: 'mfa',
-      label: 'Security & MFA',
-      description: 'Passkeys, authenticator 2FA & audit logs',
+      label: 'Sign-in security',
+      description: 'Passkeys, verification codes and account activity',
       icon: KeyRound,
     },
     {
@@ -750,90 +742,43 @@ export function GmailSettingsModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white text-zinc-900 [&>button]:hidden">
-        {/* Header with Title and Prominent X / Mobile Back Navigation */}
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-            {mobileView === 'detail' ? (
-              <button
-                type="button"
-                onClick={() => setMobileView('menu')}
-                className="sm:hidden inline-flex items-center gap-1 px-2 py-1.5 -ml-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
-                title="Back to Settings"
-              >
-                <ChevronLeft className="w-4 h-4 stroke-[2.25]" />
-                <span>Settings</span>
-              </button>
-            ) : (
-              <div className="sm:hidden flex p-1.5 bg-zinc-100 text-zinc-900 rounded-lg border border-zinc-200 shrink-0">
-                <Settings className="w-4 h-4 stroke-[2.25]" />
-              </div>
-            )}
-            <div className="hidden sm:flex p-2 bg-zinc-100 text-zinc-900 rounded-lg border border-zinc-200 shrink-0">
-              <Settings className="w-5 h-5 stroke-[2.25]" />
-            </div>
-            <div className="min-w-0">
-              <DialogTitle className="text-base font-bold text-slate-900 font-headline truncate">
-                <span className="sm:hidden">
-                  {mobileView === 'detail' ? activeSectionMeta.label : 'Settings'}
-                </span>
-                <span className="hidden sm:inline">Settings</span>
-              </DialogTitle>
-              <p className="text-xs text-slate-500 font-normal hidden sm:block">
-                Manage your mail preferences, signatures, password, and filters.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
-            title="Close (Esc)"
-          >
-            <X className="w-5 h-5" />
-            <span className="sr-only">Close</span>
+      <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-zinc-900 sm:py-0 [&>button]:hidden">
+        <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4 sm:px-6">
+          {mobileView === 'detail' && (
+            <button type="button" aria-label="Back to settings" onClick={() => setMobileView('menu')}
+              className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100 sm:hidden">
+              <ChevronLeft size={20} aria-hidden="true" />
+            </button>
+          )}
+          <DialogTitle className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight text-zinc-950">
+            <span className="sm:hidden">{mobileView === 'detail' ? activeSectionMeta.label : 'Settings'}</span>
+            <span className="hidden sm:inline">Settings</span>
+          </DialogTitle>
+          <button type="button" onClick={onClose} aria-label="Close settings"
+            className="grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100">
+            <X size={19} aria-hidden="true" />
           </button>
         </div>
 
-        {/* Body: Mobile Full-Screen Navigation Hub + Desktop Sidebar + Main Content */}
-        <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
-          {/* Mobile Full-Screen Settings Navigation Menu */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
           {mobileView === 'menu' && (
-            <nav
-              aria-label="Settings sections"
-              className="sm:hidden flex-1 overflow-y-auto bg-slate-50/70 p-4 space-y-2.5"
-            >
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 px-1 pb-0.5">
-                Mail Preferences &amp; Security
-              </p>
+            <nav aria-label="Settings sections" className="flex-1 overflow-y-auto overscroll-contain px-4 sm:hidden">
               {settingsSections.map((section) => (
-                <button
-                  key={section.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(section.id);
-                    setMobileView('detail');
-                  }}
-                  className="w-full flex items-center gap-3.5 p-3.5 rounded-xl bg-white border border-slate-200/90 hover:border-slate-300 active:bg-slate-50 shadow-2xs text-left transition-all"
-                >
-                  <div className="w-9 h-9 rounded-lg bg-zinc-100 border border-zinc-200/80 text-zinc-900 flex items-center justify-center shrink-0">
-                    <section.icon className="w-4 h-4 stroke-[2]" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-slate-950 truncate">
-                      {section.label}
-                    </div>
-                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                      {section.description}
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                <button key={section.id} type="button"
+                  onClick={() => { setActiveTab(section.id); setMobileView('detail'); }}
+                  className="flex min-h-[68px] w-full items-center gap-3 border-b border-zinc-200 px-1 py-3 text-left transition-colors active:bg-zinc-100">
+                  <section.icon className="size-[18px] shrink-0 text-zinc-600" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-medium text-zinc-950">{section.label}</span>
+                    <span className="mt-0.5 block text-[13px] text-zinc-600">{section.description}</span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
                 </button>
               ))}
             </nav>
           )}
 
-          {/* Desktop Left Sidebar Navigation */}
+        {/* Desktop Left Sidebar Navigation */}
           <nav
             aria-label="Settings sections"
             className="hidden sm:flex sm:w-56 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50/60 p-3 space-y-1 overflow-y-auto"
@@ -846,7 +791,7 @@ export function GmailSettingsModal({
                   type="button"
                   onClick={() => setActiveTab(tab.id as SettingsTab)}
                   className={cn(
-                    'w-full px-3 py-2.5 rounded-lg text-left text-xs transition-all flex items-center gap-2.5',
+                    'w-full px-3 py-2.5 rounded-lg text-left text-sm transition-colors flex items-center gap-2.5',
                     isActive
                       ? 'bg-white text-zinc-950 font-semibold border border-zinc-200 shadow-2xs'
                       : 'text-slate-600 font-medium hover:text-slate-950 hover:bg-white/70 border border-transparent'
@@ -862,7 +807,7 @@ export function GmailSettingsModal({
           {/* Main Tab Content */}
           <div
             className={cn(
-              'flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-6 text-xs text-slate-800 space-y-6',
+              'flex-1 min-w-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 sm:py-6 text-sm text-zinc-800 space-y-6',
               mobileView === 'menu' ? 'hidden sm:block' : 'block'
             )}
           >
@@ -1945,7 +1890,7 @@ export function GmailSettingsModal({
                             const pubKeyAlg = typeof resp.getPublicKeyAlgorithm === 'function' ? resp.getPublicKeyAlgorithm() : -7;
                             const rawAuthData = typeof resp.getAuthenticatorData === 'function' ? resp.getAuthenticatorData() : null;
                             if (!rawPubKey) {
-                              throw new Error('Your browser did not provide a WebAuthn public key.');
+                              throw new Error('Could not create a passkey on this device.');
                             }
                             const ver = await fetch('/api/auth/mfa', {
                               method: 'POST',
@@ -2174,8 +2119,8 @@ export function GmailSettingsModal({
               {['ORG_ADMIN', 'SECURITY_ADMIN', 'COMPLIANCE_ADMIN'].includes(currentUser?.role || '') && (
                 <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between">
                   <div>
-                    <div className="font-semibold text-xs text-slate-900">SIEM Audit Log Export</div>
-                    <div className="text-[11px] text-slate-500">Download NDJSON security logs (requires verification)</div>
+                    <div className="font-semibold text-xs text-slate-900">Activity log</div>
+                    <div className="text-[11px] text-slate-500">Download recent security activity</div>
                   </div>
                   <Button
                     type="button"
@@ -2189,7 +2134,7 @@ export function GmailSettingsModal({
                     ) : (
                       <Download className="w-3.5 h-3.5 mr-1.5" />
                     )}
-                    {isExportingSiem ? 'Exporting...' : 'Export SIEM'}
+                    {isExportingSiem ? 'Downloading…' : 'Download'}
                   </Button>
                 </div>
               )}
@@ -2203,7 +2148,7 @@ export function GmailSettingsModal({
         <StepUpMfaModal
           isOpen={isStepUpOpen}
           onClose={() => setIsStepUpOpen(false)}
-          actionLabel="Verify your identity to export SIEM audit logs."
+          actionLabel="Verify it’s you to download the activity log."
           onVerified={(token) => {
             void downloadSiemNdjson(token);
           }}
