@@ -12,6 +12,12 @@ import {
   setUserProperties,
 } from 'firebase/analytics';
 import {
+  Crashlytics,
+  getCrashlytics,
+  recordError,
+  breadcrumbs,
+} from 'firebase/crashlytics';
+import {
   FirebasePerformance,
   getPerformance,
   trace as createPerfTrace,
@@ -39,7 +45,7 @@ export const mailFirebaseConfig = {
 let mailApp: FirebaseApp | null = null;
 let mailAnalytics: Analytics | null = null;
 let mailPerformance: FirebasePerformance | null = null;
-let crashListenersAttached = false;
+let mailCrashlytics: Crashlytics | null = null;
 
 export interface MailCrashReportMeta {
   fatal?: boolean;
@@ -58,19 +64,40 @@ export function getOrInitMailFirebaseApp(): FirebaseApp | null {
   return mailApp;
 }
 
+function getOrInitMailCrashlytics(app?: FirebaseApp | null): Crashlytics | null {
+  if (typeof window === 'undefined') return null;
+  if (mailCrashlytics) return mailCrashlytics;
+  const targetApp = app || getOrInitMailFirebaseApp();
+  if (!targetApp) return null;
+  try {
+    mailCrashlytics = getCrashlytics(targetApp, {
+      appVersion: '1.0.0',
+      captureUnhandledErrors: true,
+      features: [breadcrumbs()],
+      customAttributes: { app: 'mail.revlet.me' },
+    });
+  } catch {
+    // Ignore in unsupported environments
+  }
+  return mailCrashlytics;
+}
+
 export async function initMailFirebaseTelemetry(): Promise<{
   app: FirebaseApp | null;
   analytics: Analytics | null;
   performance: FirebasePerformance | null;
+  crashlytics: Crashlytics | null;
 }> {
   if (typeof window === 'undefined') {
-    return { app: null, analytics: null, performance: null };
+    return { app: null, analytics: null, performance: null, crashlytics: null };
   }
 
   const app = getOrInitMailFirebaseApp();
   if (!app) {
-    return { app: null, analytics: null, performance: null };
+    return { app: null, analytics: null, performance: null, crashlytics: null };
   }
+
+  const crashlytics = getOrInitMailCrashlytics(app);
 
   if (!mailPerformance) {
     try {
@@ -91,46 +118,11 @@ export async function initMailFirebaseTelemetry(): Promise<{
     }
   }
 
-  if (!crashListenersAttached) {
-    crashListenersAttached = true;
-
-    window.addEventListener('error', (event) => {
-      const err =
-        event.error instanceof Error
-          ? event.error
-          : new Error(event.message || 'Unhandled window error');
-      reportMailCrashException(err, {
-        fatal: false,
-        component: 'window.onerror',
-        extra: {
-          filename: event.filename,
-          lineno: event.lineno,
-          colno: event.colno,
-        },
-      });
-    });
-
-    window.addEventListener('unhandledrejection', (event) => {
-      const reason = event.reason;
-      const err =
-        reason instanceof Error
-          ? reason
-          : new Error(
-              typeof reason === 'string'
-                ? reason
-                : JSON.stringify(reason || 'Unhandled promise rejection')
-            );
-      reportMailCrashException(err, {
-        fatal: false,
-        component: 'window.onunhandledrejection',
-      });
-    });
-  }
-
   return {
     app,
     analytics: mailAnalytics,
     performance: mailPerformance,
+    crashlytics,
   };
 }
 
@@ -178,6 +170,25 @@ export function reportMailCrashException(
     `${errObj.name || 'Error'}: ${errObj.message || 'Unknown'}`.slice(0, 150);
   const fatal = Boolean(meta.fatal);
 
+  const crashlytics = getOrInitMailCrashlytics();
+  if (crashlytics) {
+    try {
+      const attrs: Record<string, string | number | boolean> = {
+        app: 'mail.revlet.me',
+        fatal,
+        component: meta.component || 'webmail',
+        pathname: window.location.pathname,
+      };
+      const digest =
+        meta.digest || (errObj as Error & { digest?: string }).digest;
+      if (digest) attrs.digest = String(digest).slice(0, 120);
+      if (meta.orgId) attrs.orgId = String(meta.orgId).slice(0, 128);
+      recordError(crashlytics, errObj, attrs);
+    } catch {
+      // Non-fatal
+    }
+  }
+
   if (mailAnalytics) {
     try {
       logEvent(mailAnalytics, 'exception', {
@@ -188,43 +199,6 @@ export function reportMailCrashException(
     } catch {
       // Non-fatal
     }
-  }
-
-  const payload = {
-    app: 'mail.revlet.me',
-    appId: mailFirebaseConfig.appId,
-    projectId: mailFirebaseConfig.projectId,
-    name: errObj.name || 'Error',
-    message: (errObj.message || 'Unknown error').slice(0, 2000),
-    stack: (errObj.stack || '').slice(0, 8000),
-    digest:
-      meta.digest || (errObj as Error & { digest?: string }).digest || null,
-    fatal,
-    component: meta.component || 'webmail',
-    url: window.location.href,
-    pathname: window.location.pathname,
-    userAgent: navigator.userAgent,
-    userEmail: meta.userEmail || null,
-    orgId: meta.orgId || null,
-    extra: meta.extra || null,
-    timestamp: new Date().toISOString(),
-  };
-
-  try {
-    const body = JSON.stringify(payload);
-    if (typeof navigator.sendBeacon === 'function') {
-      const blob = new Blob([body], { type: 'application/json' });
-      navigator.sendBeacon('/api/telemetry/crash', blob);
-    } else {
-      void fetch('/api/telemetry/crash', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        keepalive: true,
-      }).catch(() => {});
-    }
-  } catch {
-    // Never throw from crash reporter
   }
 }
 
