@@ -3,7 +3,7 @@
 import { buildOutboundMessageBody } from '@/lib/outbound-message-body';
 import { escapeHtmlText, sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
-import { readMailPageCursor, normalizeMailPageSize } from '@/lib/mail-pagination';
+import { DEFAULT_MAIL_PAGE_SIZE, readMailPageCursor, normalizeMailPageSize } from '@/lib/mail-pagination';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 import { toast } from '@/hooks/use-toast';
 import {
@@ -317,7 +317,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [hasMoreEmails, setHasMoreEmails] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [userSettings, setUserSettings] = useState<UserMailSettings>({
-    pageSize: 50,
+    pageSize: DEFAULT_MAIL_PAGE_SIZE,
     undoSendSeconds: 5,
     defaultReplyMode: 'reply',
     keyboardShortcuts: true,
@@ -487,7 +487,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         setIsEmailsLoading(false);
         return;
       }
-      if (folderChanged || cachedPage?.collapseThreads !== collapseThreads) {
+      if (folderChanged || cachedPage?.collapseThreads !== collapseThreads || cachedPage?.pageSize !== pageSize) {
         setEmailTotal(0);
         setHasMoreEmails(false);
       }
@@ -837,7 +837,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       setEmailTotal(total);
       setHasMoreEmails(hasMore);
       if (data.folderCounts && typeof data.folderCounts === 'object') setServerFolderCounts(data.folderCounts);
-      return data.emails.length > 0;
+      return nextPosition > cursor.nextPosition || data.emails.length > 0;
     } catch {
       if (isCurrent()) setMailSyncError('Could not load the next page. Try again.');
       return false;
@@ -893,9 +893,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const { nextPosition, hasMore } = readMailPageCursor(data, position);
       searchCursorRef.current = { query: clean, nextPosition, hasMore };
       setSearchPage({ query: clean, hasMore });
-      return data.emails.length > 0;
+      return nextPosition > position || data.emails.length > 0;
     } catch {
-      if (isCurrent()) setMailSyncError('Could not load search results. Try again.');
+      if (isCurrent()) setMailSyncError(append ? 'Could not load the next page. Try again.' : 'Could not load search results. Try again.');
       return false;
     }
   }, []);
@@ -906,6 +906,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const next: UserMailSettings = {
         ...prev,
         ...updates,
+        pageSize: normalizeMailPageSize(updates.pageSize ?? prev.pageSize),
         trustedSenders: Array.isArray(updates.trustedSenders)
           ? Array.from(
               new Set(
@@ -936,7 +937,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               JSON.stringify(next)
             );
           }
-          localStorage.setItem('revlet_setting_pagesize', String(next.pageSize || 50));
+          localStorage.setItem('revlet_setting_pagesize', String(next.pageSize));
           localStorage.setItem('revlet_setting_undosend', String(next.undoSendSeconds ?? 5));
           localStorage.setItem('revlet_setting_default_reply', next.defaultReplyMode || 'reply');
           localStorage.setItem('revlet_setting_shortcuts', String(next.keyboardShortcuts !== false));
@@ -1218,6 +1219,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           const mergedCached = {
             ...userSettingsRef.current,
             ...parsed,
+            pageSize: normalizeMailPageSize(parsed.pageSize),
             trustedSenders: mergedTrusted,
           };
           userSettingsRef.current = mergedCached;
@@ -1264,6 +1266,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
           const nextSettings: UserMailSettings = {
             ...baseSettings,
+            pageSize: normalizeMailPageSize(baseSettings.pageSize),
             trustedSenders: mergedTrusted,
             desktopNotifications:
               Boolean(baseSettings.desktopNotifications) ||
@@ -1278,7 +1281,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             localStorage.setItem(settingsStorageKey, JSON.stringify(nextSettings));
             localStorage.setItem(trustedStorageKey, JSON.stringify(mergedTrusted));
             localStorage.setItem('revlet_trusted_senders', JSON.stringify(mergedTrusted));
-            localStorage.setItem('revlet_setting_pagesize', String(nextSettings.pageSize || 50));
+            localStorage.setItem('revlet_setting_pagesize', String(nextSettings.pageSize));
             localStorage.setItem('revlet_setting_undosend', String(nextSettings.undoSendSeconds ?? 5));
             localStorage.setItem('revlet_setting_default_reply', nextSettings.defaultReplyMode || 'reply');
             localStorage.setItem('revlet_setting_shortcuts', String(nextSettings.keyboardShortcuts !== false));
