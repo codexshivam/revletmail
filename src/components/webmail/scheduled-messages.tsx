@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Clock, RefreshCw } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
@@ -28,6 +28,9 @@ function localDateTime(iso: string) {
 export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
   const [items, setItems] = useState<ScheduledItem[] | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [now, setNow] = useState(0);
+  const refreshId = useRef(0);
   const [dialog, setDialog] = useState<{ item: ScheduledItem; mode: 'time' | 'cancel' } | null>(null);
   const [time, setTime] = useState('');
   const [error, setError] = useState('');
@@ -35,15 +38,21 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
   const { toast } = useToast();
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const id = ++refreshId.current;
+    setNow(Date.now());
+    setRefreshing(true);
+    const current = () => id === refreshId.current && !signal?.aborted;
     try {
       const res = await fetch('/api/mail/scheduled', { cache: 'no-store', signal });
       const data = await res.json();
       if (!res.ok || !data.ok || !Array.isArray(data.scheduled)) throw new Error();
-      if (signal?.aborted) return;
+      if (!current()) return;
       setItems(data.scheduled);
       setLoadError(false);
     } catch {
-      if (!signal?.aborted) setLoadError(true);
+      if (current()) setLoadError(true);
+    } finally {
+      if (current()) setRefreshing(false);
     }
   }, []);
 
@@ -56,6 +65,7 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
     document.addEventListener('visibilitychange', update);
     return () => {
       controller.abort();
+      refreshId.current++;
       window.clearInterval(timer);
       window.removeEventListener('revlet-scheduled-changed', update);
       document.removeEventListener('visibilitychange', update);
@@ -105,8 +115,8 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
       <div className="mx-auto w-full max-w-3xl px-4 pb-6 sm:px-6">
         <div className="flex items-center justify-between gap-3 border-b border-zinc-200 py-2 sm:py-3">
           <h1 id="scheduled-heading" className="text-xl font-semibold tracking-tight text-zinc-950">Scheduled</h1>
-          <button type="button" aria-label="Refresh scheduled messages" className={`${button} grid size-11 place-items-center px-0`} onClick={() => void refresh()}>
-            <RefreshCw size={17} aria-hidden="true" />
+          <button type="button" aria-label="Refresh scheduled messages" data-mail-pop disabled={refreshing} className={`${button} grid size-11 place-items-center px-0`} onClick={() => void refresh()}>
+            <RefreshCw size={17} aria-hidden="true" className={refreshing ? 'motion-safe:animate-spin' : undefined} />
           </button>
         </div>
         {loadError && (
@@ -118,7 +128,7 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
         {!loadError && items === null && <p role="status" className="py-6 text-sm text-zinc-600">Loading scheduled messages…</p>}
         {!loadError && items?.length === 0 && (
           <div className="flex flex-col items-center px-3 py-16 text-center">
-            <Clock size={24} aria-hidden="true" className="mb-3 text-zinc-500" />
+            <Clock size={24} aria-hidden="true" className="mail-envelope mb-3 text-zinc-500" />
             <h2 className="text-base font-semibold">No scheduled messages</h2>
             <p className="mt-1 text-sm text-zinc-600">Choose when to send while writing a message.</p>
             <button type="button" className={`${button} mt-5`} onClick={onCompose}>Write a message</button>
@@ -127,6 +137,11 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
         <ul className="divide-y divide-zinc-200">
           {items?.map((item) => {
             const recipients = [...(item.to || []), ...(item.cc || []), ...(item.bcc || [])];
+            const sendTime = Date.parse(item.sendAt);
+            const minutes = Math.ceil((sendTime - now) / 60_000);
+            const timeLeft = item.status === 'scheduled' && now && Number.isFinite(sendTime)
+              ? minutes <= 0 ? 'Waiting to send' : minutes <= 60 ? `In ${minutes} min` : null
+              : null;
             return (
               <li key={item.id} className="flex min-w-0 flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
@@ -137,14 +152,20 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
                   <p className="mt-1 text-sm text-zinc-600">
                     {item.status === 'failed'
                       ? item.canRetry ? 'Could not send' : 'Send status unknown. Check Sent.'
-                      : item.status === 'dispatching' ? 'Sending…' : <time dateTime={item.sendAt}>{dateFormat.format(new Date(item.sendAt))}</time>}
+                      : item.status === 'dispatching' ? <span key="sending" className="mail-count inline-block">Sending…</span>
+                        : Number.isFinite(sendTime) ? (
+                          <>
+                            <time dateTime={item.sendAt}>{dateFormat.format(sendTime)}</time>
+                            {timeLeft && <span key={timeLeft} className="mail-count ml-2 inline-block rounded bg-zinc-100 px-1.5 text-xs text-zinc-700">{timeLeft}</span>}
+                          </>
+                        ) : 'Send time unavailable'}
                   </p>
                 </div>
                 {item.status !== 'dispatching' && (
                   <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                     {item.canRetry && <button type="button" className={button} onClick={() => {
                       setError('');
-                      setTime(localDateTime(new Date(Math.max(Date.now() + 60_000, Date.parse(item.sendAt))).toISOString()));
+                      setTime(localDateTime(new Date(Math.max(Date.now() + 60_000, sendTime || 0)).toISOString()));
                       setDialog({ item, mode: 'time' });
                     }}>{item.status === 'failed' ? 'Try again' : 'Change time'}</button>}
                     <button type="button" className={button} onClick={() => { setError(''); setDialog({ item, mode: 'cancel' }); }}>
