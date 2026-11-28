@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useRevletMail } from '@/context/revlet-mail-context';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,
@@ -21,16 +22,19 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { sanitizeUserError } from '@/lib/sanitize-error';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
   X,
   Minimize2,
+  MoreVertical,
   Maximize2,
   Send,
   Paperclip,
@@ -113,14 +117,14 @@ export function FloatingComposeModal() {
   const uploadsInFlightRef = useRef(0);
   const uploadControllersRef = useRef(new Map<string, AbortController>());
   const reduceFilesRef = useRef(false);
-  const [showFormattingBar, setShowFormattingBar] = useState(true);
+  const [showFormattingBar, setShowFormattingBar] = useState(false);
   const [activeFormats, setActiveFormats] = useState<Record<string, boolean>>({});
   const [showLinkPopover, setShowLinkPopover] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('');
   const savedRangeRef = useRef<Range | null>(null);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
-  const [scheduleDateInput, setScheduleDateInput] = useState('');
-  const [scheduleTimeInput, setScheduleTimeInput] = useState('09:00');
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [sendTime, setSendTime] = useState('');
   const [scheduleError, setScheduleError] = useState('');
   const editorRef = useRef<HTMLDivElement | null>(null);
   const subjectInputRef = useRef<HTMLInputElement>(null);
@@ -665,7 +669,7 @@ export function FloatingComposeModal() {
       if (saved === false) {
         toast({
           title: 'Could not save draft',
-          description: 'Your unsaved edits were kept open. Please retry saving before closing.',
+          description: 'Your message is still open.',
           variant: 'destructive',
         });
         return;
@@ -676,6 +680,16 @@ export function FloatingComposeModal() {
     setBccInput('');
     setShowDirectorySuggestions(null);
     closeCompose();
+  };
+
+  const requestDiscard = () => {
+    const draft = latestDraftRef.current;
+    if (draft.draftId || draft.subject.trim() || draft.bodyText.trim() || draft.to.length || draft.cc.length
+      || draft.bcc.length || draft.attachments.length || recipientInput.trim() || ccInput.trim() || bccInput.trim()) {
+      setConfirmDiscard(true);
+    } else {
+      void handleDiscardDraft();
+    }
   };
 
   const handleDiscardDraft = async () => {
@@ -691,7 +705,7 @@ export function FloatingComposeModal() {
       if (!res?.ok) {
         toast({
           title: 'Could not discard draft',
-          description: 'Draft deletion failed. Your message was kept open so nothing is lost.',
+          description: 'Your message is still open.',
           variant: 'destructive',
         });
         return;
@@ -774,8 +788,7 @@ export function FloatingComposeModal() {
       });
     }
     toast({
-      title: 'Snippet inserted',
-      description: 'Template applied with formatting.',
+      title: 'Saved text inserted',
     });
   };
 
@@ -822,7 +835,7 @@ export function FloatingComposeModal() {
       return true;
     } catch (error) {
       if (generation !== uploadGenerationRef.current || controller.signal.aborted) return false;
-      const message = error instanceof Error ? error.message : 'Upload failed. Please retry.';
+      const message = sanitizeUserError(error, 'Could not attach file. Try again.');
       setPendingUploads((prev) => prev.map((u) => u.id === uploadId ? { ...u, status: 'failed', error: message } : u));
       return false;
     } finally {
@@ -842,8 +855,7 @@ export function FloatingComposeModal() {
     }
     if (successCount > 0) {
       toast({
-        title: 'Files attached',
-        description: `Uploaded ${successCount} attachment(s).`,
+        title: successCount === 1 ? 'File attached' : `${successCount} files attached`,
       });
     }
   };
@@ -945,12 +957,12 @@ export function FloatingComposeModal() {
     }
   };
 
-  const ensureAttachmentsReady = (actionLabel: 'sending' | 'scheduling'): boolean => {
+  const ensureAttachmentsReady = (): boolean => {
     const hasUploading = uploadsInFlightRef.current > 0 || pendingUploads.some((u) => u.status === 'uploading');
     if (hasUploading) {
       toast({
         title: 'Uploads in progress',
-        description: `Wait for all attachments to finish uploading before ${actionLabel}.`,
+        description: 'Wait for your files to finish.',
         variant: 'destructive',
       });
       return false;
@@ -958,8 +970,8 @@ export function FloatingComposeModal() {
     const failedCount = pendingUploads.filter((u) => u.status === 'failed').length;
     if (failedCount > 0) {
       toast({
-        title: 'Failed attachments need attention',
-        description: `Retry or remove ${failedCount} failed attachment(s) before ${actionLabel}.`,
+        title: 'Some files could not be attached',
+        description: 'Retry or remove those files.',
         variant: 'destructive',
       });
       return false;
@@ -1010,7 +1022,7 @@ export function FloatingComposeModal() {
       setRecipientErrors({ to: 'Add at least one recipient in To, Cc, or Bcc.' });
       toast({
         title: 'Recipient required',
-        description: 'Please add at least one valid recipient in To, Cc, or Bcc.',
+        description: 'Enter an email address.',
         variant: 'destructive',
       });
       toInputRef.current?.focus();
@@ -1035,7 +1047,7 @@ export function FloatingComposeModal() {
 
   const handleScheduleSend = async (presetLabel: string, scheduleDate: Date, confirmed = false) => {
     if (isSubmittingRef.current) return;
-    if (!ensureAttachmentsReady('scheduling')) return;
+    if (!ensureAttachmentsReady()) return;
 
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'schedule', label: presetLabel, date: scheduleDate }, confirmed)) return;
@@ -1054,6 +1066,10 @@ export function FloatingComposeModal() {
     isSubmittingRef.current = true;
     setIsSending(true);
     try {
+      if (!await triggerSaveDraft() || !latestDraftRef.current.draftId) {
+        toast({ title: 'Could not save draft', variant: 'destructive' });
+        return;
+      }
       const res = await fetch('/api/mail/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1081,23 +1097,24 @@ export function FloatingComposeModal() {
           sendAt: scheduleDate.toISOString(),
           timeZone,
           submissionId: submissionIdRef.current,
-          draftId: composeState.draftId || latestDraftRef.current.draftId || null,
+          draftId: latestDraftRef.current.draftId,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         toast({
-          title: 'Failed to schedule email',
-          description: data.error || 'Could not queue scheduled message.',
+          title: 'Could not schedule send',
+          description: res.status === 400 ? 'Check the recipients and send time.' : 'Try again.',
           variant: 'destructive',
         });
         return;
       }
 
       toast({
-        title: 'Scheduled Send confirmed',
-        description: `Queued for ${presetLabel} (${scheduleDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${timeZone}).`,
+        title: 'Send scheduled',
+        description: scheduleDate.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
       });
+      window.dispatchEvent(new Event('revlet-scheduled-changed'));
 
       submissionIdRef.current = null;
       setRecipientInput('');
@@ -1109,8 +1126,8 @@ export function FloatingComposeModal() {
       closeCompose();
     } catch {
       toast({
-        title: 'Network error',
-        description: 'Could not reach scheduled send queue.',
+        title: 'Could not schedule send',
+        description: 'Try again.',
         variant: 'destructive',
       });
     } finally {
@@ -1141,7 +1158,7 @@ export function FloatingComposeModal() {
 
   const handleSend = async (confirmed = false) => {
     if (isSubmittingRef.current) return;
-    if (!ensureAttachmentsReady('sending')) return;
+    if (!ensureAttachmentsReady()) return;
 
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'send' }, confirmed)) return;
@@ -1248,7 +1265,7 @@ export function FloatingComposeModal() {
           restoreStashedCompose();
           toast({
             title: 'Message could not be sent',
-            description: result.smtpMessage,
+            description: result.smtpMessage?.includes('awaiting confirmation') ? 'Check Sent before trying again.' : 'Your message is still open.',
             variant: 'destructive',
           });
         } else {
@@ -1257,23 +1274,20 @@ export function FloatingComposeModal() {
           if (stashedDraftId && resolvedInFlightDraftId && stashedDraftId !== resolvedInFlightDraftId) {
             void discardDraft(stashedDraftId).catch(() => {});
           }
-          const allRcpts = [...finalTo, ...finalCc, ...finalBcc];
           if (result.deliveryState === 'partial') {
             const failedList = (result.failedRecipients || []).map((f) => f.email).join(', ');
             toast({
-              title: 'Some recipients were rejected',
-              description: `Saved to Sent. Delivery failed for: ${failedList || 'some recipients'}.`,
+              title: 'Some recipients did not get this message',
+              description: failedList || 'See Sent for details.',
               variant: 'destructive',
             });
           } else if (result.deliveryState === 'queued') {
             toast({
-              title: 'Message queued',
-              description: `Queued for delivery to ${allRcpts.join(', ')}`,
+              title: 'Sending message…',
             });
           } else {
             toast({
               title: 'Message sent',
-              description: `Delivered to ${allRcpts.join(', ')}`,
             });
           }
         }
@@ -1322,8 +1336,7 @@ export function FloatingComposeModal() {
             clearTimeout(timer);
             restoreStashedCompose();
             toast({
-              title: 'Sending undone',
-              description: 'Message draft restored to compose editor.',
+              title: 'Send cancelled',
             });
           }}
         >
@@ -1349,24 +1362,26 @@ export function FloatingComposeModal() {
   return (
     <div
       onKeyDown={handleKeyDown}
+      aria-label={composeState.replyInReplyTo?.length ? 'Reply' : 'New message'}
+      role="region"
       style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
       className={cn(
-        'fixed z-50 bg-white transition-all duration-200 flex flex-col overflow-hidden',
+        'fixed z-50 flex flex-col overflow-hidden bg-white',
         // Mobile screen: full screen with safe-area padding
         'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
         // Desktop / tablet: bottom-right floating
-        'sm:inset-auto sm:bottom-0 sm:right-6 sm:border sm:border-zinc-200 sm:rounded-t-xl sm:shadow-2xl',
+        'sm:inset-auto sm:bottom-4 sm:right-6 sm:rounded-2xl sm:border sm:border-zinc-200 sm:shadow-xl',
         isMinimized
           ? 'sm:w-80 sm:h-12'
           : isExpanded
-          ? 'sm:w-[94vw] sm:max-w-4xl sm:h-[82vh]'
-          : 'sm:w-[560px] sm:h-[520px]'
+          ? 'sm:w-[94vw] sm:max-w-4xl sm:h-[min(82dvh,56rem)]'
+          : 'sm:w-[min(38rem,calc(100vw-3rem))] sm:h-[min(37rem,calc(100dvh-3rem))]'
       )}
     >
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="h-12 sm:h-11 bg-zinc-900 text-white px-3 sm:px-4 flex items-center justify-between shrink-0 cursor-pointer select-none"
+        className="flex min-h-14 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 text-zinc-950 sm:min-h-12 sm:bg-zinc-950 sm:text-white"
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1375,22 +1390,17 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               handleCloseModal();
             }}
-            className="sm:hidden min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-zinc-400 hover:text-white rounded"
+            className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100 sm:hidden"
             title="Close"
             aria-label="Close composer"
           >
             <X className="w-5 h-5" />
           </button>
-          <span className="truncate text-sm font-semibold">
+          <span className="min-w-0 truncate text-lg font-semibold tracking-tight sm:text-sm sm:tracking-normal">
             {isMinimized && composeState.subject.trim()
               ? composeState.subject
-              : composeState.replyInReplyTo?.length ? 'Reply' : 'Compose'}
+              : composeState.replyInReplyTo?.length ? 'Reply' : 'New message'}
           </span>
-          {!selectedIdentity.isPrimary && (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 hidden sm:inline">
-              Alias
-            </span>
-          )}
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -1433,24 +1443,9 @@ export function FloatingComposeModal() {
 
       {!isMinimized && (
         <>
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {/* Smart Reply-From Alias Banner */}
-          {composeState.autoMatchedAlias && (
-            <div className="bg-zinc-100/90 border-b border-zinc-200/80 px-4 py-1.5 flex items-center justify-between gap-2 text-xs text-zinc-700">
-              <div className="flex items-center gap-2 min-w-0">
-                <AtSign className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                <span className="truncate">
-                  Sending from alias{' '}
-                  <code className="font-mono font-medium text-zinc-900">
-                    {composeState.autoMatchedAlias}
-                  </code>
-                </span>
-              </div>
-            </div>
-          )}
-
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
           {/* From: Sender Switcher Row */}
-          <div className="px-4 py-2 border-b border-zinc-200 bg-zinc-50/60 flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-3 border-b border-zinc-200 px-4 py-1.5 sm:px-5">
             <span className="text-xs font-medium text-zinc-500 w-12 shrink-0">
               From
             </span>
@@ -1461,7 +1456,7 @@ export function FloatingComposeModal() {
                   updateComposeState({ fromIdentityId: val, autoMatchedAlias: null })
                 }
               >
-                <SelectTrigger className="h-8 w-full text-xs bg-white border-zinc-200 font-medium text-zinc-900 shadow-2xs overflow-hidden [&>span]:min-w-0 [&>span]:flex-1 [&>span]:overflow-hidden">
+                <SelectTrigger aria-label="Send from" className="min-h-11 w-full overflow-hidden border-none bg-white px-0 text-sm font-medium text-zinc-900 shadow-none sm:min-h-9 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:overflow-hidden">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1472,10 +1467,10 @@ export function FloatingComposeModal() {
                       className="text-xs group cursor-pointer focus:bg-zinc-950 focus:text-white data-[highlighted]:bg-zinc-950 data-[highlighted]:text-white"
                     >
                       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-                        <span className="font-medium text-zinc-900 whitespace-nowrap shrink-0 group-data-[highlighted]:!text-white group-focus:!text-white">
+                        <span className="min-w-0 truncate font-medium text-zinc-900 group-data-[highlighted]:!text-white group-focus:!text-white">
                           {idItem.name}
                         </span>
-                        <span className="font-mono text-zinc-500 truncate min-w-0 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
+                        <span className="min-w-0 truncate text-zinc-600 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
                           &lt;{idItem.email}&gt;
                         </span>
                         {idItem.isPrimary && (
@@ -1737,7 +1732,7 @@ export function FloatingComposeModal() {
                               setShowCc(true);
                               setTimeout(() => ccInputRef.current?.focus(), 0);
                             }}
-                            className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-1.5 py-0.5 rounded hover:bg-zinc-100 transition-colors"
+                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 transition-colors sm:min-h-8"
                           >
                             Cc
                           </button>
@@ -1749,7 +1744,7 @@ export function FloatingComposeModal() {
                               setShowBcc(true);
                               setTimeout(() => bccInputRef.current?.focus(), 0);
                             }}
-                            className="text-[11px] font-medium text-zinc-500 hover:text-zinc-900 px-1.5 py-0.5 rounded hover:bg-zinc-100 transition-colors"
+                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 transition-colors sm:min-h-8"
                           >
                             Bcc
                           </button>
@@ -1777,12 +1772,10 @@ export function FloatingComposeModal() {
                             key={`${item.kind}-${item.email}`}
                             type="button"
                             onMouseEnter={() => setActiveSuggestionIdx(idx)}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              addChipsToField(cfg.field, item.email);
-                            }}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => addChipsToField(cfg.field, item.email)}
                             className={cn(
-                              'w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer',
+                              'flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors sm:min-h-9',
                               isHighlighted
                                 ? 'bg-zinc-950 text-white'
                                 : 'hover:bg-zinc-100 text-zinc-900'
@@ -1825,7 +1818,7 @@ export function FloatingComposeModal() {
                             </div>
                             <span
                               className={cn(
-                                'font-mono text-[11px] shrink-0',
+                                'min-w-0 max-w-[52%] truncate text-xs',
                                 isHighlighted ? 'text-white/80' : 'text-zinc-500'
                               )}
                             >
@@ -1840,7 +1833,7 @@ export function FloatingComposeModal() {
               );
             })}
 
-          <div className="shrink-0 border-b border-zinc-200 px-4 py-3">
+          <div className="shrink-0 border-b border-zinc-200 px-4 py-3 sm:px-5">
             <div className="mb-1.5 flex items-center justify-between gap-3">
               <label htmlFor={subjectId} className="text-xs font-semibold text-zinc-800">
                 Subject
@@ -1857,7 +1850,7 @@ export function FloatingComposeModal() {
               </div>
             </div>
             <div className={cn(
-              'flex min-h-11 items-center rounded-lg border bg-zinc-50 focus-within:bg-white focus-within:ring-1',
+              'flex min-h-11 items-center rounded-lg border bg-white focus-within:ring-1',
               subjectError
                 ? 'border-red-500 focus-within:ring-red-500'
                 : 'border-zinc-200 focus-within:border-zinc-700 focus-within:ring-zinc-700'
@@ -1884,7 +1877,7 @@ export function FloatingComposeModal() {
                   }
                 }}
                 placeholder="Add a subject"
-                className="min-w-0 flex-1 bg-transparent px-3 py-2 text-base font-medium text-zinc-950 outline-none placeholder:font-normal placeholder:text-zinc-500 sm:text-sm"
+                className="min-w-0 flex-1 bg-transparent px-3 py-2 text-base font-medium text-zinc-950 outline-none placeholder:font-normal placeholder:text-zinc-500"
               />
               {showSubjectCount && (
                 <span id={`${subjectId}-count`} className="shrink-0 pl-1.5 text-xs tabular-nums text-zinc-600">
@@ -1933,8 +1926,8 @@ export function FloatingComposeModal() {
           >
             {isDragging && (
               <div className="absolute inset-0 bg-zinc-100/85 flex flex-col items-center justify-center pointer-events-none z-10 text-zinc-900">
-                <UploadCloud className="w-8 h-8 mb-2 animate-bounce" />
-                <span className="font-semibold text-xs">Drop files to attach to email</span>
+                <UploadCloud className="mb-2 size-7" />
+                <span className="font-semibold text-xs">Drop files to attach them</span>
               </div>
             )}
 
@@ -1945,7 +1938,7 @@ export function FloatingComposeModal() {
               role="textbox"
               aria-multiline="true"
               aria-label="Message body"
-              data-placeholder="Write your message... (Press Cmd/Ctrl + Enter to send)"
+              data-placeholder="Write your message"
               onKeyUp={syncActiveFormats}
               onMouseUp={syncActiveFormats}
               onKeyDown={(e) => {
@@ -1983,12 +1976,12 @@ export function FloatingComposeModal() {
                   else void handleFileUpload(files.files);
                 }
               }}
-              className="flex-1 min-h-[180px] bg-white outline-none text-base sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+              className="flex-1 min-h-[150px] bg-white outline-none text-base text-zinc-800 leading-relaxed [overflow-wrap:anywhere] empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
             />
             {isUploadingAttachment && (
               <div className="flex items-center gap-1.5 text-xs text-zinc-900 pt-1">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Uploading attachment to Stalwart...</span>
+                <span>Uploading attachment…</span>
               </div>
             )}
 
@@ -1998,10 +1991,10 @@ export function FloatingComposeModal() {
                 <button
                   type="button"
                   onClick={() => setShowQuotedText(!showQuotedText)}
-                  className="w-7 h-4 rounded bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center text-[10px] font-bold leading-none tracking-widest transition-colors border border-zinc-300 shadow-2xs cursor-pointer"
-                  title={showQuotedText ? 'Hide trimmed content' : 'Show trimmed content'}
+                  className="min-h-11 rounded-lg bg-zinc-100 px-3 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-200 sm:min-h-8"
+                  aria-expanded={showQuotedText}
                 >
-                  •••
+                  {showQuotedText ? 'Hide earlier message' : 'Show earlier message'}
                 </button>
                 {showQuotedText && (
                   <div className="mt-2.5 pl-3 border-l-2 border-zinc-300 text-xs text-zinc-500 whitespace-pre-wrap font-sans leading-relaxed">
@@ -2105,6 +2098,14 @@ export function FloatingComposeModal() {
 
           </div>
 
+                <input
+                  type="file"
+                  ref={inlineImageInputRef}
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  className="hidden"
+                  onChange={(e) => handleInsertInlineImage(e.target.files)}
+                />
+
           {/* Docked Gmail-Style Formatting Toolbar & Inline Link Popover */}
           {showFormattingBar && (
             <div className="px-4 py-1.5 border-t border-zinc-100 bg-white flex flex-col gap-1.5 shrink-0">
@@ -2126,7 +2127,7 @@ export function FloatingComposeModal() {
                     }}
                     placeholder="https://example.com"
                     autoFocus
-                    className="flex-1 bg-white border border-zinc-200 rounded px-2 py-1 text-xs text-zinc-900 focus:outline-none focus:border-zinc-900"
+                    className="min-w-0 flex-1 bg-white border border-zinc-200 rounded px-2 py-1 text-xs text-zinc-900 focus:outline-none focus:border-zinc-900"
                   />
                   <Button type="button" size="sm" onClick={applyInlineLink} className="h-7 px-2.5 text-xs bg-zinc-950 text-white hover:bg-zinc-800">
                     Apply
@@ -2136,59 +2137,53 @@ export function FloatingComposeModal() {
                   </Button>
                 </div>
               )}
-              <div className="flex items-center gap-0.5 flex-wrap">
-                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.bold ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
+              <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain">
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.bold ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
                   <Bold className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.italic ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.italic ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
                   <Italic className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.underline ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.underline ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
                   <Underline className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.strikeThrough ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.strikeThrough ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
                   <Strikethrough className="w-3.5 h-3.5" />
                 </Button>
                 <div className="w-px h-4 bg-zinc-200 mx-1" />
-                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.insertUnorderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertUnorderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
                   <List className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('h-7 w-7 p-0', activeFormats.insertOrderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertOrderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
                   <ListOrdered className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
                   <Quote className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
                   <Link2 className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
                   <ImagePlus className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="h-7 w-7 p-0 text-zinc-600 hover:text-zinc-900" title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
                   <RemoveFormatting className="w-3.5 h-3.5" />
                 </Button>
-                <input
-                  type="file"
-                  ref={inlineImageInputRef}
-                  accept="image/png,image/jpeg,image/gif,image/webp"
-                  className="hidden"
-                  onChange={(e) => handleInsertInlineImage(e.target.files)}
-                />
+
               </div>
             </div>
           )}
 
           {/* Bottom Action Footer */}
-          <div className="px-4 py-2.5 border-t border-zinc-200 bg-zinc-50 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex shrink-0 items-center justify-between gap-1 border-t border-zinc-200 bg-white px-3 py-2 sm:gap-2 sm:px-5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
               {/* Split Send Button with Scheduled Send */}
               <div className="inline-flex items-center rounded-lg shadow-xs overflow-hidden border border-zinc-950 bg-zinc-950">
                 <Button
                   type="button"
                   disabled={deliveryDisabled}
                   onClick={() => void handleSend()}
-                  className="h-11 sm:h-9 px-4 sm:px-3.5 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
+                  className="h-11 px-3 sm:px-4 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>
@@ -2206,15 +2201,15 @@ export function FloatingComposeModal() {
                       type="button"
                       disabled={deliveryDisabled}
                       aria-label="Schedule send"
-                      className="h-11 min-w-11 sm:h-9 sm:min-w-8 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
+                      className="h-11 min-w-10 sm:min-w-9 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
                       title="More sending options"
                     >
                       <ChevronDown className="w-3.5 h-3.5" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className="w-56 text-xs">
-                    <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-                      Scheduled Delivery
+                    <div className="px-2 py-1 text-xs font-medium text-zinc-600">
+                      Send later
                     </div>
                     <DropdownMenuItem
                       onClick={() => {
@@ -2257,18 +2252,15 @@ export function FloatingComposeModal() {
                       onClick={() => {
                         const tomorrow = new Date();
                         tomorrow.setDate(tomorrow.getDate() + 1);
-                        const yyyy = tomorrow.getFullYear();
-                        const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-                        const dd = String(tomorrow.getDate()).padStart(2, '0');
-                        setScheduleDateInput(`${yyyy}-${mm}-${dd}`);
-                        setScheduleTimeInput('09:00');
+                        tomorrow.setHours(9, 0, 0, 0);
+                        setSendTime(new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
                         setScheduleError('');
                         setShowScheduleModal(true);
                       }}
                       className="cursor-pointer font-medium text-zinc-900"
                     >
                       <Calendar className="w-3.5 h-3.5 mr-2 text-zinc-900" />
-                      <span>Pick date &amp; time...</span>
+                      <span>Choose date and time</span>
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -2281,7 +2273,7 @@ export function FloatingComposeModal() {
                 size="sm"
                 onClick={() => setShowFormattingBar((v) => !v)}
                 className={cn(
-                  'h-8 w-8 p-0 rounded-md transition-colors',
+                  'size-11 shrink-0 rounded-lg p-0 transition-colors sm:size-9',
                   showFormattingBar
                     ? 'bg-zinc-200/80 text-zinc-950'
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
@@ -2300,21 +2292,21 @@ export function FloatingComposeModal() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 px-2.5 text-xs border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 gap-1"
-                    aria-label="Insert snippet"
-                    title="Insert snippet"
+                    className="hidden min-h-11 gap-1 border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-100 sm:inline-flex"
+                    aria-label="Insert saved text"
+                    title="Insert saved text"
                   >
                     <FileText className="w-3.5 h-3.5 text-slate-600" />
-                    <span className="hidden sm:inline">Snippets</span>
+                    <span>Saved text</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-64 text-xs">
                   <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
-                    <span>Your Saved Snippets</span>
+                    <span>Saved text</span>
                   </div>
                   {userSnippets.length === 0 ? (
                     <div className="px-3 py-2 text-zinc-400 text-xs italic">
-                      No saved snippets yet.
+                      No saved text yet
                     </div>
                   ) : (
                     userSnippets.map((tmpl) => (
@@ -2340,16 +2332,16 @@ export function FloatingComposeModal() {
                     className="cursor-pointer text-zinc-900 hover:text-zinc-700 font-medium"
                   >
                     <Settings className="w-3.5 h-3.5 mr-2 text-zinc-900" />
-                    <span>Manage Snippets in Settings</span>
+                    <span>Manage saved text</span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" aria-label="Attach files" className="gap-1.5">
+                  <Button type="button" variant="outline" size="sm" aria-label="Attach files" className="size-11 shrink-0 gap-1.5 border-none p-0 shadow-none sm:w-auto sm:px-3">
                     <Paperclip aria-hidden="true" className="size-4" />
-                    <span>Attach</span>
+                    <span className="hidden sm:inline">Attach</span>
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
@@ -2360,7 +2352,7 @@ export function FloatingComposeModal() {
                   <DropdownMenuItem onSelect={() => {
                     reduceFilesRef.current = true;
                     fileInputRef.current?.click();
-                  }}>Reduce image size before attaching</DropdownMenuItem>
+                  }}>Attach smaller images</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
 
@@ -2371,7 +2363,7 @@ export function FloatingComposeModal() {
                 size="sm"
                 onClick={() => triggerSaveDraft(true)}
                 disabled={draftStatus === 'saving'}
-                className="h-8 px-2 text-xs text-zinc-600 hover:text-zinc-900 gap-1"
+                className="hidden min-h-11 gap-1 px-2 text-xs text-zinc-600 hover:text-zinc-900 sm:inline-flex"
                 aria-label="Save draft"
                 title="Save draft"
               >
@@ -2380,13 +2372,32 @@ export function FloatingComposeModal() {
               </Button>
             </div>
 
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label="More compose actions" className="grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100 sm:hidden">
+                  <MoreVertical size={19} aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem className="min-h-11" disabled={draftStatus === 'saving'} onSelect={() => void triggerSaveDraft(true)}>Save draft</DropdownMenuItem>
+                {userSnippets.length > 0 && <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="text-xs font-medium text-zinc-600">Insert saved text</DropdownMenuLabel>
+                  {userSnippets.map((snippet) => (
+                    <DropdownMenuItem key={snippet.id} className="min-h-11" onSelect={() => handleApplySnippet(snippet.body)}>{snippet.title}</DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                </>}
+                <DropdownMenuItem className="min-h-11 text-red-700" onSelect={requestDiscard}>Discard draft</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <div className="flex items-center gap-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                onClick={handleDiscardDraft}
-                className="h-8 w-8 text-zinc-400 hover:text-red-600 hover:bg-red-50"
+                onClick={requestDiscard}
+                className="hidden size-11 rounded-lg text-zinc-600 hover:bg-red-50 hover:text-red-700 sm:inline-flex"
                 title="Discard draft"
                 aria-label="Discard draft"
               >
@@ -2396,6 +2407,21 @@ export function FloatingComposeModal() {
           </div>
         </>
       )}
+
+      <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+        <AlertDialogContent className="z-[80] w-[calc(100%-2rem)] max-w-sm rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard this draft?</AlertDialogTitle>
+            <AlertDialogDescription>The draft will be deleted.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">Keep writing</AlertDialogCancel>
+            <AlertDialogAction className="min-h-11 bg-red-700 text-white hover:bg-red-800" onClick={() => void handleDiscardDraft()}>
+              Discard draft
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={Boolean(emptySubjectAction)} onOpenChange={(open) => {
         if (!open) setEmptySubjectAction(null);
@@ -2428,122 +2454,37 @@ export function FloatingComposeModal() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Brand-Themed Custom Date & Time Picker for Schedule Send */}
-      {showScheduleModal && (
-        <div className="fixed inset-0 z-[70] bg-zinc-950/40 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-xl bg-white border border-zinc-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-4 py-3 bg-zinc-950 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-zinc-300" />
-                <span className="text-xs font-semibold tracking-tight">Schedule Send</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowScheduleModal(false)}
-                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
-                aria-label="Close schedule picker"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4 text-xs">
-              <p className="text-zinc-500 leading-relaxed">
-                Choose the exact date and time to send this message.
-              </p>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-700 block">
-                    Date
-                  </label>
-                  <input
-                    type="date"
-                    value={scheduleDateInput}
-                    min={new Date().toISOString().slice(0, 10)}
-                    onChange={(e) => {
-                      setScheduleDateInput(e.target.value);
-                      setScheduleError('');
-                    }}
-                    className="w-full h-9 px-2.5 rounded-lg border border-zinc-300 bg-white text-xs text-zinc-900 font-medium focus:outline-none focus:border-zinc-950"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-700 block">
-                    Time
-                  </label>
-                  <input
-                    type="time"
-                    value={scheduleTimeInput}
-                    onChange={(e) => {
-                      setScheduleTimeInput(e.target.value);
-                      setScheduleError('');
-                    }}
-                    className="w-full h-9 px-2.5 rounded-lg border border-zinc-300 bg-white text-xs text-zinc-900 font-medium focus:outline-none focus:border-zinc-950"
-                  />
-                </div>
-              </div>
-
-              {scheduleDateInput && scheduleTimeInput && !scheduleError && (
-                <div className="px-3 py-2 rounded-lg bg-zinc-50 border border-zinc-200 text-[11px] text-zinc-700 flex items-center gap-2">
-                  <Clock className="w-3.5 h-3.5 text-zinc-900 shrink-0" />
-                  <span>
-                    Scheduled for{' '}
-                    <strong className="text-zinc-950">
-                      {new Date(`${scheduleDateInput}T${scheduleTimeInput}`).toLocaleString(
-                        undefined,
-                        {
-                          weekday: 'short',
-                          month: 'short',
-                          day: 'numeric',
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        }
-                      )}
-                    </strong>
-                  </span>
-                </div>
-              )}
-
-              {scheduleError && (
-                <p className="text-[11px] font-medium text-red-600">{scheduleError}</p>
-              )}
-            </div>
-
-            <div className="px-4 py-3 bg-zinc-50 border-t border-zinc-200 flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setShowScheduleModal(false)}
-                className="h-8 px-3 text-xs border-zinc-300 text-zinc-700 hover:bg-zinc-100"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  if (!scheduleDateInput || !scheduleTimeInput) {
-                    setScheduleError('Please select both a date and time.');
-                    return;
-                  }
-                  const chosen = new Date(`${scheduleDateInput}T${scheduleTimeInput}`);
-                  if (isNaN(chosen.getTime()) || chosen.getTime() <= Date.now() + 30_000) {
-                    setScheduleError('Please choose a time in the future.');
-                    return;
-                  }
-                  setShowScheduleModal(false);
-                  void handleScheduleSend('Custom schedule', chosen);
-                }}
-                className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold"
-              >
-                Schedule send
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Dialog open={showScheduleModal} onOpenChange={setShowScheduleModal}>
+        <DialogContent className="z-[70] w-[calc(100%-2rem)] max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl">
+          <DialogHeader>
+            <DialogTitle>Schedule send</DialogTitle>
+            <DialogDescription>Times use your device’s time zone.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault();
+            const chosen = new Date(sendTime);
+            if (!Number.isFinite(chosen.getTime()) || chosen.getTime() <= Date.now()
+              || new Date(chosen.getTime() - chosen.getTimezoneOffset() * 60_000).toISOString().slice(0, 16) !== sendTime) {
+              setScheduleError('Choose a valid time in the future.');
+              return;
+            }
+            setShowScheduleModal(false);
+            void handleScheduleSend('Custom send time', chosen);
+          }}>
+            <label className="block text-sm font-medium">
+              Date and time
+              <input type="datetime-local" required value={sendTime}
+                onChange={(event) => { setSendTime(event.target.value); setScheduleError(''); }}
+                className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-zinc-300 px-2 text-base" />
+            </label>
+            {scheduleError && <p role="alert" className="text-sm text-red-700">{scheduleError}</p>}
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" className="h-11" onClick={() => setShowScheduleModal(false)}>Cancel</Button>
+              <Button type="submit" className="h-11">Schedule send</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
