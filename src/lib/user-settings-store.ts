@@ -1,3 +1,5 @@
+import { DEFAULT_MAIL_PAGE_SIZE, normalizeMailPageSize } from '@/lib/mail-pagination';
+
 export interface MailSettings {
   pageSize: number;
   undoSendSeconds: number;
@@ -28,7 +30,7 @@ export interface PersistedUserState {
 }
 
 const DEFAULT_SETTINGS: MailSettings = {
-  pageSize: 50,
+  pageSize: DEFAULT_MAIL_PAGE_SIZE,
   undoSendSeconds: 5,
   defaultReplyMode: 'reply',
   keyboardShortcuts: true,
@@ -100,6 +102,7 @@ export async function fetchPersistedUserState(
       settings: {
         ...fallback.settings,
         ...(data.settings || {}),
+        pageSize: normalizeMailPageSize(data.settings?.pageSize ?? fallback.settings.pageSize),
         blockedSenders: Array.isArray(data.settings?.blockedSenders)
           ? data.settings.blockedSenders
           : fallback.settings.blockedSenders,
