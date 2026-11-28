@@ -40,7 +40,7 @@ export interface ScheduledMessage {
   draftId?: string | null;
   createdAt: string;
   status: 'scheduled' | 'dispatching' | 'sent' | 'failed';
-  error?: string;
+  deliveryState?: string;
 }
 
 function getControlPlaneConfig() {
@@ -57,13 +57,14 @@ export async function GET(req: NextRequest) {
 
   const { url, secret } = getControlPlaneConfig();
   if (!secret) {
-    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'Scheduled Send is unavailable. Try again.' }, { status: 500 });
   }
 
   try {
     const query = new URLSearchParams({
       orgId: session.orgId,
       ownerEmail: session.email.toLowerCase(),
+      actorUid: session.userId || session.email,
     });
     const res = await fetch(`${url}/api/mail/v1/scheduled?${query.toString()}`, {
       method: 'GET',
@@ -78,7 +79,20 @@ export async function GET(req: NextRequest) {
         { status: res.status >= 400 ? res.status : 502 }
       );
     }
-    return NextResponse.json({ ok: true, scheduled: data.scheduled || [] });
+    const scheduled = Array.isArray(data.scheduled)
+      ? data.scheduled.map((item: ScheduledMessage) => ({
+          id: item.id,
+          to: item.to,
+          cc: item.cc,
+          bcc: item.bcc,
+          subject: item.subject,
+          sendAt: item.sendAt,
+          status: item.status === 'scheduled' && item.deliveryState === 'unknown' ? 'dispatching' : item.status,
+          canRetry: item.deliveryState !== 'unknown',
+          hasDraft: Boolean(item.draftId),
+        }))
+      : [];
+    return NextResponse.json({ ok: true, scheduled });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Could not load scheduled messages.' },
@@ -94,7 +108,7 @@ export async function POST(req: NextRequest) {
 
   const { url, secret } = getControlPlaneConfig();
   if (!secret) {
-    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'Scheduled Send is unavailable. Try again.' }, { status: 500 });
   }
 
   try {
@@ -129,8 +143,8 @@ export async function POST(req: NextRequest) {
     }
 
     const sendAtDate = new Date(body.sendAt);
-    if (Number.isNaN(sendAtDate.getTime())) {
-      return NextResponse.json({ ok: false, error: 'Invalid sendAt timestamp' }, { status: 400 });
+    if (!Number.isFinite(sendAtDate.getTime()) || sendAtDate.getTime() <= Date.now()) {
+      return NextResponse.json({ ok: false, error: 'Choose a time in the future.' }, { status: 400 });
     }
 
     const subject = suppliedSubject.trim() || '(No Subject)';
@@ -232,7 +246,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ ok: true, scheduled: persistData.scheduled });
+    return NextResponse.json({ ok: true, id: persistData.scheduled?.id });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to schedule email' },
@@ -248,20 +262,15 @@ export async function PATCH(req: NextRequest) {
 
   const { url, secret } = getControlPlaneConfig();
   if (!secret) {
-    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'Scheduled Send is unavailable. Try again.' }, { status: 500 });
   }
 
   try {
     const body = await req.json();
-    if (typeof body.subject === 'string') {
-      const subjectError = getMailSubjectError(body.subject);
-      if (subjectError) {
-        return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
-      }
-    }
-    const id = String(body.id || '').trim();
-    if (!id) {
-      return NextResponse.json({ ok: false, error: 'Scheduled ID required' }, { status: 400 });
+    const id = typeof body.id === 'string' ? body.id : '';
+    const sendAt = new Date(typeof body.sendAt === 'string' ? body.sendAt : '');
+    if (!/^[\w-]{1,128}$/.test(id) || !Number.isFinite(sendAt.getTime()) || sendAt.getTime() <= Date.now()) {
+      return NextResponse.json({ ok: false, error: 'Choose a time in the future.' }, { status: 400 });
     }
 
     const res = await fetch(`${url}/api/mail/v1/scheduled`, {
@@ -274,13 +283,8 @@ export async function PATCH(req: NextRequest) {
         orgId: session.orgId,
         id,
         ownerEmail: session.email.toLowerCase(),
-        ...(body.sendAt ? { sendAt: body.sendAt } : {}),
-        ...(typeof body.subject === 'string' ? { subject: body.subject } : {}),
-        ...(typeof body.bodyText === 'string' ? { bodyText: body.bodyText } : {}),
-        ...(typeof body.bodyHtml === 'string' ? { bodyHtml: body.bodyHtml } : {}),
-        ...(Array.isArray(body.to) ? { to: body.to } : {}),
-        ...(Array.isArray(body.cc) ? { cc: body.cc } : {}),
-        ...(Array.isArray(body.bcc) ? { bcc: body.bcc } : {}),
+        actorUid: session.userId || session.email,
+        sendAt: sendAt.toISOString(),
       }),
       signal: AbortSignal.timeout(6000),
     });
@@ -307,7 +311,7 @@ export async function DELETE(req: NextRequest) {
 
   const { url, secret } = getControlPlaneConfig();
   if (!secret) {
-    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'Scheduled Send is unavailable. Try again.' }, { status: 500 });
   }
 
   try {
@@ -315,6 +319,7 @@ export async function DELETE(req: NextRequest) {
       orgId: session.orgId,
       id,
       ownerEmail: session.email.toLowerCase(),
+      actorUid: session.userId || session.email,
     });
     const res = await fetch(`${url}/api/mail/v1/scheduled?${query.toString()}`, {
       method: 'DELETE',
