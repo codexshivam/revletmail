@@ -58,8 +58,6 @@ import {
   MailOpen,
   Mail,
   ArrowUpRight,
-  ExternalLink,
-  LayoutDashboard,
   X,
   Download,
   Building2,
@@ -1623,8 +1621,6 @@ export function JmapWebmailClient({
         setUnknownFolderSlug(null);
         if (activeFolder !== slug) {
           setActiveFolder(slug as JmapFolderRole);
-        }
-        if (selectedEmailId !== null) {
           setSelectedEmailId(null);
         }
       } else {
@@ -1645,6 +1641,20 @@ export function JmapWebmailClient({
     VALID_URL_FOLDERS,
     routeThreadRetryNonce,
   ]);
+
+  // Auto-select the first conversation on desktop when a folder loads and nothing is selected
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 768) return;
+    if (isScheduledFolder || unknownFolderSlug || activeFolder === 'drafts') return;
+    if (pathname?.startsWith('/mail/thread/') || pathname?.startsWith('/mail/compose/')) return;
+    if (selectedEmailId && paginatedEmails.some((m) => m.id === selectedEmailId)) return;
+    if (!isEmailsLoading && paginatedEmails.length > 0) {
+      const first = paginatedEmails[0];
+      if (first && first.folder !== 'drafts') {
+        setSelectedEmailId(first.id);
+      }
+    }
+  }, [activeFolder, isScheduledFolder, unknownFolderSlug, pathname, selectedEmailId, paginatedEmails, isEmailsLoading]);
 
   // When closing the composer on a /mail/compose/[draftId] route, return to originating folder or Drafts
   useEffect(() => {
@@ -2909,19 +2919,6 @@ export function JmapWebmailClient({
             <Settings className="w-4 h-4 shrink-0 text-slate-500 group-hover:text-slate-700" aria-hidden="true" />
             <span>Settings</span>
           </button>
-          <a
-            href="https://app.revlet.me"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={cn(folderItem, itemHeight, folderIdle)}
-            title="Open Revlet Platform Console"
-          >
-            <div className="flex items-center gap-2.5 truncate">
-              <LayoutDashboard className="w-4 h-4 shrink-0 text-slate-500 group-hover:text-slate-700 group-hover:scale-110 transition-all duration-150" aria-hidden="true" />
-              <span className="truncate">Revlet Console</span>
-            </div>
-            <ExternalLink className="w-3.5 h-3.5 shrink-0 text-slate-400 group-hover:text-slate-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-150" aria-hidden="true" />
-          </a>
         </div>
       </div>
     );
@@ -3405,25 +3402,26 @@ export function JmapWebmailClient({
               <RefreshCw className={cn('w-3.5 h-3.5', isRefreshing && 'animate-spin text-slate-950')} />
             </button>
 
-            {/* User Name & Organization Name Chip — matches app.revlet.me OrgSelector chip */}
+            {/* Profile Widget: (Avatar) Name | Organization Name */}
             <button
               type="button"
               onClick={() => setIsProfileModalOpen(true)}
-              className="h-9 px-2 sm:px-2.5 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-slate-100 flex items-center justify-center gap-2 text-xs text-left transition-all duration-150 shrink-0"
-              title="Account"
+              className="h-8 px-2 sm:px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center gap-2 text-xs transition-colors shrink-0 shadow-2xs"
+              title={`${userDisplayName} | ${orgDisplayName}`}
               aria-label="Account"
             >
-              <div className="grid size-6 shrink-0 place-items-center rounded-md border border-slate-200 bg-white text-[11px] font-semibold text-slate-900">
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-zinc-950 text-[10px] font-semibold text-white">
                 {mailInitials(userDisplayName)}
-              </div>
-              <div className="hidden text-left leading-tight md:block">
-                <span className="block max-w-36 truncate text-xs font-semibold text-slate-950">
+              </span>
+              <span className="hidden md:inline-flex items-center gap-1.5 min-w-0">
+                <span className="max-w-32 truncate font-semibold text-slate-950">
                   {userDisplayName}
                 </span>
-                <span className="block max-w-36 truncate text-[11px] text-slate-500">
+                <span className="text-slate-300 font-normal" aria-hidden="true">|</span>
+                <span className="max-w-36 truncate font-medium text-slate-500">
                   {orgDisplayName}
                 </span>
-              </div>
+              </span>
             </button>
           </div>
         </header>
@@ -3676,150 +3674,176 @@ export function JmapWebmailClient({
                 role="region"
                 aria-label={trimmedSearch ? 'Search results' : `${folderTitle} messages`}
               >
-                {messageDays.map(({ day, messages }) => {
-                  const label = day ? mailDayLabel(messages[0].receivedAt, mailClock) : 'Date unavailable';
-                  const headingId = `mail-day-${messages[0].id}`;
-                  return (
-                    <section key={messages[0].id} aria-labelledby={headingId}>
-                      <h2 id={headingId} className="sticky top-0 z-[25] flex items-center gap-2 border-b border-slate-200 bg-slate-50/95 backdrop-blur-xs px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider leading-4 text-slate-500 md:px-4">
-                        {day ? <time dateTime={day}>{label}</time> : label}
-                        <span aria-hidden="true" className="h-px flex-1 bg-slate-200/80" />
-                      </h2>
-                      <ul className="list-none p-0">
-                        {messages.map((email) => {
-                          const isSelected = selectedEmail?.id === email.id;
-                          const isChecked = checkedIds.has(email.id);
-                          const isDraft = email.folder === 'drafts';
-                          const isSent = activeFolder === 'sent' || email.folder === 'sent';
-                          const isolatedFolder = email.folder === 'spam' || email.folder === 'trash';
-                          const isRowUnread = email.isUnread || (!isolatedFolder && Boolean(email.threadId && unreadThreadIds.has(email.threadId)));
-                          const isRowStarred = email.isFlagged || (!isolatedFolder && Boolean(email.threadId && starredThreadIds.has(email.threadId)));
-                          const person = isDraft || isSent ? email.to?.[0] : email.from;
-                          const name = person?.name || person?.email || 'No recipient';
-                          const extras = isDraft || isSent ? Math.max(0, (email.to?.length || 1) - 1) : 0;
-                          const subject = email.subject || '(No subject)';
-                          const count = !isolatedFolder && email.threadId ? threadCounts.get(email.threadId) || 1 : 1;
-                          const currentDate = new Date(email.receivedAt);
-                          const address = !selectedAliasFilter && !isDraft
-                            ? isSent && email.from.email.toLowerCase() !== activeMailbox?.primary_email.toLowerCase()
-                              ? email.from.email : resolveEmailAliasOrGroup(email)?.address
-                            : undefined;
+                <ul className="list-none divide-y divide-slate-100 p-0">
+                  {paginatedEmails.map((email) => {
+                    const isSelected = selectedEmail?.id === email.id;
+                    const isChecked = checkedIds.has(email.id);
+                    const isDraft = email.folder === 'drafts';
+                    const isSent = activeFolder === 'sent' || email.folder === 'sent';
+                    const isolatedFolder = email.folder === 'spam' || email.folder === 'trash';
+                    const isRowUnread = email.isUnread || (!isolatedFolder && Boolean(email.threadId && unreadThreadIds.has(email.threadId)));
+                    const isRowStarred = email.isFlagged || (!isolatedFolder && Boolean(email.threadId && starredThreadIds.has(email.threadId)));
+                    const person = isDraft || isSent ? email.to?.[0] : email.from;
+                    const name = person?.name || person?.email || 'No recipient';
+                    const extras = isDraft || isSent ? Math.max(0, (email.to?.length || 1) - 1) : 0;
+                    const subject = email.subject || '(No subject)';
+                    const count = !isolatedFolder && email.threadId ? threadCounts.get(email.threadId) || 1 : 1;
+                    const currentDate = new Date(email.receivedAt);
+                    const isSameDay = Number.isFinite(currentDate.getTime()) && currentDate.toDateString() === new Date(mailClock).toDateString();
+                    const isSameYear = Number.isFinite(currentDate.getTime()) && currentDate.getFullYear() === new Date(mailClock).getFullYear();
+                    const compactTime = !Number.isFinite(currentDate.getTime())
+                      ? ''
+                      : isSameDay
+                      ? mailTime.format(currentDate)
+                      : currentDate.toLocaleDateString(undefined, isSameYear
+                          ? { month: 'short', day: 'numeric' }
+                          : { month: 'short', day: 'numeric', year: 'numeric' });
+                    const cleanSnippet = (() => {
+                      const raw = (email.snippet || '').trim();
+                      if (!raw || raw.toLowerCase() === 'none' || raw.toLowerCase() === 'null') return '';
+                      return raw;
+                    })();
+                    const address = !selectedAliasFilter && !isDraft
+                      ? isSent && email.from.email.toLowerCase() !== activeMailbox?.primary_email.toLowerCase()
+                        ? email.from.email : resolveEmailAliasOrGroup(email)?.address
+                      : undefined;
 
-                          const openMessage = () => {
-                            if (checkedIds.size > 0) {
-                              toggleSelectRow(email.id);
-                              return;
-                            }
-                            if (isDraft) {
-                              resumeDraft(email);
-                              return;
-                            }
-                            threadOpenedInAppRef.current = true;
-                            setIsSearchFocused(false);
-                            setSelectedEmailId(email.id);
-                            router.push(`/mail/thread/${encodeURIComponent(email.threadId || email.id)}`);
-                            if (!isRowUnread) return;
-                            const unreadIds = email.threadId
-                              ? activeMailboxEmails.filter((item) => item.threadId === email.threadId && item.isUnread
-                                && (isolatedFolder ? item.folder === email.folder : item.folder !== 'spam' && item.folder !== 'trash')).map((item) => item.id)
-                              : [email.id];
-                            if (unreadIds.length > 1) void batchActionEmails(unreadIds, 'read');
-                            else toggleEmailRead(unreadIds[0] || email.id, true);
-                          };
+                    const openMessage = () => {
+                      if (checkedIds.size > 0) {
+                        toggleSelectRow(email.id);
+                        return;
+                      }
+                      if (isDraft) {
+                        resumeDraft(email);
+                        return;
+                      }
+                      threadOpenedInAppRef.current = true;
+                      setIsSearchFocused(false);
+                      setSelectedEmailId(email.id);
+                      router.push(`/mail/thread/${encodeURIComponent(email.threadId || email.id)}`);
+                      if (!isRowUnread) return;
+                      const unreadIds = email.threadId
+                        ? activeMailboxEmails.filter((item) => item.threadId === email.threadId && item.isUnread
+                          && (isolatedFolder ? item.folder === email.folder : item.folder !== 'spam' && item.folder !== 'trash')).map((item) => item.id)
+                        : [email.id];
+                      if (unreadIds.length > 1) void batchActionEmails(unreadIds, 'read');
+                      else toggleEmailRead(unreadIds[0] || email.id, true);
+                    };
 
-                          return (
-                              <li key={email.id} data-message-row={email.id}
-                                draggable={!isReadOnlySharedView && !isDraft && !checkedIds.size}
-                                onDragStart={(event) => {
-                                  event.dataTransfer.setData('text/plain', email.id);
-                                  event.dataTransfer.effectAllowed = 'move';
-                                }}
-                                className={cn(
-                                  'relative grid min-h-[66px] grid-cols-[44px_minmax(0,1fr)_auto_auto] grid-rows-[1rem_auto] content-center items-center border-b border-slate-200/80 py-2 pr-3 transition-colors active:bg-slate-100 md:pl-1 md:pr-4',
-                                  isSelected
-                                    ? 'bg-slate-100/90 before:absolute before:left-0 before:inset-y-0 before:w-0.5 before:bg-slate-950'
-                                    : isChecked
-                                    ? 'bg-slate-100/75'
-                                    : 'bg-white hover:bg-slate-50',
-                                )}
-                              >
-                                <button type="button" onClick={openMessage}
-                                  className="absolute inset-0 z-10 rounded-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-700"
-                                  aria-label={checkedIds.size > 0 ? `${isChecked ? 'Deselect' : 'Select'} ${subject}` : `${isDraft ? 'Edit draft' : 'Open'} ${subject}, ${name}${isRowUnread ? ', unread' : ''}`}
-                                  aria-current={isSelected ? 'true' : undefined} />
-                                <button type="button" data-mail-icon-motion aria-label="Select message" aria-pressed={isChecked} onClick={() => toggleSelectRow(email.id)}
-                                  className="relative z-20 col-start-1 row-start-1 row-end-3 grid size-11 place-items-center rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-600">
-                                  <span className="grid place-items-center" aria-hidden="true">
-                                    <Square size={16} className={cn('col-start-1 row-start-1', isChecked ? 'text-zinc-950' : 'text-zinc-500')} />
-                                    {isChecked && <Check size={10} className="col-start-1 row-start-1 text-zinc-950" />}
-                                  </span>
+                    return (
+                      <li key={email.id} data-message-row={email.id}
+                        draggable={!isReadOnlySharedView && !isDraft && !checkedIds.size}
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData('text/plain', email.id);
+                          event.dataTransfer.effectAllowed = 'move';
+                        }}
+                        className={cn(
+                          'group relative flex items-start gap-2.5 px-3 py-2.5 transition-colors',
+                          isSelected
+                            ? 'bg-slate-100/90 before:absolute before:left-0 before:inset-y-0 before:w-0.5 before:bg-slate-950'
+                            : isChecked
+                            ? 'bg-slate-100/70'
+                            : 'bg-white hover:bg-slate-50/80',
+                        )}
+                      >
+                        <button type="button" onClick={openMessage}
+                          className="absolute inset-0 z-10 rounded-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-slate-700"
+                          aria-label={checkedIds.size > 0 ? `${isChecked ? 'Deselect' : 'Select'} ${subject}` : `${isDraft ? 'Edit draft' : 'Open'} ${subject}, ${name}${isRowUnread ? ', unread' : ''}`}
+                          aria-current={isSelected ? 'true' : undefined} />
+
+                        {/* Compact Checkbox */}
+                        <button type="button" data-mail-icon-motion aria-label="Select message" aria-pressed={isChecked} onClick={() => toggleSelectRow(email.id)}
+                          className="relative z-20 mt-0.5 grid size-5 shrink-0 place-items-center rounded text-slate-400 hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-600">
+                          <span className="grid place-items-center" aria-hidden="true">
+                            <Square size={14} className={cn('col-start-1 row-start-1', isChecked ? 'text-slate-950' : 'text-slate-300 group-hover:text-slate-400')} />
+                            {isChecked && <Check size={9} className="col-start-1 row-start-1 text-slate-950 stroke-[3]" />}
+                          </span>
+                        </button>
+
+                        {/* Message Content */}
+                        <div className="pointer-events-none min-w-0 flex-1 space-y-0.5">
+                          {/* Line 1: Sender + Time + Star */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5 text-[13px] leading-tight">
+                              {isRowUnread && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-slate-950" />}
+                              {isDraft && <span className="shrink-0 text-[11px] font-semibold text-red-600">Draft</span>}
+                              {isSent && <span className="shrink-0 text-[11px] text-slate-400">To</span>}
+                              <span className={cn('truncate', isRowUnread ? 'font-semibold text-slate-950' : 'font-medium text-slate-700')}>
+                                {name}
+                              </span>
+                              {extras > 0 && <span className="shrink-0 text-[11px] text-slate-400">+{extras}</span>}
+                              {count > 1 && (
+                                <span className="shrink-0 rounded bg-slate-100 px-1 text-[10px] font-medium tabular-nums text-slate-600">
+                                  {count}<span className="sr-only"> messages</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {compactTime && (
+                                <time className={cn('whitespace-nowrap text-[11px] tabular-nums', isRowUnread ? 'font-semibold text-slate-900' : 'text-slate-400')}
+                                  dateTime={currentDate.toISOString()} title={formatFullDate(email.receivedAt)}>
+                                  {compactTime}
+                                </time>
+                              )}
+                              {!isDraft && !isReadOnlySharedView && (
+                                <button
+                                  type="button"
+                                  onClick={async (event) => {
+                                    const button = event.currentTarget;
+                                    if (!isRowStarred) {
+                                      if (await toggleEmailStar(email.id, true)) playStar(button);
+                                      return;
+                                    }
+                                    const starred = email.threadId ? activeMailboxEmails.filter((item) => item.threadId === email.threadId && item.isFlagged
+                                      && (isolatedFolder ? item.folder === email.folder : item.folder !== 'spam' && item.folder !== 'trash')) : [email];
+                                    const changed = starred.length > 1
+                                      ? await batchActionEmails(starred.map((item) => item.id), 'unstar')
+                                      : await toggleEmailStar(starred[0]?.id || email.id, false);
+                                    if (!changed) return;
+                                    if (activeFolder === 'starred') {
+                                      toast({ title: 'Star removed', mailMotion: 'star' });
+                                    } else {
+                                      playStar(button);
+                                    }
+                                  }}
+                                  aria-label={isRowStarred ? 'Remove star' : 'Add star'}
+                                  aria-pressed={isRowStarred}
+                                  className={cn("pointer-events-auto relative z-20 grid size-5 place-items-center rounded text-slate-300 hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-600",
+                                    isRowStarred && "text-amber-500")}
+                                >
+                                  <Star className={cn("size-3.5", isRowStarred && "fill-amber-400 text-amber-500")} aria-hidden="true" />
                                 </button>
+                              )}
+                            </div>
+                          </div>
 
-                                <div className="pointer-events-none col-start-2 row-start-1 min-w-0 truncate text-[13px] leading-4 text-zinc-700">
-                                  {isRowUnread && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-zinc-950 align-[2px]" />}
-                                  {isDraft && <span className="mr-1.5 font-medium text-red-700">Draft</span>}
-                                  {isSent && <span className="mr-1.5 text-zinc-600">To</span>}
-                                  <span className={isRowUnread ? 'font-semibold text-zinc-950' : 'font-medium'}>{name}</span>
-                                  {extras > 0 && <span className="ml-1.5 text-xs text-zinc-600">+{extras}</span>}
-                                  {count > 1 && <span className="ml-1.5 text-xs tabular-nums text-zinc-600">{count}<span className="sr-only"> messages</span></span>}
-                                </div>
-                                {Number.isFinite(currentDate.getTime()) && (
-                                  <time className="pointer-events-none col-start-4 row-start-1 whitespace-nowrap text-[11px] tabular-nums leading-4 text-zinc-600"
-                                    dateTime={currentDate.toISOString()} title={formatFullDate(email.receivedAt)}>{mailTime.format(currentDate)}</time>
-                                )}
+                          {/* Line 2: Subject + Attachment + Inline Alias Tag */}
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className={cn('truncate text-[13px] leading-snug', isRowUnread ? 'font-semibold text-slate-950' : 'font-normal text-slate-700')}>
+                              {highlightSearchText(subject)}
+                            </span>
+                            {email.hasAttachment && <Paperclip className="size-3 shrink-0 text-slate-400" aria-label="Has attachments" />}
+                            {address && (
+                              <span className="ml-auto max-w-[130px] shrink-0 truncate rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500" title={address}>
+                                {address.split('@')[0]}
+                              </span>
+                            )}
+                          </div>
 
-                                <div className="pointer-events-none col-start-2 col-end-5 row-start-2 min-w-0 leading-4">
-                                  <div className="flex min-w-0 items-center gap-1.5 text-sm leading-[18px]">
-                                    <div className={cn('truncate', isRowUnread ? 'font-semibold text-zinc-950' : 'font-medium text-zinc-800')}>
-                                      {highlightSearchText(subject)}
-                                    </div>
-                                    {email.hasAttachment && <Paperclip className="size-3.5 shrink-0 text-zinc-500" aria-label="Has attachments" />}
-                                  </div>
-                                  {email.snippet && <p className="truncate text-[13px] text-zinc-600">{highlightSearchText(email.snippet)}</p>}
-                                  {email.folder === 'snoozed' && email.snoozedUntil && (
-                                    <p className="truncate text-xs text-zinc-600">
-                                      Snoozed until {new Date(email.snoozedUntil).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
-                                    </p>
-                                  )}
-                                  {address && <p className="truncate text-xs text-zinc-600">{isSent ? 'From' : 'To'} {address}</p>}
-                                </div>
-
-                                {!isDraft && !isReadOnlySharedView && (
-                                  <button
-                                    type="button"
-                                    onClick={async (event) => {
-                                      const button = event.currentTarget;
-                                      if (!isRowStarred) {
-                                        if (await toggleEmailStar(email.id, true)) playStar(button);
-                                        return;
-                                      }
-                                      const starred = email.threadId ? activeMailboxEmails.filter((item) => item.threadId === email.threadId && item.isFlagged
-                                        && (isolatedFolder ? item.folder === email.folder : item.folder !== 'spam' && item.folder !== 'trash')) : [email];
-                                      const changed = starred.length > 1
-                                        ? await batchActionEmails(starred.map((item) => item.id), 'unstar')
-                                        : await toggleEmailStar(starred[0]?.id || email.id, false);
-                                      if (!changed) return;
-                                      if (activeFolder === 'starred') {
-                                        toast({ title: 'Star removed', mailMotion: 'star' });
-                                      } else {
-                                        playStar(button);
-                                      }
-                                    }}
-                                    aria-label={isRowStarred ? 'Remove star' : 'Add star'}
-                                    aria-pressed={isRowStarred}
-                                    className={cn("relative z-20 col-start-3 row-start-1 grid size-11 self-start items-start justify-items-center rounded-lg text-zinc-500 hover:text-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-600",
-                                      isRowStarred && "text-amber-800")}
-                                  >
-                                    <Star className={cn("size-4", isRowStarred && "fill-amber-300")} aria-hidden="true" />
-                                  </button>
-                                )}
-                              </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  );
-                })}
+                          {/* Line 3: Clean Snippet or Snooze Time */}
+                          {email.folder === 'snoozed' && email.snoozedUntil ? (
+                            <p className="truncate text-xs text-slate-500">
+                              Snoozed until {new Date(email.snoozedUntil).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                            </p>
+                          ) : cleanSnippet ? (
+                            <p className="truncate text-xs text-slate-500">{highlightSearchText(cleanSnippet)}</p>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             )}
 
