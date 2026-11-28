@@ -1,5 +1,5 @@
 export const MAIL_PAGE_SIZES = [15, 25, 50, 100] as const;
-export const DEFAULT_MAIL_PAGE_SIZE = 50;
+export const DEFAULT_MAIL_PAGE_SIZE = 100;
 
 export function normalizeMailPageSize(value: unknown): number {
   return MAIL_PAGE_SIZES.find((size) => size === value) ?? DEFAULT_MAIL_PAGE_SIZE;
