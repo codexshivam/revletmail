@@ -4,17 +4,17 @@
 
 @layer base {
   :root {
-    --background: 210 40% 98%; /* #F8FAFC Institutional Slate */
-    --foreground: 222 47% 11%; /* #0F172A Deep Slate */
+    --background: 207 22% 97.6%; /* Institutional Slate matching app.revlet.me */
+    --foreground: 204 9% 10.8%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 204 9% 10.8%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222 47% 11%;
+    --popover-foreground: 204 9% 10.8%;
     --primary: 240 10% 3.9%; /* #09090B Sovereign Obsidian */
     --primary-foreground: 0 0% 98%;
-    --secondary: 215 19% 35%;
+    --secondary: 217 17% 39%;
     --secondary-foreground: 0 0% 100%;
-    --muted: 210 40% 96.1%;
+    --muted: 210 16% 96%;
     --muted-foreground: 215 16% 47%;
     --accent: 240 10% 3.9%;
     --accent-foreground: 0 0% 98%;
@@ -23,7 +23,7 @@
     --border: 214 32% 91%; /* #E2E8F0 Crisp 1px Border */
     --input: 214 32% 91%;
     --ring: 240 10% 3.9%;
-    --radius: 0.375rem;
+    --radius: 0.25rem;
   }
 }
 
