@@ -158,6 +158,8 @@ export interface JmapAttachment {
   cid?: string;
   disposition?: 'attachment' | 'inline';
   r2Sha256?: string; // Content-addressable SHA-256 hash in Cloudflare R2
+  verificationToken?: string;
+  sourceMessageId?: string;
 }
 
 export interface CalendarInviteData {
@@ -239,6 +241,7 @@ export interface JmapEmail {
   snippet: string;
   bodyText: string;
   bodyHtml: string;
+  bodyTruncated?: boolean;
   receivedAt: string; // ISO timestamp
   snoozedUntil?: string | null;
   scheduledSendAt?: string | null;
@@ -256,6 +259,7 @@ export interface JmapEmail {
     inReplyTo?: string[];
     references?: string[];
     sesConfigurationSet?: string;
+    revletSubmissionId?: string;
     dkimResult?: 'PASS' | 'NONE';
     spfResult?: 'PASS' | 'SOFTFAIL';
   };

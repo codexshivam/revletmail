@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { issueMailTransfer } from '@/lib/mail-transfer-ticket';
 import { requireSession } from '@/lib/route-auth';
 import {
   buildJmapBlobUrl,
   getJmapSessionMetadata,
   getStalwartConfig,
-  resolveStalwartAccountId,
+  resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
 
@@ -20,14 +21,18 @@ export async function GET(req: NextRequest) {
     (searchParams.get('filename') || 'message.eml').replace(/[^a-zA-Z0-9._\-\s]/g, '_').slice(0, 100) ||
     'message.eml';
 
-  if (!blobId || !/^[a-zA-Z0-9._:-]{1,256}$/.test(blobId)) {
+  if (!blobId || blobId === '.' || blobId === '..' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(blobId)) {
     return NextResponse.json({ ok: false, error: 'Invalid blobId' }, { status: 400 });
   }
 
   try {
-    const accountId = await resolveStalwartAccountId(session.email);
-    if (!accountId) {
-      return NextResponse.json({ ok: false, error: 'Account not found' }, { status: 404 });
+    const accountId = await resolveStalwartAccountIdForSession(session);
+    if (download) {
+      const transfer = issueMailTransfer({ operation: 'download', accountId, blobId, name: filename, type: 'message/rfc822' });
+      if (transfer) {
+        transfer.url.searchParams.set('ticket', transfer.token);
+        return NextResponse.redirect(transfer.url, { status: 307, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
+      }
     }
 
     const { authHeader } = getStalwartConfig();
@@ -57,19 +62,19 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const rawText = await res.text();
     if (download) {
-      return new NextResponse(rawText, {
+      return new NextResponse(res.body, {
         status: 200,
         headers: {
-          'Content-Type': 'message/rfc822; charset=utf-8',
+          'Content-Type': 'message/rfc822',
+          'Cache-Control': 'private, no-store',
           'Content-Disposition': `attachment; filename="${filename}"`,
           'X-Content-Type-Options': 'nosniff',
         },
       });
     }
 
-    return NextResponse.json({ ok: true, raw: rawText });
+    return NextResponse.json({ ok: true, raw: await res.text() });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to retrieve raw message' },

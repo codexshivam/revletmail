@@ -1,5 +1,7 @@
 "use client";
 
+import { buildOutboundMessageBody } from '@/lib/outbound-message-body';
+import { escapeHtmlText, sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import { readMailPageCursor, normalizeMailPageSize } from '@/lib/mail-pagination';
 import { sanitizeUserError } from '@/lib/sanitize-error';
@@ -217,7 +219,13 @@ interface RevletMailContextValue {
     attachments?: JmapAttachment[];
     draftId?: string | null;
     requestReadReceipt?: boolean;
-  }) => Promise<{ ok: boolean; smtpMessage: string }>;
+    submissionId?: string;
+  }) => Promise<{
+    ok: boolean;
+    smtpMessage: string;
+    deliveryState?: 'delivered' | 'queued' | 'partial' | 'failed';
+    failedRecipients?: Array<{ email: string; smtpReply?: string }>;
+  }>;
   simulateInboundEmail: (input: {
     fromName: string;
     fromEmail: string;
@@ -230,7 +238,7 @@ interface RevletMailContextValue {
   composeState: ComposePrefill;
   openComposeNew: (defaultFromIdentityId?: string, prefillTo?: string) => void;
   openSmartReply: (email: JmapEmail, mode?: 'reply' | 'reply_all') => void;
-  openSmartForward: (email: JmapEmail) => void;
+  openSmartForward: (email: JmapEmail, asAttachment?: boolean) => Promise<void>;
   openComposeDraft: (draftEmail: JmapEmail) => void;
   saveDraft: (draft: {
     draftId?: string | null;
@@ -2654,7 +2662,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       attachments?: JmapAttachment[];
       draftId?: string | null;
       requestReadReceipt?: boolean;
-    }): Promise<{ ok: boolean; smtpMessage: string }> => {
+      submissionId?: string;
+    }): Promise<{
+      ok: boolean;
+      smtpMessage: string;
+      deliveryState?: 'delivered' | 'queued' | 'partial' | 'failed';
+      failedRecipients?: Array<{ email: string; smtpReply?: string }>;
+    }> => {
       const selectedIdentity =
         sortedJmapIdentities.find((id) => id.id === input.fromIdentityId) ||
         sortedJmapIdentities[0] || {
@@ -2686,43 +2700,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         };
       }
 
-      const escapeHtmlLocal = (str: string) =>
-        str
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#039;');
-
+      const { bodyText: fullPlainText, bodyHtml: composedBodyHtml } = buildOutboundMessageBody({
+        bodyText: input.bodyText, bodyHtml: input.bodyHtml, quotedText: input.quotedText,
+        signatureHtml: selectedIdentity.htmlSignature,
+      });
       const cleanBodyText = input.bodyText.trimEnd();
-      const cleanQuotedText = (input.quotedText || '').trim();
-      const fullPlainText = cleanQuotedText
-        ? (cleanBodyText ? `${cleanBodyText}\n\n${cleanQuotedText}` : cleanQuotedText)
-        : cleanBodyText;
-
-      const hasSig = Boolean(
-        selectedIdentity.htmlSignature && selectedIdentity.htmlSignature.trim()
-      );
-      const sigHtml = hasSig
-        ? `<hr style="border: 0; border-top: 1px solid #E2E8F0; margin: 16px 0;"/>${selectedIdentity.htmlSignature}`
-        : '';
-      const quoteHtml = (() => {
-        if (!cleanQuotedText) return '';
-        const firstNewline = cleanQuotedText.indexOf('\n');
-        if (firstNewline > 0 && /^On .+ wrote:$/m.test(cleanQuotedText.slice(0, firstNewline))) {
-          const attrLine = cleanQuotedText.slice(0, firstNewline);
-          const rest = cleanQuotedText.slice(firstNewline + 1);
-          return `<div class="gmail_quote"><div dir="ltr" class="gmail_attr">${escapeHtmlLocal(attrLine)}<br></div><blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 1px solid #cbd5e1; padding-left: 1ex; color: #475569; white-space: pre-wrap;">${escapeHtmlLocal(rest)}</blockquote></div>`;
-        }
-        return `<div class="gmail_quote"><blockquote class="gmail_quote" style="margin: 0 0 0 0.8ex; border-left: 1px solid #cbd5e1; padding-left: 1ex; color: #475569; white-space: pre-wrap;">${escapeHtmlLocal(cleanQuotedText)}</blockquote></div>`;
-      })();
-      const composedBodyHtml = input.bodyHtml && input.bodyHtml.trim()
-        ? `${input.bodyHtml}${sigHtml}${quoteHtml}`
-        : `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0F172A; white-space: pre-wrap;">${escapeHtmlLocal(cleanBodyText)}</div>${sigHtml}${quoteHtml}`;
 
       let serverEmailId = `msg-sent-${Date.now()}`;
       let serverThreadId = input.threadId || `thr-sent-${Date.now()}`;
       let serverSmtpMessage = relayResult.smtpMessage;
+      let serverDeliveryState: 'delivered' | 'queued' | 'partial' | 'failed' | undefined = undefined;
+      let serverFailedRecipients: Array<{ email: string; smtpReply?: string }> | undefined = undefined;
 
       const targetDraftId = input.draftId || composeState.draftId;
 
@@ -2746,6 +2734,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               attachments: input.attachments || [],
               requestReadReceipt: Boolean(input.requestReadReceipt),
               draftId: targetDraftId || undefined,
+              ...(input.submissionId ? { submissionId: input.submissionId } : {}),
             }),
           });
           const data = await res.json().catch(() => ({}));
@@ -2756,11 +2745,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
                 data.error,
                 'Unable to send message right now. Please try again.'
               ),
+              deliveryState: data.deliveryState,
+              failedRecipients: data.failedRecipients,
             };
           }
           if (data.emailId) serverEmailId = data.emailId;
           if (data.threadId) serverThreadId = data.threadId;
           if (data.smtpMessage) serverSmtpMessage = data.smtpMessage;
+          serverDeliveryState = data.deliveryState;
+          serverFailedRecipients = data.failedRecipients;
 
           // Clear draftId & remove draft from local list now that message was submitted
           if (targetDraftId) {
@@ -2880,6 +2873,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       return {
         ok: true,
         smtpMessage: serverSmtpMessage,
+        deliveryState: serverDeliveryState,
+        ...(serverFailedRecipients ? { failedRecipients: serverFailedRecipients } : {}),
       };
     },
     [
@@ -3126,15 +3121,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         ) ||
         primaryIdentity;
 
-      const rawSig =
-        chosenIdentity?.htmlSignature ||
-        (chosenIdentity?.email && typeof window !== 'undefined'
-          ? localStorage.getItem(`revlet_signature_${chosenIdentity.email.toLowerCase()}`)
-          : null) ||
-        '';
-      const cleanSig = rawSig ? rawSig.replace(/<[^>]+>/g, ' ').trim() : '';
-      const initialBody = cleanSig ? `\n\n--\n${cleanSig}` : '';
-
       setComposeState({
         isOpen: true,
         draftId: null,
@@ -3143,7 +3129,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         cc: [],
         bcc: [],
         subject: '',
-        bodyText: initialBody,
+        bodyText: '',
         quotedText: '',
         replyToMessageId: undefined,
         replyThreadId: null,
@@ -3244,7 +3230,20 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   );
 
   const openSmartForward = useCallback(
-    (email: JmapEmail) => {
+    async (email: JmapEmail, asAttachment = false) => {
+      if (email.isSummaryOnly || (asAttachment && !email.blobId)) {
+        const messages = await loadFullThread('', email.id, { byMessageId: true });
+        const full = messages.find((message) => message.id === email.id && !message.isSummaryOnly);
+        if (!full) {
+          toast({ title: 'Could not load the full message to forward', variant: 'destructive' });
+          return;
+        }
+        email = full;
+      }
+      if (asAttachment && !email.blobId) {
+        toast({ title: 'The original email is unavailable', variant: 'destructive' });
+        return;
+      }
       const matchedIdentity = StalwartAdminService.matchReplyFromIdentity(
         sortedJmapIdentities,
         email.deliveredTo,
@@ -3272,15 +3271,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
       const fullOriginalBody = extractPlainTextFromEmail(email);
 
-      const rawSig =
-        matchedIdentity?.htmlSignature ||
-        (matchedIdentity?.email && typeof window !== 'undefined'
-          ? localStorage.getItem(`revlet_signature_${matchedIdentity.email.toLowerCase()}`)
-          : null) ||
-        '';
-      const cleanSig = rawSig ? rawSig.replace(/<[^>]+>/g, ' ').trim() : '';
-      const sigPrefix = cleanSig ? `\n\n--\n${cleanSig}` : '';
-
       const forwardedBlock =
         `\n\n---------- Forwarded message ---------\n` +
         `From: ${formatAddr(email.from)}\n` +
@@ -3288,6 +3278,31 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         `Subject: ${cleanSubj}\n` +
         `To: ${toLine}${ccLine}\n\n` +
         `${fullOriginalBody}`;
+
+      let bodyHtml = '';
+      if (!asAttachment && email.bodyHtml && typeof document !== 'undefined') {
+        const template = document.createElement('template');
+        template.innerHTML = email.bodyHtml;
+        for (const image of template.content.querySelectorAll('img[src]')) {
+          const source = image.getAttribute('src') || '';
+          const cid = source.match(/^cid:(.+)$/i)?.[1]?.replace(/^<|>$/g, '').toLowerCase();
+          const attachment = cid ? email.attachments?.find((item) => item.cid?.replace(/^<|>$/g, '').toLowerCase() === cid) : undefined;
+          if (attachment) {
+            const query = new URLSearchParams({ blobId: attachment.blobId, name: attachment.name, inline: '1' });
+            image.setAttribute('src', `/api/mail/attachments?${query}`);
+          } else if (!source.startsWith('data:image/')) {
+            image.removeAttribute('src');
+          }
+        }
+        const fullHtml = sanitizeEmailHtml(template.innerHTML, { preserveReadingStyles: true });
+        const header = forwardedBlock.slice(0, forwardedBlock.length - fullOriginalBody.length).trim();
+        bodyHtml = `<p><br></p><div style="white-space: pre-wrap">${escapeHtmlText(header)}</div><blockquote>${fullHtml}</blockquote>`;
+      }
+
+      const files: JmapAttachment[] = asAttachment && email.blobId
+        ? [{ blobId: email.blobId, name: `${cleanSubj.replace(/[\u0000-\u001f/\\]/g, '_').slice(0, 184)}.eml`,
+          type: 'message/rfc822', size: email.sizeBytes, disposition: 'attachment', sourceMessageId: email.id }]
+        : email.attachments ? [...email.attachments] : [];
 
       setComposeState({
         isOpen: true,
@@ -3297,17 +3312,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         cc: [],
         bcc: [],
         subject: fwdSubject,
-        bodyText: `${sigPrefix}${forwardedBlock}`,
+        bodyText: asAttachment ? '' : forwardedBlock,
+        bodyHtml,
         quotedText: '',
         replyToMessageId: undefined,
         replyThreadId: null,
         replyInReplyTo: [],
         replyReferences: [],
-        attachments: email.attachments ? [...email.attachments] : [],
+        attachments: files,
         autoMatchedAlias: !matchedIdentity.isPrimary ? matchedIdentity.email : null,
       });
     },
-    [sortedJmapIdentities]
+    [sortedJmapIdentities, loadFullThread]
   );
 
 function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText: string } {
@@ -3338,6 +3354,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
 
   const openComposeDraft = useCallback(
     (draftEmail: JmapEmail) => {
+      if (draftEmail.folder !== 'drafts' || draftEmail.isSummaryOnly) return;
       const matchedIdentity =
         sortedJmapIdentities.find(
           (i) => i.email.toLowerCase() === draftEmail.from.email.toLowerCase()
@@ -3371,6 +3388,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
         bcc: (draftEmail.bcc || []).map((b) => b.email),
         subject: draftEmail.subject === '(No Subject)' ? '' : draftEmail.subject,
         bodyText,
+        bodyHtml: draftEmail.bodyHtml,
         quotedText,
         replyToMessageId: inReplyTo[0] || draftEmail.id,
         replyThreadId:
@@ -3442,7 +3460,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             subject: draft.subject || '(No Subject)',
             snippet: draft.bodyText.slice(0, 140),
             bodyText: draft.bodyText,
-            bodyHtml: `<div style="font-family: Inter, sans-serif; white-space: pre-wrap;">${draft.bodyText
+            bodyHtml: draft.bodyHtml || `<div style="font-family: Inter, sans-serif; white-space: pre-wrap;">${draft.bodyText
               .replace(/&/g, '&amp;')
               .replace(/</g, '&lt;')
               .replace(/>/g, '&gt;')
@@ -3451,8 +3469,8 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             receivedAt: new Date().toISOString(),
             isUnread: false,
             isFlagged: false,
-            hasAttachment: false,
-            attachments: [],
+            hasAttachment: Boolean(draft.attachments?.length),
+            attachments: draft.attachments || [],
             sizeBytes: draft.bodyText.length + 500,
             headers: {
               messageId: `<draft-${newDraftId}@${currentUser?.orgDomain || 'revlet.me'}>`,
@@ -3469,7 +3487,6 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             return [updatedDraftEmail, ...prev];
           });
 
-          setComposeState((prev) => ({ ...prev, draftId: newDraftId }));
           return { ok: true, draftId: newDraftId };
         }
         return { ok: false };

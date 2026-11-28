@@ -282,20 +282,32 @@ export function GmailSettingsModal({
     }
   };
 
+  const snippetStorageKey =
+    currentUser?.userId || currentUser?.email
+      ? `revlet_user_snippets:${String(currentUser.userId || currentUser.email).trim().toLowerCase()}`
+      : null;
+
   const loadSnippets = async () => {
+    try {
+      localStorage.removeItem('revlet_user_snippets');
+    } catch {}
+    if (!snippetStorageKey) {
+      setSnippets([]);
+      return;
+    }
     try {
       const res = await fetch('/api/mail/settings');
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.snippets)) {
           setSnippets(data.snippets);
-          localStorage.setItem('revlet_user_snippets', JSON.stringify(data.snippets));
+          localStorage.setItem(snippetStorageKey, JSON.stringify(data.snippets));
           return;
         }
       }
     } catch {}
     try {
-      const saved = localStorage.getItem('revlet_user_snippets');
+      const saved = localStorage.getItem(snippetStorageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -364,7 +376,9 @@ export function GmailSettingsModal({
     }
 
     setSnippets(next);
-    localStorage.setItem('revlet_user_snippets', JSON.stringify(next));
+    if (snippetStorageKey) {
+      localStorage.setItem(snippetStorageKey, JSON.stringify(next));
+    }
     window.dispatchEvent(new Event('revlet_snippets_updated'));
     void persistSnippetsToServer(next);
 
@@ -380,7 +394,9 @@ export function GmailSettingsModal({
   const handleDeleteSnippet = (id: string) => {
     const next = snippets.filter((s) => s.id !== id);
     setSnippets(next);
-    localStorage.setItem('revlet_user_snippets', JSON.stringify(next));
+    if (snippetStorageKey) {
+      localStorage.setItem(snippetStorageKey, JSON.stringify(next));
+    }
     window.dispatchEvent(new Event('revlet_snippets_updated'));
     void persistSnippetsToServer(next);
     if (editingSnippetId === id) {

@@ -1,86 +1,19 @@
-import zlib from 'zlib';
 import { NextRequest, NextResponse } from 'next/server';
+import { issueMailTransfer } from '@/lib/mail-transfer-ticket';
 import { requireSession } from '@/lib/route-auth';
 import {
   buildJmapBlobUrl,
   getJmapSessionMetadata,
   getStalwartConfig,
-  resolveStalwartAccountId,
+  resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
 
-const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024; // 25 MB
-const SERVER_COMPRESSION_ENABLED =
-  (process.env.REVLET_ATTACHMENT_COMPRESSION_ENABLED ?? 'true').toLowerCase() !== 'false';
-const SERVER_ZIP_MIN_BYTES = Math.max(
-  65536,
-  Number.parseInt(process.env.REVLET_FILE_ZIP_MIN_BYTES || '524288', 10) || 524288
-);
-const SERVER_COMPRESSIBLE_TEXT_EXT = new Set([
-  'csv', 'tsv', 'json', 'xml', 'log', 'txt', 'sql', 'html', 'htm', 'md', 'yaml', 'yml',
-]);
+import {
+  MAX_ATTACHMENT_BYTES,
+  signAttachmentMeta,
+} from '@/lib/mail-submission';
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32Buf(buf: Buffer): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) crc = CRC_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function packSingleFileZipServer(fileName: string, raw: Buffer): Buffer | null {
-  const deflated = zlib.deflateRawSync(raw, { level: zlib.constants.Z_BEST_COMPRESSION });
-  const nameBuf = Buffer.from(fileName, 'utf8');
-  const checksum = crc32Buf(raw);
-
-  const localHeader = Buffer.alloc(30 + nameBuf.length);
-  localHeader.writeUInt32LE(0x04034b50, 0);
-  localHeader.writeUInt16LE(20, 4);
-  localHeader.writeUInt16LE(0x0800, 6);
-  localHeader.writeUInt16LE(8, 8);
-  localHeader.writeUInt16LE(0, 10);
-  localHeader.writeUInt16LE(0x5421, 12);
-  localHeader.writeUInt32LE(checksum, 14);
-  localHeader.writeUInt32LE(deflated.length, 18);
-  localHeader.writeUInt32LE(raw.length, 22);
-  localHeader.writeUInt16LE(nameBuf.length, 26);
-  localHeader.writeUInt16LE(0, 28);
-  nameBuf.copy(localHeader, 30);
-
-  const centralHeader = Buffer.alloc(46 + nameBuf.length);
-  centralHeader.writeUInt32LE(0x02014b50, 0);
-  centralHeader.writeUInt16LE(20, 4);
-  centralHeader.writeUInt16LE(20, 6);
-  centralHeader.writeUInt16LE(0x0800, 8);
-  centralHeader.writeUInt16LE(8, 10);
-  centralHeader.writeUInt16LE(0, 12);
-  centralHeader.writeUInt16LE(0x5421, 14);
-  centralHeader.writeUInt32LE(checksum, 16);
-  centralHeader.writeUInt32LE(deflated.length, 20);
-  centralHeader.writeUInt32LE(raw.length, 24);
-  centralHeader.writeUInt16LE(nameBuf.length, 28);
-  centralHeader.writeUInt32LE(0, 42);
-  nameBuf.copy(centralHeader, 46);
-
-  const centralOffset = localHeader.length + deflated.length;
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(1, 8);
-  eocd.writeUInt16LE(1, 10);
-  eocd.writeUInt32LE(centralHeader.length, 12);
-  eocd.writeUInt32LE(centralOffset, 16);
-
-  const zipBuf = Buffer.concat([localHeader, deflated, centralHeader, eocd]);
-  return zipBuf.length < raw.length * 0.65 ? zipBuf : null;
-}
 const SAFE_INLINE_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -89,8 +22,64 @@ const SAFE_INLINE_IMAGE_TYPES = new Set([
   'image/webp',
 ]);
 
-function sanitizeDownloadFilename(name: string): string {
-  return name.replace(/[^a-zA-Z0-9._\-\s]/g, '_').trim().slice(0, 120) || 'attachment';
+function safeFilename(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim().slice(0, 200) || 'attachment';
+}
+
+function inlineImageType(bytes: Uint8Array): string | undefined {
+  const ascii = (offset: number, end: number) => String.fromCharCode(...bytes.slice(offset, end));
+  if (bytes[0] === 137 && ascii(1, 8) === 'PNG\r\n\x1a\n') return 'image/png';
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
+  if (['GIF87a', 'GIF89a'].includes(ascii(0, 6))) return 'image/gif';
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+}
+
+async function inspectImageStream(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  const prefix = new Uint8Array(12);
+  let written = 0;
+  while (written < prefix.length) {
+    const next = await reader.read();
+    if (next.done) break;
+    chunks.push(next.value);
+    const head = next.value.subarray(0, prefix.length - written);
+    prefix.set(head, written);
+    written += head.length;
+  }
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (chunks.length) {
+        controller.enqueue(chunks.shift()!);
+        return;
+      }
+      const next = await reader.read();
+      if (next.done) controller.close();
+      else controller.enqueue(next.value);
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+  return { type: inlineImageType(prefix.subarray(0, written)), body: stream };
+}
+
+export async function PUT(req: NextRequest) {
+  const auth = requireSession(req);
+  if (!auth.ok) return auth.response;
+  try {
+    const file = await req.json();
+    if (typeof file?.name !== 'string' || !Number.isSafeInteger(file?.size) || file.size < 0 ||
+        file.size > MAX_ATTACHMENT_BYTES) {
+      return NextResponse.json({ ok: false, error: 'Invalid attachment size or name.' }, { status: 400 });
+    }
+    const type = typeof file.type === 'string' && /^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/i.test(file.type)
+      ? file.type : 'application/octet-stream';
+    if (!process.env.REVLET_MAIL_TRANSFER_URL) return NextResponse.json({ ok: true, transfer: null });
+    const accountId = await resolveStalwartAccountIdForSession(auth.session);
+    const transfer = issueMailTransfer({ operation: 'upload', accountId, name: safeFilename(file.name), type, size: file.size });
+    return NextResponse.json({ ok: true, transfer: transfer && { url: transfer.url.toString(), token: transfer.token } });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Could not authorize the upload.' }, { status: 503 });
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -99,104 +88,78 @@ export async function POST(req: NextRequest) {
   const { session } = auth;
 
   try {
-    const formData = await req.formData();
-    const file = formData.get('file');
-    if (!(file instanceof File)) {
-      return NextResponse.json({ ok: false, error: 'Missing file in upload' }, { status: 400 });
+    const nameHeader = req.headers.get('x-revlet-file-name');
+    const contentLength = req.headers.get('content-length');
+    if (contentLength && Number(contentLength) > MAX_ATTACHMENT_BYTES + (nameHeader ? 0 : 64 * 1024)) {
+      return NextResponse.json({ ok: false, error: 'Attachment exceeds the per-file limit.' }, { status: 413 });
     }
 
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      return NextResponse.json(
-        { ok: false, error: 'Attachment exceeds 25 MB limit' },
-        { status: 413 }
-      );
-    }
-
-    const accountId = await resolveStalwartAccountId(session.email);
-    if (!accountId) {
-      return NextResponse.json(
-        { ok: false, error: 'Could not resolve mail account for upload' },
-        { status: 404 }
-      );
-    }
-
-    const { authHeader } = getStalwartConfig();
-    let uploadTemplate: string | undefined;
-    try {
-      const jmapSession = await getJmapSessionMetadata();
-      uploadTemplate = jmapSession?.uploadUrl;
-    } catch {
-      // Fall back to standard Stalwart JMAP upload path
-    }
-
-    const uploadUrl = buildJmapBlobUrl(uploadTemplate, `/jmap/upload/${encodeURIComponent(accountId)}/`, {
-      accountId,
-    });
-
-    let buffer: Buffer = Buffer.from(await file.arrayBuffer());
-    const originalSize = buffer.length;
-    let contentType = file.type || 'application/octet-stream';
-    let finalName = file.name || 'attachment';
-
-    // Server-side lossless ZIP compression fallback for large raw text/data uploads
-    if (SERVER_COMPRESSION_ENABLED && buffer.length >= SERVER_ZIP_MIN_BYTES) {
-      const ext = (finalName.split('.').pop() || '').toLowerCase();
-      if (SERVER_COMPRESSIBLE_TEXT_EXT.has(ext) || contentType.startsWith('text/')) {
-        const zipped = packSingleFileZipServer(finalName, buffer);
-        if (zipped) {
-          buffer = zipped;
-          contentType = 'application/zip';
-          finalName = `${finalName}.zip`;
-        }
+    let fileBody: ReadableStream<Uint8Array> | undefined;
+    let declaredBytes: number;
+    let name: string;
+    let type: string;
+    if (nameHeader) {
+      declaredBytes = Number(req.headers.get('x-revlet-file-size') ?? -1);
+      if (!req.body || !Number.isSafeInteger(declaredBytes) || declaredBytes < 0 ||
+          (contentLength !== null && Number(contentLength) !== declaredBytes)) {
+        return NextResponse.json({ ok: false, error: 'Invalid upload length.' }, { status: 400 });
       }
+      name = safeFilename(decodeURIComponent(nameHeader));
+      type = req.headers.get('content-type') || 'application/octet-stream';
+      fileBody = req.body;
+    } else {
+      if (!contentLength || !/^\d+$/.test(contentLength)) {
+        return NextResponse.json({ ok: false, error: 'Upload length is required.' }, { status: 411 });
+      }
+      const file = (await req.formData()).get('file');
+      if (!(file instanceof File)) {
+        return NextResponse.json({ ok: false, error: 'Missing file in upload.' }, { status: 400 });
+      }
+      declaredBytes = file.size;
+      name = safeFilename(file.name);
+      type = file.type || 'application/octet-stream';
+      fileBody = file.stream();
     }
+    if (declaredBytes > MAX_ATTACHMENT_BYTES) {
+      return NextResponse.json({ ok: false, error: 'Attachment exceeds the per-file limit.' }, { status: 413 });
+    }
+    if (!/^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/i.test(type)) type = 'application/octet-stream';
 
-    const res = await stalwartFetch(uploadUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: authHeader,
-        'Content-Type': contentType,
+    const accountId = await resolveStalwartAccountIdForSession(session);
+    const { authHeader } = getStalwartConfig();
+    const jmap = await getJmapSessionMetadata().catch(() => null);
+    const uploadUrl = buildJmapBlobUrl(jmap?.uploadUrl, `/jmap/upload/${encodeURIComponent(accountId)}/`, { accountId });
+    let bytes = 0;
+    const boundedBody = fileBody.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        if (bytes > declaredBytes) throw new Error('Upload length exceeded the declared size.');
+        controller.enqueue(chunk);
       },
-      body: buffer,
+      flush() {
+        if (bytes !== declaredBytes) throw new Error('Upload length did not match the declaration.');
+      },
+    }));
+    const res = await stalwartFetch(uploadUrl, {
+      method: 'POST', headers: { Authorization: authHeader, 'Content-Type': type },
+      body: boundedBody, timeoutMs: 90000, signal: req.signal,
     });
-
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      return NextResponse.json(
-        { ok: false, error: `Stalwart upload failed (${res.status}): ${errText || res.statusText}` },
-        { status: 502 }
-      );
+      return NextResponse.json({ ok: false, error: 'The mail server could not store the attachment.' }, { status: 502 });
     }
 
     const data = await res.json();
-    if (!data?.blobId) {
-      return NextResponse.json(
-        { ok: false, error: 'Stalwart did not return a blobId' },
-        { status: 502 }
-      );
+    if (typeof data?.blobId !== 'string' || typeof data?.size !== 'number' ||
+        data.size !== declaredBytes || bytes !== declaredBytes) {
+      return NextResponse.json({ ok: false, error: 'The mail server did not confirm the attachment size.' }, { status: 502 });
     }
-
-    const storedSize = Number(data.size ?? buffer.length);
-    return NextResponse.json({
-      ok: true,
-      attachment: {
-        blobId: String(data.blobId),
-        name: finalName,
-        type: contentType,
-        size: storedSize,
-      },
-      compression: {
-        originalSize,
-        storedSize,
-        savedPercent:
-          originalSize > storedSize ? Math.round(((originalSize - storedSize) / originalSize) * 100) : 0,
-      },
-    });
-  } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Attachment upload failed' },
-      { status: 500 }
-    );
+    const verificationToken = signAttachmentMeta({ blobId: data.blobId, accountId, ownerEmail: session.email, name, type, size: data.size });
+    return NextResponse.json({ ok: true, attachment: {
+      blobId: data.blobId, name, type, size: data.size,
+      ...(verificationToken ? { verificationToken } : {}),
+    } });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Upload failed. Reconnect or choose a smaller file and retry.' }, { status: 502 });
   }
 }
 
@@ -207,18 +170,21 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const blobId = (searchParams.get('blobId') || '').trim();
-  const name = sanitizeDownloadFilename(searchParams.get('name') || 'attachment');
-  const type = (searchParams.get('type') || 'application/octet-stream').trim();
+  const name = safeFilename(searchParams.get('name') || 'attachment');
   const inlineRequested = searchParams.get('inline') === '1';
 
-  if (!blobId || !/^[a-zA-Z0-9._:-]{1,256}$/.test(blobId)) {
+  if (!blobId || blobId === '.' || blobId === '..' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(blobId)) {
     return NextResponse.json({ ok: false, error: 'Invalid blobId' }, { status: 400 });
   }
 
   try {
-    const accountId = await resolveStalwartAccountId(session.email);
-    if (!accountId) {
-      return NextResponse.json({ ok: false, error: 'Account not found' }, { status: 404 });
+    const accountId = await resolveStalwartAccountIdForSession(session);
+    if (!inlineRequested) {
+      const transfer = issueMailTransfer({ operation: 'download', accountId, blobId, name, type: 'application/octet-stream' });
+      if (transfer) {
+        transfer.url.searchParams.set('ticket', transfer.token);
+        return NextResponse.redirect(transfer.url, { status: 307, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
+      }
     }
 
     const { authHeader } = getStalwartConfig();
@@ -233,12 +199,13 @@ export async function GET(req: NextRequest) {
     const downloadUrl = buildJmapBlobUrl(
       downloadTemplate,
       `/jmap/download/${encodeURIComponent(accountId)}/${encodeURIComponent(blobId)}/${encodeURIComponent(name)}`,
-      { accountId, blobId, name, type }
+      { accountId, blobId, name, type: 'application/octet-stream' }
     );
 
     const res = await stalwartFetch(downloadUrl, {
       method: 'GET',
       headers: { Authorization: authHeader },
+      timeoutMs: 90000, signal: req.signal,
     });
 
     if (!res.ok) {
@@ -248,17 +215,17 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const arrayBuffer = await res.arrayBuffer();
-    const allowInline = inlineRequested && SAFE_INLINE_IMAGE_TYPES.has(type.toLowerCase());
-    const responseType = allowInline ? type : 'application/octet-stream';
-
-    return new NextResponse(arrayBuffer, {
-      status: 200,
+    if (!res.body) return NextResponse.json({ ok: false, error: 'Attachment body unavailable.' }, { status: 502 });
+    const preview = inlineRequested ? await inspectImageStream(res.body) : { body: res.body, type: undefined };
+    const allowInline = Boolean(preview.type && SAFE_INLINE_IMAGE_TYPES.has(preview.type));
+    const asciiName = name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const utf8Name = encodeURIComponent(name).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16)}`);
+    return new NextResponse(preview.body, {
       headers: {
-        'Content-Type': responseType,
-        'Content-Disposition': `${allowInline ? 'inline' : 'attachment'}; filename="${name}"`,
+        'Content-Type': allowInline ? preview.type! : 'application/octet-stream',
+        'Content-Disposition': `${allowInline ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`,
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, max-age=300',
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (err: any) {

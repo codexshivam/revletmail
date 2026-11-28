@@ -10,6 +10,9 @@ import {
   StalwartResolutionError,
 } from '@/lib/mail-server-client';
 import { fetchPersistedUserState } from '@/lib/user-settings-store';
+import { submitOutboundMail } from '@/lib/mail-submission';
+import { requireSession } from '@/lib/route-auth';
+import { getMailSubjectError } from '@/lib/mail-subject';
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
   const data = await callStalwartJmapRaw(methodCalls);
@@ -101,31 +104,15 @@ function mapRawJmapEmail(
     else if (roles.length > 0) folder = roles[0];
   }
 
-  let bodyText = e.preview || '';
-  let bodyHtml = '';
-  if (!isSummaryOnly) {
-    if (e.textBody && Array.isArray(e.textBody) && e.bodyValues) {
-      for (const part of e.textBody) {
-        if (part.partId && e.bodyValues[part.partId]?.value) {
-          bodyText = e.bodyValues[part.partId].value;
-          break;
-        }
-      }
-    }
-    if (e.htmlBody && Array.isArray(e.htmlBody) && e.bodyValues) {
-      for (const part of e.htmlBody) {
-        if (part.partId && e.bodyValues[part.partId]?.value) {
-          bodyHtml = e.bodyValues[part.partId].value;
-          break;
-        }
-      }
-    }
-    if (!bodyHtml) {
-      bodyHtml = `<div style="white-space: pre-wrap; font-family: sans-serif; font-size: 14px; line-height: 1.5; color: #1e293b;">${escapeHtml(
-        bodyText
-      )}</div>`;
-    }
-  }
+  let bodyTruncated = false;
+  const getBodyParts = (parts: unknown) => Array.isArray(parts)
+    ? parts.flatMap((part) => {
+        const value = part?.partId ? e.bodyValues?.[part.partId] : undefined;
+        if (value?.isTruncated === true) bodyTruncated = true;
+        return typeof value?.value === 'string' && value.value ? [value.value] : [];
+      }) : [];
+  const bodyText = isSummaryOnly ? e.preview || '' : getBodyParts(e.textBody).join('\n\n');
+  const bodyHtml = isSummaryOnly ? '' : getBodyParts(e.htmlBody).join('\n');
 
   const rawFromEmail = (e.from?.[0]?.email || '').trim();
   const isSesMailerDaemon = /^mailer-daemon@(?:[\w-]+\.)*amazonses\.com$/i.test(rawFromEmail);
@@ -181,6 +168,7 @@ function mapRawJmapEmail(
         .filter((att: any) => att && att.blobId)
         .map((att: any) => ({
           blobId: String(att.blobId),
+          sourceMessageId: String(e.id),
           name: String(att.name || 'attachment'),
           type: String(att.type || 'application/octet-stream'),
           size: Number(att.size || 0),
@@ -190,6 +178,12 @@ function mapRawJmapEmail(
     : [];
 
   const rawHeaders = !isSummaryOnly && Array.isArray(e.headers) ? e.headers : [];
+  const correlationHeader = folder === 'sent' ? rawHeaders.find((header: any) =>
+    String(header?.name || '').toLowerCase() === 'x-revlet-submission'
+  )?.value : undefined;
+  const revletSubmissionId = typeof correlationHeader === 'string'
+    ? correlationHeader.trim().match(/^([a-zA-Z0-9_-]{1,128})\.[a-f0-9]{64}$/)?.[1]
+    : undefined;
   const listUnsubHeader = rawHeaders.find(
     (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
   );
@@ -235,6 +229,7 @@ function mapRawJmapEmail(
     snippet: (e.preview || bodyText || '').slice(0, 140),
     bodyText,
     bodyHtml,
+    bodyTruncated,
     receivedAt: e.receivedAt || new Date().toISOString(),
     isUnread: !e.keywords?.$seen,
     isFlagged: Boolean(e.keywords?.$flagged),
@@ -251,8 +246,7 @@ function mapRawJmapEmail(
       messageId: e.messageId?.[0] || '',
       inReplyTo: Array.isArray(e.inReplyTo) ? e.inReplyTo : [],
       references: Array.isArray(e.references) ? e.references : [],
-      dkimResult: 'PASS',
-      spfResult: 'PASS',
+      ...(revletSubmissionId ? { revletSubmissionId } : {}),
     },
   };
 }
@@ -1000,18 +994,17 @@ function extractEmail(raw: string): string {
  * (Email/set + EmailSubmission/set).
  */
 export async function POST(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const session = verifySessionToken(token);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
-  }
+  const auth = requireSession(req);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   try {
     const body = await req.json().catch(() => ({}));
+    const subject = typeof body.subject === 'string' ? body.subject : '';
+    const subjectError = getMailSubjectError(subject);
+    if (subjectError) {
+      return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
+    }
     const rawTo: string[] = Array.isArray(body.to) ? body.to : [];
     const rawCc: string[] = Array.isArray(body.cc) ? body.cc : [];
     const rawBcc: string[] = Array.isArray(body.bcc) ? body.bcc : [];
@@ -1026,71 +1019,21 @@ export async function POST(req: NextRequest) {
       new Set(rawBcc.map(extractEmail).filter((e) => e.includes('@')))
     );
 
-    if (cleanTo.length === 0) {
+    if (cleanTo.length + cleanCc.length + cleanBcc.length === 0) {
       return NextResponse.json(
-        { ok: false, error: 'At least one valid recipient email address is required.' },
+        { ok: false, error: 'At least one valid recipient email address (To, Cc, or Bcc) is required.' },
         { status: 400 }
       );
     }
 
-    const allowedSenders = new Set([
-      session.email.toLowerCase(),
-      ...(session.aliases || []).map((a) => a.toLowerCase()),
-      ...(session.sharedMailboxes || [])
-        .filter((sm) => sm.accessLevel === 'FULL_ACCESS' || sm.accessLevel === 'SEND_AS')
-        .map((sm) => sm.email.toLowerCase()),
-    ]);
     const requestedFrom =
       typeof body.fromEmail === 'string' && body.fromEmail.trim()
         ? body.fromEmail.trim().toLowerCase()
         : session.email.toLowerCase();
-    if (!allowedSenders.has(requestedFrom)) {
-      return NextResponse.json(
-        { ok: false, error: 'Forbidden: Selected sender address is no longer authorized for this account. Choose an available sender.' },
-        { status: 403 }
-      );
-    }
-    const senderEmail = requestedFrom;
     const senderName =
       (typeof body.fromName === 'string' && body.fromName.trim()) ||
       session.displayName ||
-      senderEmail.split('@')[0];
-
-    const finalSubject =
-      typeof body.subject === 'string' && body.subject.trim()
-        ? body.subject.trim()
-        : '(No Subject)';
-    const rawText = typeof body.bodyText === 'string' ? body.bodyText : '';
-    const rawHtml =
-      typeof body.bodyHtml === 'string' && body.bodyHtml.trim()
-        ? body.bodyHtml
-        : `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a; white-space: pre-wrap;">${escapeHtml(
-            rawText
-          )}</div>`;
-
-    const gov = await evaluateOutboundGovernance({
-      orgId: session.orgId,
-      actorUid: session.userId,
-      senderEmail,
-      recipients: Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc])),
-      to: cleanTo,
-      cc: cleanCc,
-      bcc: cleanBcc,
-      subject: finalSubject,
-      bodyText: rawText,
-      bodyHtml: rawHtml,
-      attachments: Array.isArray(body.attachments) ? body.attachments : [],
-    });
-
-    if (!gov.allowed) {
-      return NextResponse.json(
-        { ok: false, error: gov.blockReason || 'Message blocked by organization DLP/Transport policy.' },
-        { status: gov.policyUnavailable ? 503 : 403 }
-      );
-    }
-
-    const finalText = gov.bodyText;
-    const finalHtml = gov.bodyHtml;
+      requestedFrom.split('@')[0];
 
     const accountId = await resolveStalwartAccountIdForSession(session);
     if (!accountId) {
@@ -1100,471 +1043,49 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Discover the user's Sent mailbox ID and JMAP Identity ID on Stalwart
-    const metaResponses = await callStalwartJmap([
-      ['Mailbox/get', { accountId, ids: null }, 'mb'],
-      ['Identity/get', { accountId, ids: null }, 'id'],
-    ]);
-
-    const mbList: any[] =
-      metaResponses.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1]?.list || [];
-    const idList: any[] =
-      metaResponses.find((r: any) => r[0] === 'Identity/get' && r[2] === 'id')?.[1]?.list || [];
-
-    const sentMb =
-      mbList.find((m) => (m.role || '').toLowerCase() === 'sent') ||
-      mbList.find((m) => (m.name || '').toLowerCase().includes('sent')) ||
-      mbList.find((m) => (m.role || '').toLowerCase() === 'inbox') ||
-      mbList[0];
-
-    const sentMailboxId = sentMb?.id || 'e';
-
-    let matchedIdentity = idList.find(
-      (i) => (i.email || '').toLowerCase() === senderEmail
-    );
-
-    // If sending as an authorized alias that doesn't yet have a JMAP Identity object, create one
-    if (!matchedIdentity && senderEmail) {
-      try {
-        const createIdRes = await callStalwartJmap([
-          [
-            'Identity/set',
-            {
-              accountId,
-              create: {
-                newId: {
-                  name: senderName,
-                  email: senderEmail,
-                },
-              },
-            },
-            'cid',
-          ],
-        ]);
-        const createdIdObj = createIdRes.find(
-          (r: any) => r[0] === 'Identity/set' && r[2] === 'cid'
-        )?.[1]?.created?.newId;
-        if (createdIdObj?.id) {
-          matchedIdentity = { id: createdIdObj.id, email: senderEmail, name: senderName };
-        }
-      } catch {
-        // Fallback to primary identity if Identity/set fails
-      }
-    }
-
-    const identityId = matchedIdentity?.id || idList[0]?.id || 'b';
-
-    const toObjs = cleanTo.map((email) => ({ name: email.split('@')[0], email }));
-    const ccObjs =
-      cleanCc.length > 0
-        ? cleanCc.map((email) => ({ name: email.split('@')[0], email }))
-        : undefined;
-    const bccObjs =
-      cleanBcc.length > 0
-        ? cleanBcc.map((email) => ({ name: email.split('@')[0], email }))
-        : undefined;
-    const allRecipients = Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc]));
-
-    // 2. Outbound Quota verification & counter increment with Revlet Control Plane (fail closed)
-    const controlPlaneUrl = (
-      process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
-    ).replace(/\/$/, '');
-    const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-
-    if (!internalSecret) {
-      return NextResponse.json(
-        { ok: false, error: 'Outbound quota service configuration missing.' },
-        { status: 500 }
-      );
-    }
-
-    const quotaController = new AbortController();
-    const quotaTimer = setTimeout(() => quotaController.abort(), 5000);
-    try {
-      const quotaRes = await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${internalSecret}`,
-        },
-        body: JSON.stringify({
-          fromEmail: senderEmail,
-          recipientCount: allRecipients.length,
-        }),
-        signal: quotaController.signal,
-        cache: 'no-store',
-      });
-      const quotaData = await quotaRes.json().catch(() => ({}));
-      if (!quotaRes.ok || quotaData.ok === false) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error:
-              quotaData.smtpMessage ||
-              quotaData.error ||
-              'Outbound email quota exceeded or email service paused.',
-          },
-          { status: quotaRes.status >= 400 && quotaRes.status < 600 ? quotaRes.status : 429 }
-        );
-      }
-    } catch (quotaErr) {
-      console.warn('[POST /api/mail/emails] Quota check error:', quotaErr);
-      return NextResponse.json(
-        { ok: false, error: 'Outbound quota verification unavailable. Please try again.' },
-        { status: 503 }
-      );
-    } finally {
-      clearTimeout(quotaTimer);
-    }
-
-    const inReplyTo = Array.isArray(body.inReplyTo)
-      ? body.inReplyTo
-          .filter((v: unknown): v is string => typeof v === 'string' && Boolean(v.trim()))
-          .map((v: string) => v.trim().replace(/^<|>$/g, ''))
-      : [];
-    const references = Array.isArray(body.references)
-      ? body.references
-          .filter((v: unknown): v is string => typeof v === 'string' && Boolean(v.trim()))
-          .map((v: string) => v.trim().replace(/^<|>$/g, ''))
-      : [];
-
-    const validAttachments = Array.isArray(body.attachments)
-      ? body.attachments
-          .filter((a: any) => a && typeof a.blobId === 'string' && a.blobId.trim())
-          .map((a: any) => ({
-            blobId: a.blobId.trim(),
-            type: typeof a.type === 'string' && a.type ? a.type : 'application/octet-stream',
-            name: typeof a.name === 'string' && a.name ? a.name : 'attachment',
-            ...(a.cid ? { cid: String(a.cid) } : {}),
-            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
-          }))
-      : [];
-
-    const requestReadReceipt = Boolean(body.requestReadReceipt);
-
-    emitSiemAuditEvent({
+    const result = await submitOutboundMail({
       orgId: session.orgId,
       actorUid: session.userId,
-      actorEmail: senderEmail,
-      action: 'MAIL_SENT',
-      target: allRecipients.join(', '),
-      metadata: { subject: finalSubject, attachmentCount: validAttachments.length },
-    }).catch(() => {});
+      ownerEmail: session.email,
+      accountId,
+      fromEmail: requestedFrom,
+      fromName: senderName,
+      to: cleanTo,
+      cc: cleanCc,
+      bcc: cleanBcc,
+      subject,
+      bodyText: typeof body.bodyText === 'string' ? body.bodyText : '',
+      bodyHtml: typeof body.bodyHtml === 'string' ? body.bodyHtml : '',
+      inReplyTo: Array.isArray(body.inReplyTo) ? body.inReplyTo : [],
+      references: Array.isArray(body.references) ? body.references : [],
+      attachments: Array.isArray(body.attachments) ? body.attachments : [],
+      requestReadReceipt: Boolean(body.requestReadReceipt),
+      submissionId: typeof body.submissionId === 'string' ? body.submissionId : undefined,
+      draftId: typeof body.draftId === 'string' ? body.draftId : null,
+    });
 
-    // 3. Create the message in Sent Items and submit via JMAP EmailSubmission/set
-    const submitResponses = await callStalwartJmap([
-      [
-        'Email/set',
-        {
-          accountId,
-          create: {
-            msg1: {
-              mailboxIds: { [sentMailboxId]: true },
-              keywords: { $seen: true },
-              from: [{ name: senderName, email: senderEmail }],
-              ...(senderEmail !== session.email.toLowerCase()
-                ? { replyTo: [{ name: senderName, email: senderEmail }] }
-                : {}),
-              to: toObjs,
-              ...(ccObjs ? { cc: ccObjs } : {}),
-              ...(bccObjs ? { bcc: bccObjs } : {}),
-              ...(inReplyTo.length > 0 ? { inReplyTo } : {}),
-              ...(references.length > 0 ? { references } : {}),
-              ...(requestReadReceipt ? { 'header:Disposition-Notification-To': senderEmail } : {}),
-              subject: finalSubject,
-              bodyValues: {
-                text: { value: finalText },
-                html: { value: finalHtml },
-              },
-              textBody: [{ partId: 'text', type: 'text/plain' }],
-              htmlBody: [{ partId: 'html', type: 'text/html' }],
-              ...(validAttachments.length > 0 ? { attachments: validAttachments } : {}),
-            },
-          },
-        },
-        'c1',
-      ],
-      [
-        'EmailSubmission/set',
-        {
-          accountId,
-          create: {
-            sub1: {
-              emailId: '#msg1',
-              identityId,
-              envelope: {
-                mailFrom: { email: senderEmail, parameters: null },
-                rcptTo: allRecipients.map((email) => ({ email, parameters: null })),
-              },
-            },
-          },
-        },
-        's1',
-      ],
-    ]);
-
-    const emailSetEntry = submitResponses.find((r: any) => r[2] === 'c1');
-    if (!emailSetEntry || emailSetEntry[0] === 'error') {
-      const desc =
-        emailSetEntry?.[1]?.description || 'Failed to create message on mail server.';
-      return NextResponse.json({ ok: false, error: desc }, { status: 502 });
-    }
-
-    const notCreatedMsg = emailSetEntry[1]?.notCreated?.msg1;
-    if (notCreatedMsg) {
+    if (!result.ok) {
       return NextResponse.json(
         {
           ok: false,
-          error: notCreatedMsg.description || `Email creation rejected (${notCreatedMsg.type})`,
+          error: result.error || 'Failed to send email',
+          deliveryState: result.deliveryState,
+          recipientStatus: result.recipientStatus,
+          failedRecipients: result.failedRecipients,
         },
-        { status: 400 }
+        { status: result.status || 502 }
       );
-    }
-
-    const createdMsg = emailSetEntry[1]?.created?.msg1 || {};
-    const subSetEntry = submitResponses.find((r: any) => r[2] === 's1');
-    if (!subSetEntry || subSetEntry[0] === 'error') {
-      const desc =
-        subSetEntry?.[1]?.description || 'Failed to submit message for outbound delivery.';
-      return NextResponse.json({ ok: false, error: desc }, { status: 502 });
-    }
-
-    let createdSub = subSetEntry[1]?.created?.sub1 || {};
-    const notCreatedSub = subSetEntry[1]?.notCreated?.sub1;
-    if (notCreatedSub) {
-      // If sending from a Shared Mailbox (which is an x:MailingList principal on Stalwart),
-      // retry EmailSubmission/set using the authenticated delegate's envelope address on the same SES domain
-      if (createdMsg.id && senderEmail !== session.email.toLowerCase()) {
-        const fallbackSubRes = await callStalwartJmap([
-          [
-            'EmailSubmission/set',
-            {
-              accountId,
-              create: {
-                subFallback: {
-                  emailId: createdMsg.id,
-                  identityId: idList[0]?.id || identityId,
-                  envelope: {
-                    mailFrom: { email: session.email.toLowerCase(), parameters: null },
-                    rcptTo: allRecipients.map((email) => ({ email, parameters: null })),
-                  },
-                },
-              },
-            },
-            'sFallback',
-          ],
-        ]);
-        const fbEntry = fallbackSubRes.find((r: any) => r[2] === 'sFallback');
-        const fbCreated = fbEntry?.[1]?.created?.subFallback;
-        if (fbCreated) {
-          createdSub = fbCreated;
-        } else {
-          const fbNotCreated = fbEntry?.[1]?.notCreated?.subFallback;
-          return NextResponse.json(
-            {
-              ok: false,
-              error:
-                fbNotCreated?.description ||
-                notCreatedSub.description ||
-                `Outbound submission rejected (${notCreatedSub.type})`,
-            },
-            { status: 400 }
-          );
-        }
-      } else {
-        return NextResponse.json(
-          {
-            ok: false,
-            error:
-              notCreatedSub.description || `Outbound submission rejected (${notCreatedSub.type})`,
-          },
-          { status: 400 }
-        );
-      }
-    }
-
-    // Replicate sent message to other FULL_ACCESS / READ_ONLY delegates when sending as a Shared Mailbox
-    const isSharedMailboxSender = (session.sharedMailboxes || []).some(
-      (sm) => (sm.email || '').toLowerCase() === senderEmail
-    );
-    if (isSharedMailboxSender && session.orgDomain) {
-      (async () => {
-        try {
-          const dirRes = await fetch(
-            `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(session.orgDomain)}`,
-            {
-              headers: { Authorization: `Bearer ${internalSecret}` },
-              cache: 'no-store',
-            }
-          );
-          if (!dirRes.ok) return;
-          const dirData = await dirRes.json().catch(() => ({}));
-          const smEntry = (dirData.sharedMailboxes || []).find(
-            (s: any) => String(s?.email || '').toLowerCase() === senderEmail
-          );
-          if (!smEntry || !Array.isArray(smEntry.delegates)) return;
-          for (const del of smEntry.delegates) {
-            const delEmail = String(del?.email || '').toLowerCase().trim();
-            if (
-              !delEmail ||
-              delEmail === session.email.toLowerCase() ||
-              (del.accessLevel !== 'FULL_ACCESS' && del.accessLevel !== 'READ_ONLY')
-            ) {
-              continue;
-            }
-            const delAccId = await resolveStalwartAccountId(delEmail);
-            if (!delAccId) continue;
-            const delMbRes = await callStalwartJmap([
-              ['Mailbox/get', { accountId: delAccId, ids: null }, 'dmb'],
-            ]);
-            const delMbList: any[] =
-              delMbRes.find((r: any) => r[0] === 'Mailbox/get')?.[1]?.list || [];
-            const delSentMb =
-              delMbList.find((m) => (m.role || '').toLowerCase() === 'sent') ||
-              delMbList.find((m) => (m.name || '').toLowerCase().includes('sent')) ||
-              delMbList[0];
-            if (!delSentMb?.id) continue;
-            await callStalwartJmap([
-              [
-                'Email/set',
-                {
-                  accountId: delAccId,
-                  create: {
-                    sharedCopy: {
-                      mailboxIds: { [delSentMb.id]: true },
-                      keywords: { $seen: true },
-                      from: [{ name: senderName, email: senderEmail }],
-                      replyTo: [{ name: senderName, email: senderEmail }],
-                      to: toObjs,
-                      ...(ccObjs ? { cc: ccObjs } : {}),
-                      ...(inReplyTo.length > 0 ? { inReplyTo } : {}),
-                      ...(references.length > 0 ? { references } : {}),
-                      subject: finalSubject,
-                      bodyValues: {
-                        text: { value: finalText },
-                        html: { value: finalHtml },
-                      },
-                      textBody: [{ partId: 'text', type: 'text/plain' }],
-                      htmlBody: [{ partId: 'html', type: 'text/html' }],
-                    },
-                  },
-                },
-                'cCopy',
-              ],
-            ]);
-          }
-        } catch {
-          // Non-fatal background sync for shared mailbox delegates
-        }
-      })();
-    }
-
-    // 3. Poll EmailSubmission/get briefly to verify real SMTP / AWS SES relay status
-    let finalSmtpMessage = `250 2.0.0 OK — Delivered (${allRecipients.join(', ')})`;
-    if (createdSub.id) {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        await new Promise((r) => setTimeout(r, 900));
-        try {
-          const statusRes = await callStalwartJmap([
-            ['EmailSubmission/get', { accountId, ids: [createdSub.id] }, 'sg'],
-          ]);
-          const subObj = statusRes.find(
-            (r: any) => r[0] === 'EmailSubmission/get' && r[2] === 'sg'
-          )?.[1]?.list?.[0];
-
-          const deliveryStatus = subObj?.deliveryStatus;
-          if (deliveryStatus && typeof deliveryStatus === 'object') {
-            const entries = Object.entries(deliveryStatus) as [
-              string,
-              { delivered?: string; smtpReply?: string }
-            ][];
-
-            const failedEntry = entries.find(
-              ([, info]) =>
-                info.delivered === 'no' ||
-                (info.smtpReply &&
-                  (info.smtpReply.includes('Access denied') ||
-                    info.smtpReply.includes('Authentication failed') ||
-                    info.smtpReply.includes('554') ||
-                    info.smtpReply.includes('550') ||
-                    info.smtpReply.includes('535')))
-            );
-
-            if (failedEntry) {
-              const [failedRcpt, failedInfo] = failedEntry;
-              // Remove the rejected message from Sent Items so it doesn't appear as sent
-              if (createdMsg.id) {
-                await callStalwartJmap([
-                  ['Email/set', { accountId, destroy: [createdMsg.id] }, 'del'],
-                ]).catch(() => {});
-              }
-
-              let errorMsg = `Delivery to ${failedRcpt} failed: ${
-                failedInfo.smtpReply || 'Rejected by outbound relay'
-              }`;
-
-              if (
-                failedInfo.smtpReply?.includes('554') &&
-                failedInfo.smtpReply?.toLowerCase().includes('not verified')
-              ) {
-                const domain = senderEmail.split('@')[1] || 'domain';
-                errorMsg = `Sending failed: ${domain} domain identity DKIM records were recently provisioned and are propagating with AWS SES. Once AWS SES completes validation (usually within minutes), sending will be automatically active.`;
-              }
-
-              return NextResponse.json(
-                {
-                  ok: false,
-                  error: errorMsg,
-                },
-                { status: 502 }
-              );
-            }
-
-            const allDelivered =
-              entries.length > 0 &&
-              entries.every(
-                ([, info]) =>
-                  info.delivered === 'yes' ||
-                  (info.smtpReply &&
-                    (info.smtpReply.startsWith('250') || info.smtpReply.includes('250')))
-              );
-            if (allDelivered) {
-              finalSmtpMessage =
-                entries[0]?.[1]?.smtpReply ||
-                `250 2.0.0 OK — Delivered to ${allRecipients.join(', ')}`;
-              break;
-            }
-          }
-        } catch {
-          // Ignore transient status check errors
-        }
-      }
-    }
-
-    // 4. If sending was initiated from a saved draft, verify it is still a draft before destroying
-    if (typeof body.draftId === 'string' && body.draftId.trim()) {
-      const targetDraftId = body.draftId.trim();
-      try {
-        const checkRes = await callStalwartJmap([
-          ['Email/get', { accountId, ids: [targetDraftId], properties: ['id', 'keywords'] }, 'dChk'],
-        ]);
-        const msg = checkRes.find((r: any) => r[2] === 'dChk')?.[1]?.list?.[0];
-        if (msg?.keywords?.['$draft'] === true) {
-          await callStalwartJmap([
-            ['Email/set', { accountId, destroy: [targetDraftId] }, 'delDraft'],
-          ]);
-        }
-      } catch (err) {
-        console.warn('[POST /api/mail/emails] Failed to destroy draft after sending:', err);
-      }
     }
 
     return NextResponse.json({
       ok: true,
-      emailId: createdMsg.id,
-      threadId: createdMsg.threadId || createdMsg.id,
-      submissionId: createdSub.id,
-      smtpMessage: finalSmtpMessage,
+      emailId: result.emailId,
+      threadId: result.threadId,
+      submissionId: result.submissionId,
+      deliveryState: result.deliveryState,
+      smtpMessage: result.smtpMessage,
+      recipientStatus: result.recipientStatus,
+      ...(result.failedRecipients ? { failedRecipients: result.failedRecipients } : {}),
     });
   } catch (err: any) {
     console.error('[POST /api/mail/emails] Error:', err);

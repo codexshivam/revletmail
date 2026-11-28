@@ -27,7 +27,6 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
     dmarc: 'NONE',
     tlsVersion: 'Not reported',
     cipher: 'Not reported',
-    authenticatedAs: email.from.email,
   };
 
   const senderDomain = (email.from.email || '').split('@')[1] || '';

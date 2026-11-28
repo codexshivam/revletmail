@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
-import { callStalwartJmap, resolveStalwartAccountId } from '@/lib/mail-server-client';
+import { getMailSubjectError } from '@/lib/mail-subject';
 import { evaluateOutboundGovernance } from '@/lib/governance-engine';
+import {
+  fitsOutboundMessageSize,
+  resolveAuthoritativeAttachments,
+  rewriteInlineImagesToCid,
+  verifyLiveSenderAuthorization,
+} from '@/lib/mail-submission';
+import { resolveStalwartAccountIdForSession } from '@/lib/mail-server-client';
 
 export interface ScheduledMessage {
   id: string;
@@ -16,149 +23,31 @@ export interface ScheduledMessage {
   subject: string;
   bodyText: string;
   bodyHtml: string;
-  attachments?: Array<{ blobId: string; name: string; type: string; disposition?: string }>;
+  inReplyTo?: string[];
+  references?: string[];
+  attachments?: Array<{
+    blobId: string;
+    name: string;
+    type: string;
+    size?: number;
+    cid?: string;
+    disposition?: string;
+    verificationToken?: string;
+  }>;
   sendAt: string;
+  timeZone?: string;
+  submissionId?: string;
+  draftId?: string | null;
   createdAt: string;
   status: 'scheduled' | 'dispatching' | 'sent' | 'failed';
   error?: string;
 }
 
-const scheduledQueue = new Map<string, ScheduledMessage>();
-
-class PolicyUnavailableError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'PolicyUnavailableError';
-  }
-}
-
-async function dispatchScheduledMessage(item: ScheduledMessage): Promise<void> {
-  // Enforce organization DLP and transport rules at dispatch time as well,
-  // failing closed (retryably) if policy cannot be verified.
-  const allRecipients = [...item.to, ...item.cc, ...item.bcc];
-  const gov = await evaluateOutboundGovernance({
-    orgId: item.orgId,
-    actorUid: item.actorUid,
-    senderEmail: item.fromEmail,
-    recipients: allRecipients,
-    to: item.to,
-    cc: item.cc,
-    bcc: item.bcc,
-    subject: item.subject || '(No Subject)',
-    bodyText: item.bodyText || '',
-    bodyHtml: item.bodyHtml || '',
-    attachments: item.attachments,
-  });
-  if (gov.policyUnavailable) {
-    throw new PolicyUnavailableError(
-      gov.blockReason || 'Organization mail policy could not be verified. Retrying later.'
-    );
-  }
-  if (!gov.allowed) {
-    throw new Error(gov.blockReason || 'Blocked by organization governance policy.');
-  }
-
-  const accountId = await resolveStalwartAccountId(item.ownerEmail);
-  if (!accountId) {
-    throw new Error('Could not resolve Stalwart account');
-  }
-
-  const batchRes = await callStalwartJmap([
-    ['Mailbox/get', { accountId, ids: null }, 'mb'],
-    ['Identity/get', { accountId, ids: null }, 'id'],
-  ]);
-  const responses = batchRes?.methodResponses || [];
-  const mailboxes: any[] = responses.find((r: any) => r[0] === 'Mailbox/get')?.[1]?.list || [];
-  const identities: any[] = responses.find((r: any) => r[0] === 'Identity/get')?.[1]?.list || [];
-
-  const sentMb =
-    mailboxes.find((m: any) => (m.role || '').toLowerCase() === 'sent') ||
-    mailboxes.find((m: any) => (m.name || '').toLowerCase().includes('sent')) ||
-    mailboxes[0];
-
-  const identity =
-    identities.find((i: any) => (i.email || '').toLowerCase() === item.fromEmail.toLowerCase()) ||
-    identities[0];
-
-  if (!sentMb || !identity) {
-    throw new Error('Missing Sent mailbox or JMAP identity');
-  }
-
-  const rcptTo = allRecipients.map((email) => ({ email }));
-  const emailCreate = {
-    mailboxIds: { [sentMb.id]: true },
-    keywords: { $seen: true },
-    from: [{ name: item.fromName, email: item.fromEmail }],
-    to: item.to.map((email) => ({ email })),
-    ...(item.cc.length ? { cc: item.cc.map((email) => ({ email })) } : {}),
-    ...(item.bcc.length ? { bcc: item.bcc.map((email) => ({ email })) } : {}),
-    subject: item.subject || '(No Subject)',
-    bodyStructure: {
-      type: 'multipart/alternative',
-      subParts: [
-        { partId: 'text', type: 'text/plain' },
-        { partId: 'html', type: 'text/html' },
-      ],
-    },
-    bodyValues: {
-      text: { value: gov.bodyText || '', isEncodingProblem: false, isTruncated: false },
-      html: { value: gov.bodyHtml || gov.bodyText || '', isEncodingProblem: false, isTruncated: false },
-    },
-    ...(item.attachments && item.attachments.length > 0
-      ? {
-          attachments: item.attachments.map((a) => ({
-            blobId: a.blobId,
-            type: a.type || 'application/octet-stream',
-            name: a.name || 'attachment',
-            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
-          })),
-        }
-      : {}),
+function getControlPlaneConfig() {
+  return {
+    url: (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, ''),
+    secret: (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim(),
   };
-
-  await callStalwartJmap([
-    ['Email/set', { accountId, create: { msg1: emailCreate } }, 'e'],
-    [
-      'EmailSubmission/set',
-      {
-        accountId,
-        create: {
-          sub1: {
-            identityId: identity.id,
-            emailId: '#msg1',
-            envelope: { mailFrom: { email: item.fromEmail }, rcptTo },
-          },
-        },
-      },
-      's',
-    ],
-  ]);
-}
-
-async function processDueMessagesForUser(ownerEmail: string) {
-  const now = Date.now();
-  const normalized = ownerEmail.toLowerCase();
-  const due = Array.from(scheduledQueue.values()).filter(
-    (m) => m.ownerEmail === normalized && m.status === 'scheduled' && new Date(m.sendAt).getTime() <= now
-  );
-  for (const item of due) {
-    // Claim synchronously before awaiting async I/O so concurrent requests cannot duplicate send
-    if (item.status !== 'scheduled') continue;
-    item.status = 'dispatching';
-    try {
-      await dispatchScheduledMessage(item);
-      item.status = 'sent';
-    } catch (err: any) {
-      if (err instanceof PolicyUnavailableError) {
-        // Revert to scheduled so the message retries once policy verification recovers.
-        item.status = 'scheduled';
-        item.error = err.message;
-        continue;
-      }
-      item.status = 'failed';
-      item.error = err?.message || 'Dispatch failed';
-    }
-  }
 }
 
 export async function GET(req: NextRequest) {
@@ -166,14 +55,36 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
-  await processDueMessagesForUser(session.email);
+  const { url, secret } = getControlPlaneConfig();
+  if (!secret) {
+    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
+  }
 
-  const normalized = session.email.toLowerCase();
-  const items = Array.from(scheduledQueue.values())
-    .filter((m) => m.ownerEmail === normalized && m.status === 'scheduled')
-    .sort((a, b) => new Date(a.sendAt).getTime() - new Date(b.sendAt).getTime());
-
-  return NextResponse.json({ ok: true, scheduled: items });
+  try {
+    const query = new URLSearchParams({
+      orgId: session.orgId,
+      ownerEmail: session.email.toLowerCase(),
+    });
+    const res = await fetch(`${url}/api/mail/v1/scheduled?${query.toString()}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${secret}` },
+      signal: AbortSignal.timeout(6000),
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return NextResponse.json(
+        { ok: false, error: data.error || 'Could not load scheduled messages.' },
+        { status: res.status >= 400 ? res.status : 502 }
+      );
+    }
+    return NextResponse.json({ ok: true, scheduled: data.scheduled || [] });
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || 'Could not load scheduled messages.' },
+      { status: 503 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -181,24 +92,29 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
+  const { url, secret } = getControlPlaneConfig();
+  if (!secret) {
+    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
+  }
+
   try {
     const body = await req.json();
+    const suppliedSubject = typeof body.subject === 'string' ? body.subject : '';
+    const subjectError = getMailSubjectError(suppliedSubject);
+    if (subjectError) {
+      return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
+    }
     const fromEmail = String(body.fromEmail || session.email).trim().toLowerCase();
-    const allowed = new Set([
-      session.email.toLowerCase(),
-      ...(Array.isArray(session.aliases) ? session.aliases.map((a) => a.toLowerCase()) : []),
-      ...(Array.isArray(session.sharedMailboxes)
-        ? session.sharedMailboxes
-            .filter((sm) => sm.accessLevel === 'FULL_ACCESS' || sm.accessLevel === 'SEND_AS')
-            .map((sm) => sm.email.toLowerCase())
-        : []),
-    ]);
 
-    if (!allowed.has(fromEmail)) {
-      return NextResponse.json(
-        { ok: false, error: 'Forbidden: Unauthorized sender identity' },
-        { status: 403 }
-      );
+    // Check live mailbox & sender permissions against Revlet Control Plane
+    const liveAuth = await verifyLiveSenderAuthorization({
+      orgId: session.orgId,
+      userId: session.userId,
+      ownerEmail: session.email,
+      requestedFromEmail: fromEmail,
+    });
+    if (!liveAuth.ok) {
+      return NextResponse.json({ ok: false, error: liveAuth.error }, { status: liveAuth.status });
     }
 
     const to = Array.isArray(body.to) ? body.to.filter((x: unknown) => typeof x === 'string' && x.includes('@')) : [];
@@ -206,7 +122,10 @@ export async function POST(req: NextRequest) {
     const bcc = Array.isArray(body.bcc) ? body.bcc.filter((x: unknown) => typeof x === 'string' && x.includes('@')) : [];
 
     if (to.length + cc.length + bcc.length === 0) {
-      return NextResponse.json({ ok: false, error: 'At least one recipient is required' }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: 'At least one recipient (To, Cc, or Bcc) is required.' },
+        { status: 400 }
+      );
     }
 
     const sendAtDate = new Date(body.sendAt);
@@ -214,21 +133,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Invalid sendAt timestamp' }, { status: 400 });
     }
 
-    const subject = String(body.subject || '(No Subject)').slice(0, 500);
+    const subject = suppliedSubject.trim() || '(No Subject)';
     const bodyText = String(body.bodyText || '');
-    const bodyHtml = String(body.bodyHtml || '');
-    const attachments = Array.isArray(body.attachments)
-      ? body.attachments
-          .filter((a: any) => a && typeof a.blobId === 'string' && a.blobId.trim())
-          .map((a: any) => ({
-            blobId: String(a.blobId).trim(),
-            name: String(a.name || 'attachment').slice(0, 200),
-            type: String(a.type || 'application/octet-stream').slice(0, 120),
-            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
-          }))
-      : [];
 
-    // Enforce DLP and transport rules at scheduling time as well
+    // Verify attachment ownership, size, and type from signed tokens or Stalwart blob store
+    const accountId = await resolveStalwartAccountIdForSession(session);
+    if (!accountId) {
+      return NextResponse.json(
+        { ok: false, error: `Mailbox (${session.email}) not found on mail server.` },
+        { status: 404 }
+      );
+    }
+    const attResult = await resolveAuthoritativeAttachments({
+      attachments: Array.isArray(body.attachments) ? body.attachments : [],
+      accountId,
+      ownerEmail: session.email,
+    });
+    if (!attResult.ok) {
+      return NextResponse.json({ ok: false, error: attResult.error }, { status: attResult.status });
+    }
+    const attachments = attResult.attachments;
+
+    const bodyHtml = rewriteInlineImagesToCid(String(body.bodyHtml || ''), attachments);
+
+    // Enforce DLP and transport rules at scheduling time using verified metadata
     const gov = await evaluateOutboundGovernance({
       orgId: session.orgId,
       actorUid: session.userId || session.email,
@@ -263,32 +191,104 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const id = `sched-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const record: ScheduledMessage = {
-      id,
-      orgId: session.orgId,
-      actorUid: session.userId || session.email,
-      ownerEmail: session.email.toLowerCase(),
-      fromEmail,
-      fromName: String(body.fromName || session.displayName || fromEmail),
-      to,
-      cc,
-      bcc,
-      subject,
-      bodyText,
-      bodyHtml,
-      attachments,
-      sendAt: sendAtDate.toISOString(),
-      createdAt: new Date().toISOString(),
-      status: 'scheduled',
-    };
+    if (!fitsOutboundMessageSize(gov.bodyText, gov.bodyHtml, subject, new Set([...to, ...cc, ...bcc]).size, attachments)) {
+      return NextResponse.json({ ok: false, error: 'This message is too large once encoded. Reduce attachments or the message body.' }, { status: 413 });
+    }
 
-    scheduledQueue.set(id, record);
+    const persistRes = await fetch(`${url}/api/mail/v1/scheduled`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({
+        orgId: session.orgId,
+        actorUid: session.userId || session.email,
+        ownerEmail: session.email.toLowerCase(),
+        fromEmail,
+        fromName: String(body.fromName || liveAuth.displayName || session.displayName || fromEmail),
+        to,
+        cc,
+        bcc,
+        subject,
+        bodyText,
+        bodyHtml,
+        inReplyTo: Array.isArray(body.inReplyTo) ? body.inReplyTo.filter((v: unknown) => typeof v === 'string').slice(0, 40) : [],
+        references: Array.isArray(body.references) ? body.references.filter((v: unknown) => typeof v === 'string').slice(0, 80) : [],
+        attachments,
+        sendAt: sendAtDate.toISOString(),
+        timeZone: typeof body.timeZone === 'string' ? body.timeZone.slice(0, 64) : 'UTC',
+        submissionId: typeof body.submissionId === 'string' ? body.submissionId.slice(0, 128) : undefined,
+        draftId: typeof body.draftId === 'string' && body.draftId.trim() ? body.draftId.trim() : null,
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
 
-    return NextResponse.json({ ok: true, scheduled: record });
+    const persistData = await persistRes.json().catch(() => ({}));
+    if (!persistRes.ok || !persistData.ok) {
+      return NextResponse.json(
+        { ok: false, error: persistData.error || 'Could not persist scheduled email.' },
+        { status: persistRes.status >= 400 ? persistRes.status : 502 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, scheduled: persistData.scheduled });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to schedule email' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = requireSession(req);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
+
+  const { url, secret } = getControlPlaneConfig();
+  if (!secret) {
+    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
+  }
+
+  try {
+    const body = await req.json();
+    if (typeof body.subject === 'string') {
+      const subjectError = getMailSubjectError(body.subject);
+      if (subjectError) {
+        return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
+      }
+    }
+    const id = String(body.id || '').trim();
+    if (!id) {
+      return NextResponse.json({ ok: false, error: 'Scheduled ID required' }, { status: 400 });
+    }
+
+    const res = await fetch(`${url}/api/mail/v1/scheduled`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify({
+        orgId: session.orgId,
+        id,
+        ownerEmail: session.email.toLowerCase(),
+        ...(body.sendAt ? { sendAt: body.sendAt } : {}),
+        ...(typeof body.subject === 'string' ? { subject: body.subject } : {}),
+        ...(typeof body.bodyText === 'string' ? { bodyText: body.bodyText } : {}),
+        ...(typeof body.bodyHtml === 'string' ? { bodyHtml: body.bodyHtml } : {}),
+        ...(Array.isArray(body.to) ? { to: body.to } : {}),
+        ...(Array.isArray(body.cc) ? { cc: body.cc } : {}),
+        ...(Array.isArray(body.bcc) ? { bcc: body.bcc } : {}),
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || 'Failed to update scheduled email' },
       { status: 500 }
     );
   }
@@ -305,15 +305,28 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Scheduled ID required' }, { status: 400 });
   }
 
-  const item = scheduledQueue.get(id);
-  if (!item) {
-    return NextResponse.json({ ok: false, error: 'Scheduled message not found' }, { status: 404 });
+  const { url, secret } = getControlPlaneConfig();
+  if (!secret) {
+    return NextResponse.json({ ok: false, error: 'Scheduled queue not configured.' }, { status: 500 });
   }
 
-  if (item.ownerEmail !== session.email.toLowerCase()) {
-    return NextResponse.json({ ok: false, error: 'Forbidden' }, { status: 403 });
+  try {
+    const query = new URLSearchParams({
+      orgId: session.orgId,
+      id,
+      ownerEmail: session.email.toLowerCase(),
+    });
+    const res = await fetch(`${url}/api/mail/v1/scheduled?${query.toString()}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${secret}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    const data = await res.json().catch(() => ({}));
+    return NextResponse.json(data, { status: res.status });
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || 'Failed to cancel scheduled email' },
+      { status: 500 }
+    );
   }
-
-  scheduledQueue.delete(id);
-  return NextResponse.json({ ok: true });
 }

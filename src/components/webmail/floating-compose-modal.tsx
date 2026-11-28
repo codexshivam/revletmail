@@ -3,8 +3,16 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Select,
   SelectContent,
@@ -53,9 +61,28 @@ import {
   Type,
 } from 'lucide-react';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
-import { optimizeAttachmentForUpload } from '@/lib/attachment-compressor';
+import { getMailSubjectError, MAIL_SUBJECT_MAX_LENGTH } from '@/lib/mail-subject';
+import { buildOutboundMessageBody } from '@/lib/outbound-message-body';
+import { uploadMailAttachment } from '@/lib/upload-mail-attachment';
+import { formatBytesCompact, optimizeAttachmentForUpload } from '@/lib/attachment-compressor';
 import { JmapAttachment } from '@/types/schema';
 import { cn } from '@/lib/utils';
+
+const isValidRecipientEmail = (email: string) =>
+  /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]{2,}$/.test(email);
+
+function parseRecipientInput(input: string) {
+  const emails: string[] = [];
+  const invalid: string[] = [];
+  for (const part of input.split(/[,;\n\r\t]+/)) {
+    const token = part.trim();
+    if (!token) continue;
+    const address = (token.match(/<([^<>]+)>$/)?.[1] || token).trim().toLowerCase();
+    if (isValidRecipientEmail(address)) emails.push(address);
+    else invalid.push(token);
+  }
+  return { emails, invalid };
+}
 
 export function FloatingComposeModal() {
   const {
@@ -72,6 +99,7 @@ export function FloatingComposeModal() {
     saveDraft,
     discardDraft,
     userSettings,
+    currentUser,
   } = useRevletMail();
   const { toast } = useToast();
 
@@ -81,6 +109,10 @@ export function FloatingComposeModal() {
   const [showBcc, setShowBcc] = useState(false);
   const [recipientInput, setRecipientInput] = useState('');
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const uploadGenerationRef = useRef(0);
+  const uploadsInFlightRef = useRef(0);
+  const uploadControllersRef = useRef(new Map<string, AbortController>());
+  const reduceFilesRef = useRef(false);
   const [showFormattingBar, setShowFormattingBar] = useState(true);
   const [activeFormats, setActiveFormats] = useState<Record<string, boolean>>({});
   const [showLinkPopover, setShowLinkPopover] = useState(false);
@@ -91,6 +123,11 @@ export function FloatingComposeModal() {
   const [scheduleTimeInput, setScheduleTimeInput] = useState('09:00');
   const [scheduleError, setScheduleError] = useState('');
   const editorRef = useRef<HTMLDivElement | null>(null);
+  const subjectInputRef = useRef<HTMLInputElement>(null);
+  const subjectId = React.useId();
+  const [emptySubjectAction, setEmptySubjectAction] = useState<
+    { type: 'send' } | { type: 'schedule'; label: string; date: Date } | null
+  >(null);
   const inlineImageInputRef = useRef<HTMLInputElement | null>(null);
   const toInputRef = useRef<HTMLInputElement | null>(null);
   const ccInputRef = useRef<HTMLInputElement | null>(null);
@@ -98,10 +135,15 @@ export function FloatingComposeModal() {
   const [ccInput, setCcInput] = useState('');
   const [bccInput, setBccInput] = useState('');
   const [attachments, setAttachments] = useState<JmapAttachment[]>([]);
+  const [pendingUploads, setPendingUploads] = useState<
+    Array<{ id: string; name: string; size: number; status: 'uploading' | 'failed'; error?: string; rawFile: File; percent?: number; reduce?: boolean }>
+  >([]);
+  const [recipientErrors, setRecipientErrors] = useState<{ to?: string; cc?: string; bcc?: string }>({});
+  const submissionIdRef = useRef<string | null>(null);
   const [showDirectorySuggestions, setShowDirectorySuggestions] = useState<'to' | 'cc' | 'bcc' | null>(null);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
   const [isSending, setIsSending] = useState(false);
-  const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [isDragging, setIsDragging] = useState(false);
   const [quotedText, setQuotedText] = useState(composeState.quotedText || '');
   const [showQuotedText, setShowQuotedText] = useState(false);
@@ -127,10 +169,23 @@ export function FloatingComposeModal() {
     }
   }, [composeState.isOpen, composeState.replyToMessageId, composeState.quotedText, composeState.attachments]);
 
+  const snippetAccountKey = (currentUser?.userId || currentUser?.email || '').trim().toLowerCase();
+  const snippetStorageKey = snippetAccountKey ? `revlet_user_snippets:${snippetAccountKey}` : null;
+
   useEffect(() => {
+    try {
+      // Remove legacy unscoped snippet cache so shared browsers never leak another user's snippets
+      localStorage.removeItem('revlet_user_snippets');
+    } catch {}
+
+    if (!snippetStorageKey) {
+      setUserSnippets([]);
+      return;
+    }
+
     const loadFromLocal = () => {
       try {
-        const saved = localStorage.getItem('revlet_user_snippets');
+        const saved = localStorage.getItem(snippetStorageKey);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
@@ -151,7 +206,7 @@ export function FloatingComposeModal() {
         if (data?.ok && Array.isArray(data.snippets)) {
           setUserSnippets(data.snippets);
           try {
-            localStorage.setItem('revlet_user_snippets', JSON.stringify(data.snippets));
+            localStorage.setItem(snippetStorageKey, JSON.stringify(data.snippets));
           } catch {}
         }
       } catch {}
@@ -160,7 +215,7 @@ export function FloatingComposeModal() {
     void loadSnippets();
     window.addEventListener('revlet_snippets_updated', loadFromLocal);
     return () => window.removeEventListener('revlet_snippets_updated', loadFromLocal);
-  }, []);
+  }, [snippetStorageKey]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const undoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -169,20 +224,6 @@ export function FloatingComposeModal() {
   const isSavingDraftRef = useRef(false);
   const lastSavedSigRef = useRef<string>('');
   const isSubmittingRef = useRef(false);
-
-  const extractEmailList = (input: string): string[] => {
-    return input
-      .split(/[,;\n\r\t]+/)
-      .map((s) => {
-        const match =
-          s.match(/<([^>]+)>/) ||
-          s.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-        return match
-          ? match[1].trim().toLowerCase()
-          : s.replace(/^[<"'\s]+|[>"'\s]+$/g, '').trim().toLowerCase();
-      })
-      .filter((e) => e.includes('@'));
-  };
 
   const latestDraftRef = useRef({
     draftId: composeState.draftId,
@@ -228,6 +269,13 @@ export function FloatingComposeModal() {
   }, [composeState.cc.length, composeState.bcc.length]);
 
   useEffect(() => {
+    uploadGenerationRef.current++;
+    for (const controller of uploadControllersRef.current.values()) controller.abort();
+    uploadControllersRef.current.clear();
+    uploadsInFlightRef.current = 0;
+    setIsUploadingAttachment(false);
+    setPendingUploads([]);
+    setRecipientErrors({});
     if (!composeState.isOpen) {
       lastSavedSigRef.current = '';
       isSubmittingRef.current = false;
@@ -235,6 +283,7 @@ export function FloatingComposeModal() {
       setCcInput('');
       setBccInput('');
       setShowDirectorySuggestions(null);
+      setEmptySubjectAction(null);
       setDraftStatus('idle');
     } else {
       isSubmittingRef.current = false;
@@ -255,25 +304,34 @@ export function FloatingComposeModal() {
           to: composeState.to,
           cc: composeState.cc,
           bcc: composeState.bcc,
-          subject: (composeState.subject || '').trim(),
-          body: (fullBody || '').trim(),
+          fromIdentityId: composeState.fromIdentityId,
+          subject: composeState.subject.trim(),
+          body: fullBody.trim(),
+          bodyHtml: (composeState.bodyHtml || '').trim(),
+          attachments: (composeState.attachments || []).map((a) => a.blobId || a.name),
         });
         setDraftStatus('saved');
       } else {
         lastSavedSigRef.current = '';
         setDraftStatus('idle');
       }
-      if (editorRef.current) {
-        if (composeState.bodyHtml && composeState.bodyHtml.trim()) {
-          editorRef.current.innerHTML = sanitizeEmailHtml(composeState.bodyHtml);
-        } else {
-          editorRef.current.innerText = composeState.bodyText || '';
-        }
-      }
       draftSaveAbortedRef.current = false;
     }
+    // A save can replace the backing draft ID while the user is typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [composeState.isOpen, composeState.draftId, composeState.replyToMessageId]);
+  }, [composeState.isOpen, composeState.replyToMessageId]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!composeState.isOpen || isMinimized || !editor) return;
+    if (composeState.bodyHtml?.trim()) {
+      editor.innerHTML = sanitizeEmailHtml(composeState.bodyHtml, { preserveReadingStyles: true });
+    } else {
+      editor.innerText = composeState.bodyText;
+    }
+    // Hydrate when the editor opens or remounts, without replacing the user's selection on edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [composeState.isOpen, composeState.replyToMessageId, isMinimized]);
 
   const selectedIdentity = useMemo(() => {
     return (
@@ -284,14 +342,19 @@ export function FloatingComposeModal() {
 
   const triggerSaveDraft = useCallback(
     async (isManual = false): Promise<boolean> => {
-      if (isSavingDraftRef.current || draftSaveAbortedRef.current) return true;
+      if (draftSaveAbortedRef.current) return true;
+      // If an autosave is already running, wait for it to finish before checking whether newer edits exist.
+      if (isSavingDraftRef.current && inFlightDraftPromiseRef.current) {
+        await inFlightDraftPromiseRef.current.catch(() => null);
+        if (draftSaveAbortedRef.current) return true;
+      }
 
       const cur = latestDraftRef.current;
-      const extraTo = extractEmailList(recipientInput);
+      const extraTo = parseRecipientInput(recipientInput).emails;
       const combinedTo = Array.from(new Set([...cur.to, ...extraTo]));
-      const extraCc = extractEmailList(ccInput);
+      const extraCc = parseRecipientInput(ccInput).emails;
       const combinedCc = Array.from(new Set([...cur.cc, ...extraCc]));
-      const extraBcc = extractEmailList(bccInput);
+      const extraBcc = parseRecipientInput(bccInput).emails;
       const combinedBcc = Array.from(new Set([...cur.bcc, ...extraBcc]));
 
       const fullBody = quotedText.trim()
@@ -308,7 +371,7 @@ export function FloatingComposeModal() {
         (cur.bodyHtml && cur.bodyHtml.trim()) ||
         (cur.attachments && cur.attachments.length > 0);
 
-      if (!hasContent) {
+      if (!hasContent && !cur.draftId) {
         if (isManual) {
           toast({ title: 'Add a recipient, subject, or message to save a draft' });
         }
@@ -319,6 +382,7 @@ export function FloatingComposeModal() {
         to: combinedTo,
         cc: combinedCc,
         bcc: combinedBcc,
+        fromIdentityId: cur.fromIdentityId,
         subject: cur.subject.trim(),
         body: fullBody.trim(),
         bodyHtml: (cur.bodyHtml || '').trim(),
@@ -351,7 +415,7 @@ export function FloatingComposeModal() {
             // If the user already clicked Send while this save was in-flight,
             // don't re-populate composeState; return the new draftId so handleSend destroys it.
             if (!draftSaveAbortedRef.current) {
-              updateComposeState({ draftId: res.draftId, attachments: cur.attachments });
+              updateComposeState({ draftId: res.draftId });
               setDraftStatus('saved');
               if (isManual) {
                 toast({ title: 'Draft saved' });
@@ -360,7 +424,7 @@ export function FloatingComposeModal() {
             return res.draftId;
           } else {
             if (!draftSaveAbortedRef.current) {
-              setDraftStatus('idle');
+              setDraftStatus('error');
               if (isManual) {
                 toast({
                   title: 'Could not save draft',
@@ -401,7 +465,7 @@ export function FloatingComposeModal() {
       Boolean(composeState.bodyHtml && composeState.bodyHtml.trim()) ||
       attachments.length > 0;
 
-    if (!hasAnyContent) {
+    if (!hasAnyContent && !composeState.draftId) {
       setDraftStatus('idle');
       return;
     }
@@ -421,13 +485,15 @@ export function FloatingComposeModal() {
     };
   }, [
     composeState.isOpen,
+    composeState.draftId,
+    composeState.fromIdentityId,
     composeState.subject,
     composeState.bodyText,
     composeState.bodyHtml,
     composeState.to,
     composeState.cc,
     composeState.bcc,
-    attachments.length,
+    attachments,
     recipientInput,
     ccInput,
     bccInput,
@@ -534,21 +600,19 @@ export function FloatingComposeModal() {
 
   if (!composeState.isOpen || !selectedIdentity) return null;
 
-  const isValidRecipientEmail = (email: string) =>
-    /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());
-
   const addChipsToField = (field: 'to' | 'cc' | 'bcc', input: string) => {
-    const emails = extractEmailList(input);
-    if (emails.length === 0) return;
-    const current = composeState[field];
-    const existing = new Set(current.map((e) => e.toLowerCase()));
-    const toAdd = emails.filter((e) => !existing.has(e.toLowerCase()));
-    if (toAdd.length > 0) {
-      updateComposeState({ [field]: [...current, ...toAdd] });
+    const { emails, invalid } = parseRecipientInput(input);
+    if (emails.length > 0) {
+      updateComposeState({ [field]: [...new Set([...composeState[field], ...emails])] });
     }
-    if (field === 'to') setRecipientInput('');
-    if (field === 'cc') setCcInput('');
-    if (field === 'bcc') setBccInput('');
+    const remaining = invalid.join(', ');
+    if (field === 'to') setRecipientInput(remaining);
+    if (field === 'cc') setCcInput(remaining);
+    if (field === 'bcc') setBccInput(remaining);
+    setRecipientErrors((errors) => ({
+      ...errors,
+      [field]: invalid.length ? `Check the address “${invalid[0]}”.` : undefined,
+    }));
     setShowDirectorySuggestions(null);
   };
 
@@ -576,6 +640,10 @@ export function FloatingComposeModal() {
   };
 
   const handleCloseModal = async () => {
+    if (uploadsInFlightRef.current > 0) {
+      toast({ title: 'Wait for your files to finish uploading before closing.' });
+      return;
+    }
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
@@ -614,17 +682,31 @@ export function FloatingComposeModal() {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
-    const targetDraftId = composeState.draftId || latestDraftRef.current.draftId;
+    if (inFlightDraftPromiseRef.current) {
+      await inFlightDraftPromiseRef.current.catch(() => null);
+    }
+    const targetDraftId = latestDraftRef.current.draftId || composeState.draftId;
     if (targetDraftId) {
-      await discardDraft(targetDraftId);
+      const res = await discardDraft(targetDraftId);
+      if (!res?.ok) {
+        toast({
+          title: 'Could not discard draft',
+          description: 'Draft deletion failed. Your message was kept open so nothing is lost.',
+          variant: 'destructive',
+        });
+        return;
+      }
     }
     if (editorRef.current) {
       editorRef.current.innerHTML = '';
     }
     lastSavedSigRef.current = '';
+    submissionIdRef.current = null;
     setRecipientInput('');
     setCcInput('');
     setBccInput('');
+    setRecipientErrors({});
+    setPendingUploads([]);
     setQuotedText('');
     setAttachments([]);
     setDraftStatus('idle');
@@ -680,7 +762,7 @@ export function FloatingComposeModal() {
         : snippetHtml;
       editorRef.current.innerHTML = combinedHtml;
       updateComposeState({
-        bodyHtml: sanitizeEmailHtml(editorRef.current.innerHTML),
+        bodyHtml: sanitizeEmailHtml(editorRef.current.innerHTML, { preserveReadingStyles: true }),
         bodyText: editorRef.current.innerText || '',
       });
     } else {
@@ -697,44 +779,72 @@ export function FloatingComposeModal() {
     });
   };
 
-  const handleFileUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const beginUpload = () => {
+    uploadsInFlightRef.current++;
     setIsUploadingAttachment(true);
-    const uploaded: JmapAttachment[] = [];
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const rawFile = files[i];
-        const optimized = await optimizeAttachmentForUpload(rawFile);
-        const f = optimized.file;
+    return uploadGenerationRef.current;
+  };
 
-        const formData = new FormData();
-        formData.append('file', f);
-        const res = await fetch('/api/mail/attachments', {
-          method: 'POST',
-          body: formData,
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.ok && data.attachment) {
-          uploaded.push(data.attachment);
-        } else {
-          toast({
-            title: 'Attachment upload failed',
-            description: data.error || `Could not upload ${f.name}.`,
-            variant: 'destructive',
-          });
-        }
+  const finishUpload = (generation: number) => {
+    if (generation !== uploadGenerationRef.current) return;
+    uploadsInFlightRef.current--;
+    setIsUploadingAttachment(uploadsInFlightRef.current > 0);
+  };
+
+  const uploadSingleAttachment = async (rawFile: File, existingUploadId?: string, reduce = false) => {
+    const generation = beginUpload();
+    const uploadId = existingUploadId || crypto.randomUUID();
+    const controller = new AbortController();
+    uploadControllersRef.current.set(uploadId, controller);
+    setPendingUploads((prev) => [
+      ...prev.filter((u) => u.id !== uploadId),
+      { id: uploadId, name: rawFile.name, size: rawFile.size, status: 'uploading', rawFile, reduce },
+    ]);
+    try {
+      let file = rawFile;
+      if (reduce && /^(image\/(png|jpeg|webp))$/i.test(file.type)) {
+        const optimized = await optimizeAttachmentForUpload(rawFile, { preserveImageFormat: true });
+        if (optimized.wasCompressed && optimized.file.type === rawFile.type) file = optimized.file;
       }
-      if (uploaded.length > 0) {
-        const nextAttachments = [...latestDraftRef.current.attachments, ...uploaded];
-        setAttachments(nextAttachments);
-        updateComposeState({ attachments: nextAttachments });
-        toast({
-          title: 'Files attached',
-          description: `Uploaded ${uploaded.length} attachment(s).`,
-        });
+      if (generation !== uploadGenerationRef.current || controller.signal.aborted) return false;
+      const attachment = await uploadMailAttachment(file, controller.signal, (percent) => {
+        setPendingUploads((prev) => prev.map((item) => item.id === uploadId ? { ...item, percent } : item));
+      });
+      if (generation !== uploadGenerationRef.current || controller.signal.aborted) return false;
+      setPendingUploads((prev) => prev.filter((u) => u.id !== uploadId));
+      const nextAttachments = [...latestDraftRef.current.attachments, attachment];
+      latestDraftRef.current.attachments = nextAttachments;
+      setAttachments(nextAttachments);
+      updateComposeState({ attachments: nextAttachments });
+      if (file.size < rawFile.size) {
+        toast({ title: file.name, description: `${formatBytesCompact(rawFile.size)} reduced to ${formatBytesCompact(file.size)}` });
       }
+      return true;
+    } catch (error) {
+      if (generation !== uploadGenerationRef.current || controller.signal.aborted) return false;
+      const message = error instanceof Error ? error.message : 'Upload failed. Please retry.';
+      setPendingUploads((prev) => prev.map((u) => u.id === uploadId ? { ...u, status: 'failed', error: message } : u));
+      return false;
     } finally {
-      setIsUploadingAttachment(false);
+      uploadControllersRef.current.delete(uploadId);
+      finishUpload(generation);
+    }
+  };
+
+  const handleFileUpload = async (files: FileList | null, reduce = false) => {
+    if (!files || files.length === 0) return;
+    const generation = uploadGenerationRef.current;
+    let successCount = 0;
+    for (const file of Array.from(files)) {
+      const ok = await uploadSingleAttachment(file, undefined, reduce);
+      if (generation !== uploadGenerationRef.current) return;
+      if (ok) successCount++;
+    }
+    if (successCount > 0) {
+      toast({
+        title: 'Files attached',
+        description: `Uploaded ${successCount} attachment(s).`,
+      });
     }
   };
 
@@ -743,7 +853,7 @@ export function FloatingComposeModal() {
     if (!el) return;
     el.focus();
     document.execCommand(command, false, value);
-    const html = sanitizeEmailHtml(el.innerHTML);
+    const html = sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true });
     updateComposeState({
       bodyHtml: html,
       bodyText: el.innerText || '',
@@ -780,7 +890,7 @@ export function FloatingComposeModal() {
       }
       document.execCommand('createLink', false, url);
       updateComposeState({
-        bodyHtml: sanitizeEmailHtml(el.innerHTML),
+        bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
         bodyText: el.innerText || '',
       });
     }
@@ -793,24 +903,21 @@ export function FloatingComposeModal() {
     if (!files || files.length === 0) return;
     const rawFile = files[0];
     if (!rawFile.type.startsWith('image/')) return;
-    setIsUploadingAttachment(true);
+    const generation = beginUpload();
+    const uploadId = crypto.randomUUID();
+    const controller = new AbortController();
+    uploadControllersRef.current.set(uploadId, controller);
+    setPendingUploads((current) => [...current, {
+      id: uploadId, name: rawFile.name, size: rawFile.size, rawFile, status: 'uploading',
+    }]);
     try {
-      const optimized = await optimizeAttachmentForUpload(rawFile);
-      const file = optimized.file;
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await fetch('/api/mail/attachments', {
-        method: 'POST',
-        body: formData,
+      const attachment = await uploadMailAttachment(rawFile, controller.signal, (percent) => {
+        setPendingUploads((prev) => prev.map((item) => item.id === uploadId ? { ...item, percent } : item));
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok && data.attachment) {
-        const att: JmapAttachment = {
-          ...data.attachment,
-          cid: `inline-${Date.now().toString(36)}@revlet.me`,
-          disposition: 'inline',
-        };
+      if (generation !== uploadGenerationRef.current || controller.signal.aborted) return;
+      const att: JmapAttachment = { ...attachment, cid: `${crypto.randomUUID()}@revlet.me`, disposition: 'inline' };
         const nextAttachments = [...latestDraftRef.current.attachments, att];
+        latestDraftRef.current.attachments = nextAttachments;
         setAttachments(nextAttachments);
         updateComposeState({ attachments: nextAttachments });
         const previewUrl = `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&type=${encodeURIComponent(att.type)}&inline=1`;
@@ -820,45 +927,132 @@ export function FloatingComposeModal() {
           document.execCommand(
             'insertHTML',
             false,
-            `<img src="${previewUrl}" alt="${att.name.replace(/"/g, '&quot;')}" style="max-width:100%;height:auto;border-radius:6px;margin:6px 0;" />`
+            `<img src="${previewUrl}" data-cid="${att.cid}" alt="${att.name.replace(/"/g, '&quot;')}" style="max-width:100%;height:auto;border-radius:6px;margin:6px 0;" />`
           );
           updateComposeState({
-            bodyHtml: sanitizeEmailHtml(el.innerHTML),
+            bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
             bodyText: el.innerText || '',
           });
         }
+    } catch {
+      if (generation === uploadGenerationRef.current && !controller.signal.aborted) {
+        toast({ title: 'Could not insert image', variant: 'destructive' });
       }
     } finally {
-      setIsUploadingAttachment(false);
+      uploadControllersRef.current.delete(uploadId);
+      setPendingUploads((prev) => prev.filter((item) => item.id !== uploadId));
+      finishUpload(generation);
     }
   };
 
-  const handleScheduleSend = async (presetLabel: string, scheduleDate: Date) => {
-    if (isUploadingAttachment) {
+  const ensureAttachmentsReady = (actionLabel: 'sending' | 'scheduling'): boolean => {
+    const hasUploading = uploadsInFlightRef.current > 0 || pendingUploads.some((u) => u.status === 'uploading');
+    if (hasUploading) {
       toast({
         title: 'Uploads in progress',
-        description: 'Wait for all attachments to finish uploading before scheduling.',
+        description: `Wait for all attachments to finish uploading before ${actionLabel}.`,
         variant: 'destructive',
       });
-      return;
+      return false;
+    }
+    const failedCount = pendingUploads.filter((u) => u.status === 'failed').length;
+    if (failedCount > 0) {
+      toast({
+        title: 'Failed attachments need attention',
+        description: `Retry or remove ${failedCount} failed attachment(s) before ${actionLabel}.`,
+        variant: 'destructive',
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const validateComposeRecipients = (): {
+    valid: boolean;
+    finalTo: string[];
+    finalCc: string[];
+    finalBcc: string[];
+  } => {
+    const to = parseRecipientInput(recipientInput);
+    const cc = parseRecipientInput(ccInput);
+    const bcc = parseRecipientInput(bccInput);
+    const invalidTo = [...composeState.to.filter((email) => !isValidRecipientEmail(email)), ...to.invalid];
+    const invalidCc = [...composeState.cc.filter((email) => !isValidRecipientEmail(email)), ...cc.invalid];
+    const invalidBcc = [...composeState.bcc.filter((email) => !isValidRecipientEmail(email)), ...bcc.invalid];
+
+    const nextErrors: { to?: string; cc?: string; bcc?: string } = {};
+    if (invalidTo.length > 0) nextErrors.to = `Invalid address: "${invalidTo[0]}"`;
+    if (invalidCc.length > 0) nextErrors.cc = `Invalid address: "${invalidCc[0]}"`;
+    if (invalidBcc.length > 0) nextErrors.bcc = `Invalid address: "${invalidBcc[0]}"`;
+
+    if (nextErrors.to || nextErrors.cc || nextErrors.bcc) {
+      setRecipientErrors(nextErrors);
+      if (nextErrors.to) {
+        toast({ title: 'Invalid recipient address', description: nextErrors.to, variant: 'destructive' });
+        toInputRef.current?.focus();
+      } else if (nextErrors.cc) {
+        toast({ title: 'Invalid Cc address', description: nextErrors.cc, variant: 'destructive' });
+        setShowCc(true);
+        ccInputRef.current?.focus();
+      } else if (nextErrors.bcc) {
+        toast({ title: 'Invalid Bcc address', description: nextErrors.bcc, variant: 'destructive' });
+        setShowBcc(true);
+        bccInputRef.current?.focus();
+      }
+      return { valid: false, finalTo: [], finalCc: [], finalBcc: [] };
     }
 
-    const extraTo = extractEmailList(recipientInput);
-    const extraCc = extractEmailList(ccInput);
-    const extraBcc = extractEmailList(bccInput);
-    const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
-    const finalCc = Array.from(new Set([...composeState.cc, ...extraCc]));
-    const finalBcc = Array.from(new Set([...composeState.bcc, ...extraBcc]));
+    const finalTo = [...new Set([...composeState.to, ...to.emails])];
+    const finalCc = [...new Set([...composeState.cc, ...cc.emails])];
+    const finalBcc = [...new Set([...composeState.bcc, ...bcc.emails])];
 
-    if (finalTo.length === 0) {
+    if (finalTo.length + finalCc.length + finalBcc.length === 0) {
+      setRecipientErrors({ to: 'Add at least one recipient in To, Cc, or Bcc.' });
       toast({
         title: 'Recipient required',
-        description: 'Please add at least one recipient before scheduling.',
+        description: 'Please add at least one valid recipient in To, Cc, or Bcc.',
         variant: 'destructive',
       });
-      return;
+      toInputRef.current?.focus();
+      return { valid: false, finalTo: [], finalCc: [], finalBcc: [] };
     }
 
+    setRecipientErrors({});
+    return { valid: true, finalTo, finalCc, finalBcc };
+  };
+
+  const validateSubjectForDelivery = (action: NonNullable<typeof emptySubjectAction>, confirmed: boolean) => {
+    if (getMailSubjectError(composeState.subject)) {
+      subjectInputRef.current?.focus();
+      return false;
+    }
+    if (!confirmed && !composeState.subject.trim()) {
+      setEmptySubjectAction(action);
+      return false;
+    }
+    return true;
+  };
+
+  const handleScheduleSend = async (presetLabel: string, scheduleDate: Date, confirmed = false) => {
+    if (isSubmittingRef.current) return;
+    if (!ensureAttachmentsReady('scheduling')) return;
+
+    const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
+    if (!valid || !validateSubjectForDelivery({ type: 'schedule', label: presetLabel, date: scheduleDate }, confirmed)) return;
+
+    if (!submissionIdRef.current) {
+      submissionIdRef.current = crypto.randomUUID();
+    }
+    const timeZone =
+      typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC';
+    const { bodyHtml: currentHtml, bodyText: currentText } = buildOutboundMessageBody({
+      bodyText: (editorRef.current?.innerText ?? composeState.bodyText ?? '').replace(/\u00A0/g, ' '),
+      bodyHtml: editorRef.current?.innerHTML ?? composeState.bodyHtml ?? '',
+      quotedText, signatureHtml: selectedIdentity.htmlSignature,
+    });
+
+    isSubmittingRef.current = true;
+    setIsSending(true);
     try {
       const res = await fetch('/api/mail/scheduled', {
         method: 'POST',
@@ -870,16 +1064,24 @@ export function FloatingComposeModal() {
           cc: finalCc,
           bcc: finalBcc,
           subject: composeState.subject || '(No Subject)',
-          bodyText: composeState.bodyText,
-          bodyHtml: composeState.bodyHtml || '',
+          bodyText: currentText,
+          bodyHtml: currentHtml,
+          inReplyTo: composeState.replyInReplyTo || [],
+          references: composeState.replyReferences || [],
           attachments: attachments.map((a) => ({
             blobId: a.blobId,
             name: a.name,
             type: a.type,
             size: a.size,
+            ...(a.cid ? { cid: a.cid } : {}),
             disposition: a.disposition || 'attachment',
+            ...(a.sourceMessageId ? { sourceMessageId: a.sourceMessageId } : {}),
+            ...(a.verificationToken ? { verificationToken: a.verificationToken } : {}),
           })),
           sendAt: scheduleDate.toISOString(),
+          timeZone,
+          submissionId: submissionIdRef.current,
+          draftId: composeState.draftId || latestDraftRef.current.draftId || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -894,12 +1096,15 @@ export function FloatingComposeModal() {
 
       toast({
         title: 'Scheduled Send confirmed',
-        description: `Queued for ${presetLabel} (${scheduleDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}).`,
+        description: `Queued for ${presetLabel} (${scheduleDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${timeZone}).`,
       });
 
+      submissionIdRef.current = null;
       setRecipientInput('');
       setCcInput('');
       setBccInput('');
+      setRecipientErrors({});
+      setPendingUploads([]);
       setAttachments([]);
       closeCompose();
     } catch {
@@ -908,6 +1113,9 @@ export function FloatingComposeModal() {
         description: 'Could not reach scheduled send queue.',
         variant: 'destructive',
       });
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSending(false);
     }
   };
 
@@ -931,90 +1139,23 @@ export function FloatingComposeModal() {
     });
   };
 
-  const handleSend = async () => {
+  const handleSend = async (confirmed = false) => {
     if (isSubmittingRef.current) return;
+    if (!ensureAttachmentsReady('sending')) return;
 
-    const findInvalidTokens = (raw: string): string[] =>
-      raw
-        .split(/[,;\n\r\t]+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .filter((token) => {
-          const match =
-            token.match(/<([^>]+)>/) ||
-            token.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-          const candidate = match ? match[1].trim() : token;
-          return !isValidRecipientEmail(candidate);
-        });
+    const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
+    if (!valid || !validateSubjectForDelivery({ type: 'send' }, confirmed)) return;
 
-    const invalidTo = [
-      ...composeState.to.filter((e) => !isValidRecipientEmail(e)),
-      ...findInvalidTokens(recipientInput),
-    ];
-    if (invalidTo.length > 0) {
-      toast({
-        title: 'Invalid recipient address',
-        description: `The address "${invalidTo[0]}" in the To field is not valid.`,
-        variant: 'destructive',
-      });
-      toInputRef.current?.focus();
-      return;
+    if (!submissionIdRef.current) {
+      submissionIdRef.current = crypto.randomUUID();
     }
-
-    const invalidCc = [
-      ...composeState.cc.filter((e) => !isValidRecipientEmail(e)),
-      ...findInvalidTokens(ccInput),
-    ];
-    if (invalidCc.length > 0) {
-      toast({
-        title: 'Invalid Cc address',
-        description: `The address "${invalidCc[0]}" in the Cc field is not valid.`,
-        variant: 'destructive',
-      });
-      setShowCc(true);
-      ccInputRef.current?.focus();
-      return;
-    }
-
-    const invalidBcc = [
-      ...composeState.bcc.filter((e) => !isValidRecipientEmail(e)),
-      ...findInvalidTokens(bccInput),
-    ];
-    if (invalidBcc.length > 0) {
-      toast({
-        title: 'Invalid Bcc address',
-        description: `The address "${invalidBcc[0]}" in the Bcc field is not valid.`,
-        variant: 'destructive',
-      });
-      setShowBcc(true);
-      bccInputRef.current?.focus();
-      return;
-    }
-
-    const extraTo = extractEmailList(recipientInput);
-    const finalTo = Array.from(new Set([...composeState.to, ...extraTo]));
-
-    if (finalTo.length === 0) {
-      toast({
-        title: 'Recipient required',
-        description: 'Please add at least one recipient in the To field.',
-        variant: 'destructive',
-      });
-      toInputRef.current?.focus();
-      return;
-    }
+    const stableSubmissionId = submissionIdRef.current;
 
     isSubmittingRef.current = true;
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-
-    const extraCc = extractEmailList(ccInput);
-    const finalCc = Array.from(new Set([...composeState.cc, ...extraCc]));
-
-    const extraBcc = extractEmailList(bccInput);
-    const finalBcc = Array.from(new Set([...composeState.bcc, ...extraBcc]));
 
     // Immediately cancel any pending auto-save debounce and suppress new draft saves
     draftSaveAbortedRef.current = true;
@@ -1028,7 +1169,8 @@ export function FloatingComposeModal() {
     const stashedRawSubject = composeState.subject;
     const stashedSubject = composeState.subject.trim() || '(No Subject)';
     const stashedBodyHtml = sanitizeEmailHtml(
-      editorRef.current?.innerHTML ?? composeState.bodyHtml ?? ''
+      editorRef.current?.innerHTML ?? composeState.bodyHtml ?? '',
+      { preserveReadingStyles: true },
     );
     const stashedBody = (
       editorRef.current?.innerText ?? composeState.bodyText ?? ''
@@ -1099,6 +1241,7 @@ export function FloatingComposeModal() {
           threadId: stashedThreadId,
           attachments: stashedAttachments,
           draftId: finalDraftId,
+          submissionId: stableSubmissionId,
         });
 
         if (!result.ok) {
@@ -1109,14 +1252,30 @@ export function FloatingComposeModal() {
             variant: 'destructive',
           });
         } else {
+          submissionIdRef.current = null;
           // If JMAP created a new draft ID mid-flight while an older draft ID was also known, ensure both are gone
           if (stashedDraftId && resolvedInFlightDraftId && stashedDraftId !== resolvedInFlightDraftId) {
             void discardDraft(stashedDraftId).catch(() => {});
           }
-          toast({
-            title: 'Message sent',
-            description: `Delivered to ${finalTo.join(', ')}`,
-          });
+          const allRcpts = [...finalTo, ...finalCc, ...finalBcc];
+          if (result.deliveryState === 'partial') {
+            const failedList = (result.failedRecipients || []).map((f) => f.email).join(', ');
+            toast({
+              title: 'Some recipients were rejected',
+              description: `Saved to Sent. Delivery failed for: ${failedList || 'some recipients'}.`,
+              variant: 'destructive',
+            });
+          } else if (result.deliveryState === 'queued') {
+            toast({
+              title: 'Message queued',
+              description: `Queued for delivery to ${allRcpts.join(', ')}`,
+            });
+          } else {
+            toast({
+              title: 'Message sent',
+              description: `Delivered to ${allRcpts.join(', ')}`,
+            });
+          }
         }
       } finally {
         setIsSending(false);
@@ -1175,11 +1334,17 @@ export function FloatingComposeModal() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    if (!e.defaultPrevented && !e.nativeEvent.isComposing && !emptySubjectAction
+      && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
+
+  const subjectError = getMailSubjectError(composeState.subject);
+  const showSubjectCount = composeState.subject.length >= MAIL_SUBJECT_MAX_LENGTH - 50;
+  const uploadsInProgress = isUploadingAttachment || pendingUploads.some((upload) => upload.status === 'uploading');
+  const deliveryDisabled = isSending || uploadsInProgress;
 
   return (
     <div
@@ -1216,8 +1381,10 @@ export function FloatingComposeModal() {
           >
             <X className="w-5 h-5" />
           </button>
-          <span className="font-medium text-xs tracking-tight truncate">
-            {composeState.subject ? composeState.subject : 'New message'}
+          <span className="truncate text-sm font-semibold">
+            {isMinimized && composeState.subject.trim()
+              ? composeState.subject
+              : composeState.replyInReplyTo?.length ? 'Reply' : 'Compose'}
           </span>
           {!selectedIdentity.isPrimary && (
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 hidden sm:inline">
@@ -1226,25 +1393,6 @@ export function FloatingComposeModal() {
           )}
         </div>
         <div className="flex items-center gap-1">
-          {/* Mobile Quick Send Button */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleSend();
-            }}
-            disabled={isSending}
-            className="sm:hidden px-3 py-1 bg-zinc-950 hover:bg-zinc-800 text-white rounded text-xs font-semibold flex items-center gap-1 transition-colors"
-          >
-            {isSending ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <>
-                <Send className="w-3 h-3" />
-                <span>Send</span>
-              </>
-            )}
-          </button>
           <button
             type="button"
             onClick={(e) => {
@@ -1276,6 +1424,7 @@ export function FloatingComposeModal() {
             }}
             className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors hidden sm:block"
             title="Close"
+            aria-label="Close composer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1284,6 +1433,7 @@ export function FloatingComposeModal() {
 
       {!isMinimized && (
         <>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {/* Smart Reply-From Alias Banner */}
           {composeState.autoMatchedAlias && (
             <div className="bg-zinc-100/90 border-b border-zinc-200/80 px-4 py-1.5 flex items-center justify-between gap-2 text-xs text-zinc-700">
@@ -1488,6 +1638,9 @@ export function FloatingComposeModal() {
                       <input
                         ref={cfg.inputRef}
                         type="text"
+                        aria-label={cfg.label}
+                        aria-invalid={recipientErrors[cfg.field] ? true : undefined}
+                        aria-describedby={recipientErrors[cfg.field] ? `${subjectId}-${cfg.field}-error` : undefined}
                         value={cfg.value}
                         onFocus={() => setShowDirectorySuggestions(cfg.field)}
                         onBlur={() => {
@@ -1503,21 +1656,12 @@ export function FloatingComposeModal() {
                           );
                         }}
                         onChange={(e) => {
-                          const val = e.target.value;
-                          if (val.includes(',') || val.includes(';')) {
-                            const parts = val.split(/[;,]/);
-                            const committed = parts.slice(0, -1).join(',');
-                            const trailing = parts[parts.length - 1] || '';
-                            if (committed.trim()) {
-                              addChipsToField(cfg.field, committed);
-                            }
-                            cfg.setValue(trailing);
-                          } else {
-                            cfg.setValue(val);
-                          }
+                          cfg.setValue(e.target.value);
+                          setRecipientErrors((errors) => ({ ...errors, [cfg.field]: undefined }));
                           setShowDirectorySuggestions(cfg.field);
                         }}
                         onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey) return;
                           if (isDropdownOpen) {
                             if (e.key === 'ArrowDown') {
                               e.preventDefault();
@@ -1614,6 +1758,12 @@ export function FloatingComposeModal() {
                     )}
                   </div>
 
+                  {recipientErrors[cfg.field] && (
+                    <p id={`${subjectId}-${cfg.field}-error`} className="mt-1 break-words pl-[3.75rem] text-xs text-red-700">
+                      {recipientErrors[cfg.field]}
+                    </p>
+                  )}
+
                   {/* Anchored Directory & Recent Contacts Autocomplete Dropdown */}
                   {isDropdownOpen && (
                     <div className="absolute left-14 right-4 top-full mt-1 bg-white border border-zinc-200 rounded-lg shadow-lg z-40 py-1 max-h-52 overflow-y-auto">
@@ -1690,18 +1840,78 @@ export function FloatingComposeModal() {
               );
             })}
 
-          {/* Subject Row */}
-          <div className="px-4 py-2 border-b border-zinc-200 flex items-center gap-3">
-            <span className="text-xs font-medium text-zinc-500 w-12 shrink-0">
-              Subject
-            </span>
-            <input
-              type="text"
-              value={composeState.subject}
-              onChange={(e) => updateComposeState({ subject: e.target.value })}
-              placeholder="Subject"
-              className="flex-1 text-base sm:text-xs font-medium text-zinc-900 placeholder:text-zinc-400 placeholder:font-normal focus:outline-none bg-transparent"
-            />
+          <div className="shrink-0 border-b border-zinc-200 px-4 py-3">
+            <div className="mb-1.5 flex items-center justify-between gap-3">
+              <label htmlFor={subjectId} className="text-xs font-semibold text-zinc-800">
+                Subject
+              </label>
+              <div className="flex items-center gap-1 text-xs text-zinc-600" role="status">
+                {draftStatus === 'saving' && 'Saving draft…'}
+                {draftStatus === 'saved' && (
+                  <>
+                    <Check className="size-3.5" aria-hidden="true" />
+                    Draft saved
+                  </>
+                )}
+                {draftStatus === 'error' && <span className="text-red-700">Draft not saved</span>}
+              </div>
+            </div>
+            <div className={cn(
+              'flex min-h-11 items-center rounded-lg border bg-zinc-50 focus-within:bg-white focus-within:ring-1',
+              subjectError
+                ? 'border-red-500 focus-within:ring-red-500'
+                : 'border-zinc-200 focus-within:border-zinc-700 focus-within:ring-zinc-700'
+            )}>
+              <input
+                ref={subjectInputRef}
+                id={subjectId}
+                name="subject"
+                type="text"
+                dir="auto"
+                enterKeyHint="next"
+                value={composeState.subject}
+                maxLength={MAIL_SUBJECT_MAX_LENGTH}
+                aria-invalid={subjectError ? true : undefined}
+                aria-describedby={subjectError ? `${subjectId}-error` : showSubjectCount ? `${subjectId}-count` : undefined}
+                onChange={(event) => {
+                  setDraftStatus((status) => status === 'saved' ? 'idle' : status);
+                  updateComposeState({ subject: event.target.value });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    editorRef.current?.focus();
+                  }
+                }}
+                placeholder="Add a subject"
+                className="min-w-0 flex-1 bg-transparent px-3 py-2 text-base font-medium text-zinc-950 outline-none placeholder:font-normal placeholder:text-zinc-500 sm:text-sm"
+              />
+              {showSubjectCount && (
+                <span id={`${subjectId}-count`} className="shrink-0 pl-1.5 text-xs tabular-nums text-zinc-600">
+                  {composeState.subject.length}/{MAIL_SUBJECT_MAX_LENGTH}
+                </span>
+              )}
+              {composeState.subject && (
+                <button
+                  type="button"
+                  aria-label="Clear subject"
+                  title="Clear subject"
+                  onClick={() => {
+                    setDraftStatus('idle');
+                    updateComposeState({ subject: '' });
+                    subjectInputRef.current?.focus();
+                  }}
+                  className="flex size-11 shrink-0 items-center justify-center rounded-r-lg text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-700 sm:size-10"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {subjectError && (
+              <p id={`${subjectId}-error`} className="mt-1.5 text-xs text-red-700">
+                {subjectError}
+              </p>
+            )}
           </div>
 
           {/* Message Body Editor */}
@@ -1717,7 +1927,7 @@ export function FloatingComposeModal() {
               handleFileUpload(e.dataTransfer.files);
             }}
             className={cn(
-              'flex-1 flex flex-col min-h-0 overflow-y-auto p-4 space-y-3 relative transition-colors bg-white',
+              'flex flex-1 flex-col p-4 space-y-3 relative transition-colors bg-white',
               isDragging ? 'bg-zinc-100/80 border-2 border-dashed border-zinc-400' : ''
             )}
           >
@@ -1747,37 +1957,30 @@ export function FloatingComposeModal() {
               onInput={(e) => {
                 const el = e.currentTarget;
                 updateComposeState({
-                  bodyHtml: sanitizeEmailHtml(el.innerHTML),
+                  bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
                   bodyText: el.innerText || '',
                 });
                 syncActiveFormats();
               }}
               onPaste={(e) => {
-                const items = e.clipboardData?.items;
-                if (items) {
-                  for (let i = 0; i < items.length; i++) {
-                    if (items[i].type.startsWith('image/')) {
-                      const f = items[i].getAsFile();
-                      if (f) {
-                        e.preventDefault();
-                        const dt = new DataTransfer();
-                        dt.items.add(f);
-                        void handleInsertInlineImage(dt.files);
-                        return;
-                      }
-                    }
-                  }
-                }
                 const htmlPaste = e.clipboardData?.getData('text/html');
                 if (htmlPaste) {
                   e.preventDefault();
-                  const cleanHtml = sanitizeEmailHtml(htmlPaste);
+                  const cleanHtml = sanitizeEmailHtml(htmlPaste, { preserveReadingStyles: true });
                   document.execCommand('insertHTML', false, cleanHtml);
                   const el = e.currentTarget;
                   updateComposeState({
-                    bodyHtml: sanitizeEmailHtml(el.innerHTML),
+                    bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
                     bodyText: el.innerText || '',
                   });
+                } else {
+                  const images = Array.from(e.clipboardData.files).filter((file) => file.type.startsWith('image/'));
+                  if (images.length === 0) return;
+                  e.preventDefault();
+                  const files = new DataTransfer();
+                  for (const image of images) files.items.add(image);
+                  if (images.length === 1) void handleInsertInlineImage(files.files);
+                  else void handleFileUpload(files.files);
                 }
               }}
               className="flex-1 min-h-[180px] bg-white outline-none text-base sm:text-sm text-zinc-800 leading-relaxed empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
@@ -1814,14 +2017,16 @@ export function FloatingComposeModal() {
               ref={fileInputRef}
               multiple
               className="hidden"
-              onChange={(e) => handleFileUpload(e.target.files)}
+              onChange={(event) => {
+                void handleFileUpload(event.target.files, reduceFilesRef.current);
+                event.target.value = '';
+              }}
             />
 
-            {/* Attachments List */}
-            {attachments.length > 0 && (
+            {(attachments.length > 0 || pendingUploads.length > 0) && (
               <div className="space-y-1.5 pt-2 border-t border-zinc-100">
                 <span className="text-[10px] font-medium text-zinc-400 uppercase tracking-wider">
-                  Attachments ({attachments.length})
+                  Attachments ({attachments.length}{pendingUploads.length > 0 ? ` + ${pendingUploads.length} pending` : ''})
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {attachments.map((att) => (
@@ -1840,6 +2045,7 @@ export function FloatingComposeModal() {
                         type="button"
                         onClick={() => {
                           const nextAttachments = attachments.filter((x) => x.blobId !== att.blobId);
+                          latestDraftRef.current.attachments = nextAttachments;
                           setAttachments(nextAttachments);
                           updateComposeState({ attachments: nextAttachments });
                         }}
@@ -1849,9 +2055,54 @@ export function FloatingComposeModal() {
                       </button>
                     </div>
                   ))}
+                  {pendingUploads.map((u) => (
+                    <div
+                      key={u.id}
+                      className={cn(
+                        'inline-flex items-center gap-2 px-2.5 py-1 rounded-md border text-xs',
+                        u.status === 'failed'
+                          ? 'bg-red-50 border-red-200 text-red-700'
+                          : 'bg-amber-50 border-amber-200 text-amber-800'
+                      )}
+                    >
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span className="font-medium truncate max-w-[160px]">{u.name}</span>
+                      <span className="text-[10px] font-mono">
+                        {u.status === 'uploading' ? (u.percent === undefined ? 'Preparing…' : `${u.percent}%`) : 'Failed'}
+                      </span>
+                      {u.status === 'uploading' && (
+                        <button type="button" className="underline" onClick={() => {
+                          uploadControllersRef.current.get(u.id)?.abort();
+                          setPendingUploads((prev) => prev.filter((item) => item.id !== u.id));
+                        }}>Cancel</button>
+                      )}
+                      {u.error && <span className="max-w-44">{u.error}</span>}
+                      {u.status === 'failed' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void uploadSingleAttachment(u.rawFile, u.id, u.reduce)}
+                            className="text-[11px] font-semibold underline hover:text-red-900"
+                          >
+                            Retry
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPendingUploads((prev) => prev.filter((x) => x.id !== u.id))}
+                            className="text-red-500 hover:text-red-800"
+                            title="Remove failed file"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
+          </div>
+
           </div>
 
           {/* Docked Gmail-Style Formatting Toolbar & Inline Link Popover */}
@@ -1935,20 +2186,27 @@ export function FloatingComposeModal() {
               <div className="inline-flex items-center rounded-lg shadow-xs overflow-hidden border border-zinc-950 bg-zinc-950">
                 <Button
                   type="button"
-                  disabled={isSending}
-                  onClick={handleSend}
-                  className="h-8 px-3.5 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
+                  disabled={deliveryDisabled}
+                  onClick={() => void handleSend()}
+                  className="h-11 sm:h-9 px-4 sm:px-3.5 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{isSending ? 'Sending...' : 'Send'}</span>
+                  <span>
+                    {uploadsInProgress
+                      ? 'Uploading…'
+                      : isSending
+                      ? 'Sending...'
+                      : 'Send'}
+                  </span>
                 </Button>
 
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <button
                       type="button"
-                      disabled={isSending}
-                      className="h-8 px-1.5 bg-zinc-950 hover:bg-zinc-800 text-white flex items-center justify-center transition"
+                      disabled={deliveryDisabled}
+                      aria-label="Schedule send"
+                      className="h-11 min-w-11 sm:h-9 sm:min-w-8 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
                       title="More sending options"
                     >
                       <ChevronDown className="w-3.5 h-3.5" />
@@ -2028,6 +2286,8 @@ export function FloatingComposeModal() {
                     ? 'bg-zinc-200/80 text-zinc-950'
                     : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
                 )}
+                aria-label="Formatting options"
+                aria-pressed={showFormattingBar}
                 title="Formatting options"
               >
                 <Type className="w-3.5 h-3.5" />
@@ -2041,7 +2301,8 @@ export function FloatingComposeModal() {
                     variant="outline"
                     size="sm"
                     className="h-8 px-2.5 text-xs border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 gap-1"
-                    title="Insert dynamic template"
+                    aria-label="Insert snippet"
+                    title="Insert snippet"
                   >
                     <FileText className="w-3.5 h-3.5 text-slate-600" />
                     <span className="hidden sm:inline">Snippets</span>
@@ -2084,17 +2345,24 @@ export function FloatingComposeModal() {
                 </DropdownMenuContent>
               </DropdownMenu>
 
-              {/* Attach File Button */}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-                className="h-8 px-2.5 text-xs border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-700 gap-1.5"
-              >
-                <Paperclip className="w-3.5 h-3.5 text-zinc-500" />
-                <span>Attach</span>
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" aria-label="Attach files" className="gap-1.5">
+                    <Paperclip aria-hidden="true" className="size-4" />
+                    <span>Attach</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={() => {
+                    reduceFilesRef.current = false;
+                    fileInputRef.current?.click();
+                  }}>Attach original files</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => {
+                    reduceFilesRef.current = true;
+                    fileInputRef.current?.click();
+                  }}>Reduce image size before attaching</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
 
               {/* Save Draft Button */}
               <Button
@@ -2104,6 +2372,7 @@ export function FloatingComposeModal() {
                 onClick={() => triggerSaveDraft(true)}
                 disabled={draftStatus === 'saving'}
                 className="h-8 px-2 text-xs text-zinc-600 hover:text-zinc-900 gap-1"
+                aria-label="Save draft"
                 title="Save draft"
               >
                 <Save className="w-3.5 h-3.5 text-zinc-500" />
@@ -2112,15 +2381,6 @@ export function FloatingComposeModal() {
             </div>
 
             <div className="flex items-center gap-2">
-              {draftStatus === 'saving' && (
-                <span className="text-[11px] text-zinc-400 italic">Saving draft...</span>
-              )}
-              {draftStatus === 'saved' && (
-                <span className="text-[11px] text-zinc-500 flex items-center gap-1">
-                  <Check className="w-3 h-3 text-emerald-600" />
-                  <span className="hidden sm:inline">Saved</span>
-                </span>
-              )}
               <Button
                 type="button"
                 variant="ghost"
@@ -2136,6 +2396,37 @@ export function FloatingComposeModal() {
           </div>
         </>
       )}
+
+      <AlertDialog open={Boolean(emptySubjectAction)} onOpenChange={(open) => {
+        if (!open) setEmptySubjectAction(null);
+      }}>
+        <AlertDialogContent
+          className="z-[80] w-[calc(100%-2rem)] max-w-sm rounded-xl border-zinc-200 bg-white"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            subjectInputRef.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {emptySubjectAction?.type === 'schedule' ? 'Schedule without a subject?' : 'Send without a subject?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>A subject helps recipients recognize your message.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Add subject</AlertDialogCancel>
+            <AlertDialogAction onClick={() => {
+              if (emptySubjectAction?.type === 'schedule') {
+                void handleScheduleSend(emptySubjectAction.label, emptySubjectAction.date, true);
+              } else {
+                void handleSend(true);
+              }
+            }}>
+              {emptySubjectAction?.type === 'schedule' ? 'Schedule anyway' : 'Send anyway'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Brand-Themed Custom Date & Time Picker for Schedule Send */}
       {showScheduleModal && (

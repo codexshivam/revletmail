@@ -159,18 +159,17 @@ const READING_STYLE_PROPERTIES = new Set([
 
 export function sanitizeEmailHtml(
   rawHtml: string,
-  options: { resolveBlockedImages?: boolean; preserveReadingStyles?: boolean } = {}
+  options: { resolveBlockedImages?: boolean; preserveReadingStyles?: boolean; blockRemoteImages?: boolean } = {}
 ): string {
   if (!rawHtml) return '';
-  if (typeof DOMParser === 'undefined') {
+  if (typeof document === 'undefined') {
     return escapeHtmlText(rawHtml);
   }
 
   try {
-    const parser = new DOMParser();
-    const parsed = parser.parseFromString(rawHtml, 'text/html');
-    const body = parsed.body;
-    if (!body) return '';
+    const template = document.createElement('template');
+    template.innerHTML = rawHtml;
+    const body = template.content;
 
     const sanitizeNode = (node: Node): void => {
       if (node.nodeType === Node.COMMENT_NODE) {
@@ -215,6 +214,7 @@ export function sanitizeEmailHtml(
         }
       }
 
+      let blockedRemoteImage = false;
       // Filter attributes against strict allowlist
       Array.from(el.attributes).forEach((attr) => {
         const name = attr.name.toLowerCase();
@@ -259,7 +259,10 @@ export function sanitizeEmailHtml(
 
         if (name === 'src' && tag === 'img') {
           const safe = sanitizeUrl(val, true);
-          if (safe && (!options.preserveReadingStyles || !safe.startsWith('/') || safe.startsWith('/api/mail/attachments?'))) {
+          if (safe && options.blockRemoteImages && /^https?:/i.test(safe)) {
+            el.removeAttribute(attr.name);
+            blockedRemoteImage = true;
+          } else if (safe && (!options.preserveReadingStyles || !safe.startsWith('/') || safe.startsWith('/api/mail/attachments?'))) {
             el.setAttribute('src', safe);
           } else {
             el.removeAttribute(attr.name);
@@ -284,13 +287,14 @@ export function sanitizeEmailHtml(
         }
       });
 
+      if (blockedRemoteImage) el.setAttribute('data-revlet-remote-image', 'blocked');
       if (tag === 'a' && el.getAttribute('target') === '_blank') {
         el.setAttribute('rel', 'noopener noreferrer');
       }
     };
 
     Array.from(body.childNodes).forEach(sanitizeNode);
-    return body.innerHTML;
+    return template.innerHTML;
   } catch {
     return escapeHtmlText(rawHtml);
   }

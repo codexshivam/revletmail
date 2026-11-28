@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/session';
+import { requireSession } from '@/lib/route-auth';
+import { getMailSubjectError } from '@/lib/mail-subject';
 import {
   callStalwartJmap as callStalwartJmapRaw,
   resolveStalwartAccountId,
@@ -33,18 +34,17 @@ function extractEmail(raw: string): string {
  * Saves or updates a draft email in Stalwart Drafts mailbox.
  */
 export async function POST(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const session = verifySessionToken(token);
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 });
-  }
+  const auth = requireSession(req);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   try {
     const body = await req.json().catch(() => ({}));
+    const subject = typeof body.subject === 'string' ? body.subject : '';
+    const subjectError = getMailSubjectError(subject);
+    if (subjectError) {
+      return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
+    }
     const accountId = await resolveStalwartAccountId(session.email);
     if (!accountId) {
       return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
@@ -98,7 +98,6 @@ export async function POST(req: NextRequest) {
     }
     const senderEmail = requestedFrom;
     const senderName = (typeof body.fromName === 'string' && body.fromName.trim()) || session.displayName || senderEmail.split('@')[0];
-    const subject = typeof body.subject === 'string' ? body.subject : '';
     const bodyText = typeof body.bodyText === 'string' ? body.bodyText : '';
     const bodyHtml =
       typeof body.bodyHtml === 'string' && body.bodyHtml.trim()
@@ -114,6 +113,7 @@ export async function POST(req: NextRequest) {
             blobId: a.blobId.trim(),
             type: typeof a.type === 'string' && a.type ? a.type : 'application/octet-stream',
             name: typeof a.name === 'string' && a.name ? a.name : 'attachment',
+            ...(a.cid ? { cid: String(a.cid).replace(/^<|>$/g, '') } : {}),
             disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
           }))
       : [];
@@ -211,15 +211,9 @@ export async function POST(req: NextRequest) {
  * Discards a draft email from Stalwart.
  */
 export async function DELETE(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-  }
-
-  const session = verifySessionToken(token);
-  if (!session || session.mfaPending || !session.mfaVerified) {
-    return NextResponse.json({ ok: false, error: 'Unauthorized or MFA verification required' }, { status: 401 });
-  }
+  const auth = requireSession(req);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   try {
     const body = await req.json().catch(() => ({}));

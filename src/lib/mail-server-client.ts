@@ -8,7 +8,8 @@ export async function stalwartFetch(
   options: {
     method?: string;
     headers?: Record<string, string>;
-    body?: string | Buffer;
+    body?: string | Buffer | ReadableStream<Uint8Array>;
+    signal?: AbortSignal;
     timeoutMs?: number;
   } = {}
 ): Promise<{
@@ -16,6 +17,7 @@ export async function stalwartFetch(
   status: number;
   statusText: string;
   headers: Record<string, string | string[] | undefined>;
+  body: ReadableStream<Uint8Array> | null;
   text: () => Promise<string>;
   json: () => Promise<any>;
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -32,7 +34,8 @@ export async function stalwartFetch(
       headers,
       body: options.body ? (options.body as any) : undefined,
       cache: 'no-store',
-      signal: controller.signal,
+      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+      ...(options.body instanceof ReadableStream ? { duplex: 'half' } : {}),
     });
     const outHeaders: Record<string, string> = {};
     res.headers.forEach((v, k) => {
@@ -43,6 +46,7 @@ export async function stalwartFetch(
       status: res.status,
       statusText: res.statusText,
       headers: outHeaders,
+      body: res.body,
       text: () => res.text(),
       json: () => res.json(),
       arrayBuffer: () => res.arrayBuffer(),

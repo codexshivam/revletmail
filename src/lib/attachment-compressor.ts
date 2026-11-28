@@ -78,7 +78,7 @@ function hasTransparency(ctx: CanvasRenderingContext2D, width: number, height: n
   return false;
 }
 
-async function compressImageFile(file: File): Promise<CompressionResult> {
+async function compressImageFile(file: File, preserveFormat = false): Promise<CompressionResult> {
   const noop: CompressionResult = {
     file,
     originalSize: file.size,
@@ -120,7 +120,7 @@ async function compressImageFile(file: File): Promise<CompressionResult> {
 
     if (lowerType === 'image/png') {
       const transparent = hasTransparency(ctx, targetW, targetH);
-      if (transparent || file.size < OPAQUE_PNG_TO_JPEG_MIN_BYTES) {
+      if (preserveFormat || transparent || file.size < OPAQUE_PNG_TO_JPEG_MIN_BYTES) {
         outMime = 'image/png';
         outExt = '.png';
         method = 'image-png';
@@ -314,7 +314,7 @@ async function compressTextFileToZip(file: File): Promise<CompressionResult> {
   }
 }
 
-export async function optimizeAttachmentForUpload(file: File): Promise<CompressionResult> {
+export async function optimizeAttachmentForUpload(file: File, options: { preserveImageFormat?: boolean } = {}): Promise<CompressionResult> {
   const noop: CompressionResult = {
     file,
     originalSize: file.size,
@@ -329,7 +329,7 @@ export async function optimizeAttachmentForUpload(file: File): Promise<Compressi
 
   const lowerType = (file.type || '').toLowerCase();
   if (COMPRESSIBLE_IMAGE_TYPES.has(lowerType)) {
-    return compressImageFile(file);
+    return compressImageFile(file, options.preserveImageFormat);
   }
 
   const ext = (file.name.split('.').pop() || '').toLowerCase();

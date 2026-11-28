@@ -7,89 +7,41 @@ import { CalendarInviteData, EmailSecurityDetails } from '@/types/schema';
 export function parseSecurityDetails(
   headers?: Array<{ name: string; value: string }> | Record<string, string | string[]>
 ): EmailSecurityDetails {
-  let spf: 'PASS' | 'FAIL' | 'NEUTRAL' | 'NONE' = 'PASS';
-  let dkim: 'PASS' | 'FAIL' | 'NONE' = 'PASS';
-  let dmarc: 'PASS' | 'FAIL' | 'NONE' = 'PASS';
-  let tlsVersion = 'TLSv1.3';
-  let cipher = 'TLS_AES_256_GCM_SHA384';
-  let authenticatedAs: string | undefined;
-  let clientIp: string | undefined;
+  const unknown: EmailSecurityDetails = {
+    spf: 'NONE', dkim: 'NONE', dmarc: 'NONE', tlsVersion: 'Not reported', cipher: 'Not reported',
+  };
+  const trustedService = (process.env.STALWART_AUTH_RESULTS_ID || '').trim().toLowerCase();
+  if (!Array.isArray(headers) || !trustedService) return unknown;
 
-  if (headers) {
-    let authHeader = '';
-    let receivedHeader = '';
+  // Only the first trace block can be attributed to our ingress server. Require
+  // ingress to strip inbound Authentication-Results using its own service ID.
+  const receivedIndex = headers.findIndex((h) => h.name.toLowerCase() === 'received');
+  if (receivedIndex < 0) return unknown;
+  const nextHop = headers.findIndex((h, index) => index > receivedIndex && h.name.toLowerCase() === 'received');
+  const trace = headers.slice(0, nextHop < 0 ? headers.length : nextHop);
+  const candidates = trace.filter((h) => h.name.toLowerCase() === 'authentication-results');
+  const received = String(headers[receivedIndex].value || '');
+  const receivedBy = received.match(/\bby\s+([a-z0-9.-]+)(?=\s|;|$)/i)?.[1]?.toLowerCase();
+  if (receivedBy !== trustedService || candidates.length !== 1) return unknown;
+  const result = String(candidates[0].value || '');
+  if (result.split(';')[0].trim().toLowerCase() !== trustedService) return unknown;
 
-    if (Array.isArray(headers)) {
-      for (const h of headers) {
-        const name = (h.name || '').toLowerCase();
-        if (name === 'authentication-results') {
-          authHeader += ' ' + h.value;
-        } else if (name === 'received') {
-          receivedHeader += ' ' + h.value;
-        }
-      }
-    } else if (typeof headers === 'object') {
-      for (const [key, val] of Object.entries(headers)) {
-        const name = key.toLowerCase();
-        const strVal = Array.isArray(val) ? val.join(' ') : String(val || '');
-        if (name === 'authentication-results') {
-          authHeader += ' ' + strVal;
-        } else if (name === 'received') {
-          receivedHeader += ' ' + strVal;
-        }
-      }
-    }
-
-    if (authHeader) {
-      const lowerAuth = authHeader.toLowerCase();
-      // SPF parsing
-      if (lowerAuth.includes('spf=pass')) spf = 'PASS';
-      else if (lowerAuth.includes('spf=fail') || lowerAuth.includes('spf=softfail')) spf = 'FAIL';
-      else if (lowerAuth.includes('spf=neutral')) spf = 'NEUTRAL';
-      else if (lowerAuth.includes('spf=none')) spf = 'NONE';
-
-      // DKIM parsing
-      if (lowerAuth.includes('dkim=pass')) dkim = 'PASS';
-      else if (lowerAuth.includes('dkim=fail')) dkim = 'FAIL';
-      else if (lowerAuth.includes('dkim=none')) dkim = 'NONE';
-
-      // DMARC parsing
-      if (lowerAuth.includes('dmarc=pass')) dmarc = 'PASS';
-      else if (lowerAuth.includes('dmarc=fail')) dmarc = 'FAIL';
-      else if (lowerAuth.includes('dmarc=none')) dmarc = 'NONE';
-
-      // Authenticated sender
-      const authMatch = authHeader.match(/header\.from=([\w.-]+@?[\w.-]*)/i);
-      if (authMatch) authenticatedAs = authMatch[1];
-    }
-
-    if (receivedHeader) {
-      const lowerRecv = receivedHeader.toLowerCase();
-      if (lowerRecv.includes('tlsv1.3') || lowerRecv.includes('tls 1.3')) {
-        tlsVersion = 'TLSv1.3';
-      } else if (lowerRecv.includes('tlsv1.2') || lowerRecv.includes('tls 1.2')) {
-        tlsVersion = 'TLSv1.2';
-      }
-
-      if (lowerRecv.includes('ecdhe-rsa-aes128-gcm-sha256')) {
-        cipher = 'ECDHE-RSA-AES128-GCM-SHA256';
-      } else if (lowerRecv.includes('chacha20-poly1305')) {
-        cipher = 'TLS_CHACHA20_POLY1305_SHA256';
-      }
-
-      const ipMatch = receivedHeader.match(/\[(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\]/);
-      if (ipMatch) clientIp = ipMatch[1];
-    }
-  }
-
+  const method = (name: 'spf' | 'dkim' | 'dmarc') => result.split(';').slice(1)
+    .map((part) => part.trim().match(/^([a-z]+)\s*=\s*([a-z]+)\b/i))
+    .filter((match) => match?.[1].toLowerCase() === name)
+    .map((match) => match?.[2].toLowerCase());
+  const verdict = (name: 'spf' | 'dkim' | 'dmarc'): 'PASS' | 'FAIL' | 'NONE' => {
+    const values = method(name);
+    if (values.length !== 1) return 'NONE';
+    if (values[0] === 'pass') return 'PASS';
+    return values[0] === 'fail' || values[0] === 'softfail' ? 'FAIL' : 'NONE';
+  };
   return {
-    spf,
-    dkim,
-    dmarc,
-    tlsVersion,
-    cipher,
-    authenticatedAs,
-    clientIp,
+    spf: method('spf')[0] === 'neutral' && method('spf').length === 1 ? 'NEUTRAL' : verdict('spf'),
+    dkim: verdict('dkim'),
+    dmarc: verdict('dmarc'),
+    tlsVersion: received.match(/\bTLSv?\s?(1\.[0-3])\b/i)?.[1]?.replace(/^/, 'TLSv') || unknown.tlsVersion,
+    cipher: received.match(/\b(?:TLS_[A-Z0-9_]+|[A-Z0-9]+-[A-Z0-9-]+-SHA[0-9]+)\b/)?.[0] || unknown.cipher,
   };
 }
 

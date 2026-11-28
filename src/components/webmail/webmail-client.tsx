@@ -87,6 +87,7 @@ import { cn } from '@/lib/utils';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 import { normalizeMailPageSize } from '@/lib/mail-pagination';
 import { SandboxedEmailBody } from './sandboxed-email-body';
+import { DeliveryStatus } from './delivery-status';
 
 const FloatingComposeModal = dynamic(
   () => import('./floating-compose-modal').then((m) => m.FloatingComposeModal),
@@ -1485,6 +1486,16 @@ export function JmapWebmailClient({
   const openedRouteDraftRef = React.useRef<string | null>(null);
   const prevComposeOpenRef = React.useRef(composeState.isOpen);
 
+  const resumeDraft = (email: JmapEmail) => {
+    if (email.folder !== 'drafts') return;
+    composeOpenedInAppRef.current = true;
+    if (!email.isSummaryOnly) {
+      openedRouteDraftRef.current = email.id;
+      openComposeDraft(email);
+    }
+    router.push(`/mail/compose/${encodeURIComponent(email.id)}`);
+  };
+
   useEffect(() => {
     if (!pathname) return;
     const controller = new AbortController();
@@ -1496,7 +1507,7 @@ export function JmapWebmailClient({
       const targetDraftId = decodeURIComponent(composeMatch[1]);
       if (openedRouteDraftRef.current !== targetDraftId) {
         const existingDraft = activeMailboxEmails.find((e) => e.id === targetDraftId);
-        if (existingDraft && !existingDraft.isSummaryOnly) {
+        if (existingDraft?.folder === 'drafts' && !existingDraft.isSummaryOnly) {
           openedRouteDraftRef.current = targetDraftId;
           setActiveFolder('drafts');
           openComposeDraft(existingDraft);
@@ -1506,7 +1517,7 @@ export function JmapWebmailClient({
             signal: controller.signal,
           }).then((msgs) => {
             if (controller.signal.aborted) return;
-            const found = msgs.find((m) => m.id === targetDraftId) || msgs[0];
+            const found = msgs.find((m) => m.id === targetDraftId && m.folder === 'drafts');
             if (found) {
               openedRouteDraftRef.current = targetDraftId;
               setActiveFolder('drafts');
@@ -1665,22 +1676,20 @@ export function JmapWebmailClient({
     return selectedEmail;
   }, [activeThreadEmails, selectedEmail, userSettings?.newestOnTop]);
 
-  // Execute active Sieve filter rules against Inbox emails and persist actions to Stalwart JMAP
+  // Delivery-time filters run on Stalwart. The manual action can apply the
+  // signed-in user's persisted rules to already-loaded messages.
   const appliedSieveKeysRef = React.useRef<Set<string>>(new Set());
 
   const runSieveRulesOnInbox = React.useCallback(
-    (forceReset = false) => {
-      if (typeof window === 'undefined') return;
-      if (forceReset) {
-        appliedSieveKeysRef.current.clear();
-      }
-      let userRules: any[] = [];
-      try {
-        const rRaw = localStorage.getItem('revletmail_sieve_rules');
-        if (rRaw) userRules = JSON.parse(rRaw);
-      } catch {
+    async () => {
+      appliedSieveKeysRef.current.clear();
+      const res = await fetch('/api/mail/settings', { cache: 'no-store' }).catch(() => null);
+      const data = res?.ok ? await res.json().catch(() => null) : null;
+      if (!data?.ok || data.persisted === false) {
+        toast({ title: 'Could not load your saved filters', variant: 'destructive' });
         return;
       }
+      const userRules: any[] = data.sieveRules;
       if (!Array.isArray(userRules) || userRules.length === 0) return;
 
       const activeRules = userRules.filter((r) => r && r.is_active && (r.conditionValue || '').trim());
@@ -1716,7 +1725,11 @@ export function JmapWebmailClient({
               ...(email.cc || []).flatMap((c) => [c.email || '', c.name || '']),
             ];
           } else if (rule.conditionField === 'body') {
-            candidates = [searchableTextById.get(email.id) || email.bodyText || email.snippet || ''];
+            const loaded = email.isSummaryOnly
+              ? (await loadFullThread('', email.id, { byMessageId: true })).find((message) => message.id === email.id)
+              : email;
+            if (!loaded || loaded.bodyTruncated) continue;
+            candidates = [loaded.bodyText || loaded.bodyHtml.replace(/<[^>]*>/g, ' ')];
           }
 
           if (!matchValue(candidates, rule.conditionOperator, rule.conditionValue)) {
@@ -1735,15 +1748,11 @@ export function JmapWebmailClient({
         }
       }
     },
-    [activeMailboxEmails, searchableTextById, moveEmailToFolder, toggleEmailStar, toggleEmailRead]
+    [activeMailboxEmails, loadFullThread, moveEmailToFolder, toggleEmailStar, toggleEmailRead, toast]
   );
 
   useEffect(() => {
-    runSieveRulesOnInbox(false);
-  }, [runSieveRulesOnInbox, settingsVersion]);
-
-  useEffect(() => {
-    const handleRunNow = () => runSieveRulesOnInbox(true);
+    const handleRunNow = () => { void runSieveRulesOnInbox(); };
     window.addEventListener('revlet_sieve_run_now', handleRunNow);
     return () => window.removeEventListener('revlet_sieve_run_now', handleRunNow);
   }, [runSieveRulesOnInbox]);
@@ -2571,76 +2580,17 @@ export function JmapWebmailClient({
 
   const downloadMessageAsEml = async (email: JmapEmail) => {
     const safeSubject = sanitizeFilename(email.subject);
-    if (email.blobId) {
-      try {
-        const res = await fetch(
-          `/api/mail/raw?blobId=${encodeURIComponent(email.blobId)}&download=1&name=${encodeURIComponent(safeSubject)}`
-        );
-        if (res.ok) {
-          const blob = await res.blob();
-          triggerBlobDownload(blob, `${safeSubject}.eml`);
-          toast({ title: 'Original message downloaded', description: `${safeSubject}.eml` });
-          return;
-        }
-      } catch {
-        // Fallback to synthesized EML below
-      }
+    try {
+      const original = email.blobId ? email : (await loadFullThread('', email.id, { byMessageId: true })).find((item) => item.id === email.id);
+      if (!original?.blobId) throw new Error('Email body could not be loaded');
+      const query = new URLSearchParams({ blobId: original.blobId, download: '1', filename: `${safeSubject}.eml` });
+      const res = await fetch(`/api/mail/raw?${query}`);
+      if (!res.ok) throw new Error('Email body could not be downloaded');
+      triggerBlobDownload(await res.blob(), `${safeSubject}.eml`);
+      toast({ title: 'Original message downloaded' });
+    } catch {
+      toast({ title: 'Could not download the original message', variant: 'destructive' });
     }
-    const boundary = `----=_RevletMail_${Date.now()}`;
-    const toHeader = formatRecipientList(email.to, email.deliveredTo);
-    const ccHeader = formatRecipientList(email.cc);
-    const fromHeader = email.from.name
-      ? `"${email.from.name.replace(/"/g, '\\"')}" <${email.from.email}>`
-      : `<${email.from.email}>`;
-    const dateHeader = new Date(email.receivedAt).toUTCString();
-    const messageIdHeader = email.headers?.messageId
-      ? `<${email.headers.messageId.replace(/^<|>$/g, '')}>`
-      : `<${email.id}@revlet.me>`;
-
-    const headers = [
-      `MIME-Version: 1.0`,
-      `Date: ${dateHeader}`,
-      `Message-ID: ${messageIdHeader}`,
-      ...(email.headers?.inReplyTo?.length
-        ? [`In-Reply-To: ${email.headers.inReplyTo.map((id) => `<${id.replace(/^<|>$/g, '')}>`).join(' ')}`]
-        : []),
-      ...(email.headers?.references?.length
-        ? [`References: ${email.headers.references.map((id) => `<${id.replace(/^<|>$/g, '')}>`).join(' ')}`]
-        : []),
-      `Subject: ${email.subject || '(No Subject)'}`,
-      `From: ${fromHeader}`,
-      `To: ${toHeader}`,
-      ...(ccHeader ? [`Cc: ${ccHeader}`] : []),
-      `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    ];
-
-    const plainBody = email.bodyText || email.snippet || '';
-    const htmlBody =
-      email.bodyHtml ||
-      `<html><body><pre style="white-space:pre-wrap;font-family:sans-serif;">${escapeHtml(plainBody)}</pre></body></html>`;
-
-    const emlContent = [
-      ...headers,
-      '',
-      `--${boundary}`,
-      `Content-Type: text/plain; charset="UTF-8"`,
-      `Content-Transfer-Encoding: 8bit`,
-      '',
-      plainBody,
-      '',
-      `--${boundary}`,
-      `Content-Type: text/html; charset="UTF-8"`,
-      `Content-Transfer-Encoding: 8bit`,
-      '',
-      htmlBody,
-      '',
-      `--${boundary}--`,
-      '',
-    ].join('\r\n');
-
-    const blob = new Blob([emlContent], { type: 'message/rfc822;charset=utf-8' });
-    triggerBlobDownload(blob, `${safeSubject}.eml`);
-    toast({ title: 'Original message downloaded', description: `${safeSubject}.eml` });
   };
 
   const saveMessageAsPdf = (email: JmapEmail) => {
@@ -3936,11 +3886,8 @@ export function JmapWebmailClient({
                       e.dataTransfer.effectAllowed = 'move';
                     }}
                     onClick={() => {
-                      if (email.folder === 'drafts' || activeFolder === 'drafts') {
-                        composeOpenedInAppRef.current = true;
-                        openedRouteDraftRef.current = email.id;
-                        openComposeDraft(email);
-                        router.push(`/mail/compose/${encodeURIComponent(email.id)}`);
+                      if (email.folder === 'drafts') {
+                        resumeDraft(email);
                         return;
                       }
                       threadOpenedInAppRef.current = true;
@@ -4434,7 +4381,7 @@ export function JmapWebmailClient({
                       <>
                         <button
                           type="button"
-                          onClick={() => openComposeDraft(selectedEmail)}
+                          onClick={() => resumeDraft(selectedEmail)}
                           className="h-8 px-2.5 rounded border border-zinc-300 bg-zinc-100 text-xs font-semibold text-zinc-900 hover:bg-zinc-200 flex items-center gap-1.5 transition-colors shadow-2xs"
                           title="Resume draft"
                         >
@@ -4683,7 +4630,7 @@ export function JmapWebmailClient({
                         {selectedEmail.folder === 'drafts' ? (
                           <>
                             <DropdownMenuItem
-                              onClick={() => openComposeDraft(selectedEmail)}
+                              onClick={() => resumeDraft(selectedEmail)}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
                               <FileEdit className="w-3.5 h-3.5 text-zinc-900 transition-colors" />
@@ -4768,6 +4715,10 @@ export function JmapWebmailClient({
                               <span>{isThreadUnread ? 'Mark as read' : 'Mark as unread'}</span>
                             </DropdownMenuItem>
 
+                            <DropdownMenuItem onSelect={() => void openSmartForward(selectedEmail, true)}>
+                              <Paperclip className="mr-2 size-3.5" />
+                              Forward as attachment
+                            </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => downloadMessageAsEml(selectedEmail)}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
@@ -5258,7 +5209,7 @@ export function JmapWebmailClient({
                                   {threadMsg.folder === "drafts" ? (
                                     <button
                                       type="button"
-                                      onClick={() => openComposeDraft(threadMsg)}
+                                      onClick={() => resumeDraft(threadMsg)}
                                       title="Resume draft"
                                       className="h-7 px-2.5 rounded-md border border-zinc-200 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 flex items-center gap-1 text-[11px] font-semibold transition-colors"
                                     >
@@ -5459,6 +5410,19 @@ export function JmapWebmailClient({
                                 </button>
                               </div>
                             )}
+
+                          {threadMsg.headers?.revletSubmissionId && threadMsg.folder === 'sent' && (
+                            <DeliveryStatus submissionId={threadMsg.headers.revletSubmissionId} />
+                          )}
+
+                          {threadMsg.bodyTruncated && (
+                            <div className="text-xs text-zinc-700">
+                              This message is incomplete.
+                              <button type="button" onClick={() => void downloadMessageAsEml(threadMsg)} className="ml-2 underline">
+                                Download original
+                              </button>
+                            </div>
+                          )}
 
                           {/* Sandboxed Email Body with Auto-Height & Trim Toggle */}
                           <div className="pt-1">

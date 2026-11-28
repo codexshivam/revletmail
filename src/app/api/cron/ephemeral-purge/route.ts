@@ -1,12 +1,5 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { EphemeralPurgeEngine } from '@/services/ephemeral-purge';
-import {
-  INITIAL_JMAP_EMAILS,
-  INITIAL_MAILBOXES,
-  INITIAL_ORGANIZATIONS,
-} from '@/lib/seed-data';
-
 function verifyCronSecret(req: NextRequest): boolean {
   const allowedSecrets = [
     (process.env.CRON_SECRET || '').trim(),
@@ -34,12 +27,6 @@ function verifyCronSecret(req: NextRequest): boolean {
   return false;
 }
 
-/**
- * POST /api/cron/ephemeral-purge
- * Nightly 02:00 UTC 21-Day Ephemeral Storage Purge Worker (PRD Section 4.3).
- * Queries all `EPHEMERAL_21D` organizations, builds the JMAP `Email/query` +
- * `Email/set #destroy` back-reference request, and purges unstarred emails > 21 days old.
- */
 export async function POST(req: NextRequest) {
   if (!verifyCronSecret(req)) {
     return NextResponse.json(
@@ -49,56 +36,15 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Always enforce starred-message preservation and active Legal Holds from control plane
-    const preserveStarred = true;
-    const heldOrgIds = new Set<string>();
-    const heldCustodianEmails = new Set<string>();
-    const controlPlaneUrl = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
-    const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-    if (internalSecret) {
-      try {
-        const holdsRes = await fetch(`${controlPlaneUrl}/api/mail/v1/governance?allHolds=1`, {
-          headers: { Authorization: `Bearer ${internalSecret}` },
-          cache: 'no-store',
-        });
-        if (holdsRes.ok) {
-          const holdsData = await holdsRes.json().catch(() => ({}));
-          if (Array.isArray(holdsData.heldOrgIds)) {
-            holdsData.heldOrgIds.forEach((id: string) => heldOrgIds.add(id));
-          }
-          if (Array.isArray(holdsData.heldCustodianEmails)) {
-            holdsData.heldCustodianEmails.forEach((e: string) => heldCustodianEmails.add(e.toLowerCase()));
-          }
-        }
-      } catch {
-        // non-fatal
-      }
-    }
-
-    const { report } = EphemeralPurgeEngine.executeNightlyPurge(
-      INITIAL_ORGANIZATIONS,
-      INITIAL_MAILBOXES,
-      INITIAL_JMAP_EMAILS,
-      preserveStarred,
-      Date.now(),
-      { heldOrgIds, heldCustodianEmails }
-    );
-
-    const sampleJmapBatchPayload = EphemeralPurgeEngine.buildJmapPurgePayload(
-      'mb-shivam-principal',
-      report.cutoff_iso,
-      preserveStarred
-    );
-
-    return NextResponse.json({
-      ok: true,
-      schedule: '0 2 * * * (02:00 UTC)',
-      report,
-      jmapProtocolPayload: sampleJmapBatchPayload,
+    const secret = (process.env.CRON_SECRET || process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+    const controlPlane = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
+    const response = await fetch(`${controlPlane}/api/mail/v1/purge-expired?mode=ephemeral`, {
+      method: 'POST', headers: { Authorization: `Bearer ${secret}` }, cache: 'no-store',
+      signal: AbortSignal.timeout(55000),
     });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to execute 21-day purge worker';
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+    return NextResponse.json(await response.json(), { status: response.status });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'The live retention job could not be verified.' }, { status: 503 });
   }
 }
 
