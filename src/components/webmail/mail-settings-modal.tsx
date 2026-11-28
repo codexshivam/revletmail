@@ -743,7 +743,7 @@ export function GmailSettingsModal({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-zinc-900 sm:py-0 [&>button]:hidden">
-        <div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4 sm:px-6">
+        <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4 sm:px-5">
           {mobileView === 'detail' && (
             <button type="button" aria-label="Back to settings" onClick={() => setMobileView('menu')}
               className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100 sm:hidden">
@@ -766,7 +766,7 @@ export function GmailSettingsModal({
               {settingsSections.map((section) => (
                 <button key={section.id} type="button"
                   onClick={() => { setActiveTab(section.id); setMobileView('detail'); }}
-                  className="flex min-h-[68px] w-full items-center gap-3 border-b border-zinc-200 px-1 py-3 text-left transition-colors active:bg-zinc-100">
+                  className="flex min-h-14 w-full items-center gap-2.5 border-b border-zinc-200 px-1 py-2 text-left transition-colors active:bg-zinc-100">
                   <section.icon className="size-[18px] shrink-0 text-zinc-600" aria-hidden="true" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-medium text-zinc-950">{section.label}</span>
@@ -781,7 +781,7 @@ export function GmailSettingsModal({
         {/* Desktop Left Sidebar Navigation */}
           <nav
             aria-label="Settings sections"
-            className="hidden sm:flex sm:w-56 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50/60 p-3 space-y-1 overflow-y-auto"
+            className="hidden sm:flex sm:w-56 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50/60 p-2 space-y-0.5 overflow-y-auto"
           >
             {settingsSections.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -791,7 +791,7 @@ export function GmailSettingsModal({
                   type="button"
                   onClick={() => setActiveTab(tab.id as SettingsTab)}
                   className={cn(
-                    'w-full px-3 py-2.5 rounded-lg text-left text-sm transition-colors flex items-center gap-2.5',
+                    'w-full px-3 py-2 rounded-lg text-left text-sm transition-colors flex items-center gap-2.5',
                     isActive
                       ? 'bg-white text-zinc-950 font-semibold border border-zinc-200 shadow-2xs'
                       : 'text-slate-600 font-medium hover:text-slate-950 hover:bg-white/70 border border-transparent'
