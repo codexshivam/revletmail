@@ -99,33 +99,86 @@
   }
 }
 
+/* Keep the mail list scrollable without reserving a visible scrollbar. */
+.mail-list-scroll {
+  scrollbar-width: none;
+}
+
+.mail-list-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .mail-count {
-    animation: mail-count-in 180ms ease-out both;
-  }
-
-  .mail-arrival,
-  .mail-compose-enter {
-    animation: mail-panel-in 170ms ease-out both;
-  }
-
   .mail-envelope {
     animation: mail-envelope-in 300ms ease-out both;
   }
-}
-
-@keyframes mail-count-in {
-  from { opacity: 0.55; transform: translateY(3px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes mail-panel-in {
-  from { opacity: 0.7; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes mail-envelope-in {
   0% { opacity: 0.7; transform: rotate(-8deg) scale(0.9); }
   65% { opacity: 1; transform: rotate(4deg) scale(1.04); }
   100% { transform: rotate(0) scale(1); }
+}
+
+.mail-search-panel {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.mail-search-panel[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mail-search-spinner {
+    animation: mail-search-spin 700ms linear infinite;
+  }
+
+  .mail-action-feedback svg {
+    animation-duration: 260ms;
+    animation-timing-function: ease-out;
+  }
+
+  .mail-action-feedback[data-mail-motion="archive"] svg { animation-name: mail-archive-action; }
+  .mail-action-feedback[data-mail-motion="trash"] svg { animation-name: mail-trash-action; }
+  .mail-action-feedback[data-mail-motion="send"] svg { animation-name: mail-send-action; }
+  .mail-action-feedback[data-mail-motion="schedule"] svg { animation-name: mail-schedule-action; }
+  .mail-action-feedback[data-mail-motion="star"] svg { animation-name: mail-star-action; }
+}
+
+@keyframes mail-search-spin {
+  to { rotate: 360deg; }
+}
+
+@keyframes mail-archive-action {
+  from { opacity: 0.65; transform: translateY(-6px); }
+  65% { opacity: 1; transform: translateY(2px); }
+  to { transform: translateY(0); }
+}
+
+@keyframes mail-trash-action {
+  from { opacity: 0.6; transform: translateY(-4px) scale(1.12); }
+  65% { opacity: 1; transform: translateY(2px) scale(.88); }
+  to { transform: translateY(0) scale(1); }
+}
+
+@keyframes mail-send-action {
+  from { opacity: 0.65; transform: translate(-6px, 5px) scale(.88); }
+  70% { opacity: 1; transform: translate(3px, -2px) scale(1.05); }
+  to { transform: translate(0, 0) scale(1); }
+}
+
+@keyframes mail-schedule-action {
+  from { opacity: 0.65; transform: scale(.9) rotate(-12deg); }
+  65% { opacity: 1; transform: scale(1.1) rotate(5deg); }
+  to { transform: scale(1) rotate(0); }
+}
+
+@keyframes mail-star-action {
+  from { opacity: 0.65; transform: scale(.8); }
+  60% { opacity: 1; transform: scale(1.2); }
+  to { transform: scale(1); }
 }
