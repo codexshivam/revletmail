@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Clock, RefreshCw } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { localMailDay, mailDayLabel } from '@/lib/mail-day';
 
 interface ScheduledItem {
   id: string;
@@ -101,7 +102,7 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
         ? [{ ...entry, sendAt: date.toISOString(), status: 'scheduled' }]
         : []) ?? null);
       setDialog(null);
-      toast({ title: mode === 'time' ? 'Send time updated' : item.status === 'failed' ? 'Removed from Scheduled' : 'Send cancelled' });
+      toast({ title: mode === 'time' ? 'Send time updated' : item.status === 'failed' ? 'Removed from Scheduled' : 'Send cancelled', mailMotion: 'schedule' });
       void refresh();
     } catch {
       setError('Could not save your change. Try again.');
@@ -111,11 +112,11 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
   };
 
   return (
-    <section aria-labelledby="scheduled-heading" className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white">
+    <section aria-labelledby="scheduled-heading" className="mail-list-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white">
       <div className="mx-auto w-full max-w-3xl px-4 pb-6 sm:px-6">
         <div className="flex items-center justify-between gap-3 border-b border-zinc-200 py-2 sm:py-3">
-          <h1 id="scheduled-heading" className="text-xl font-semibold tracking-tight text-zinc-950">Scheduled</h1>
-          <button type="button" aria-label="Refresh scheduled messages" data-mail-pop disabled={refreshing} className={`${button} grid size-11 place-items-center px-0`} onClick={() => void refresh()}>
+          <h1 id="scheduled-heading" className="text-base font-semibold leading-6 text-zinc-950">Scheduled</h1>
+          <button type="button" aria-label="Refresh scheduled messages" data-mail-icon-motion disabled={refreshing} className={`${button} grid size-11 place-items-center px-0`} onClick={() => void refresh()}>
             <RefreshCw size={17} aria-hidden="true" className={refreshing ? 'motion-safe:animate-spin' : undefined} />
           </button>
         </div>
@@ -135,45 +136,55 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
           </div>
         )}
         <ul className="divide-y divide-zinc-200">
-          {items?.map((item) => {
+          {items?.map((item, index) => {
             const recipients = [...(item.to || []), ...(item.cc || []), ...(item.bcc || [])];
             const sendTime = Date.parse(item.sendAt);
             const minutes = Math.ceil((sendTime - now) / 60_000);
             const timeLeft = item.status === 'scheduled' && now && Number.isFinite(sendTime)
               ? minutes <= 0 ? 'Waiting to send' : minutes <= 60 ? `In ${minutes} min` : null
               : null;
+            const day = localMailDay(item.sendAt);
+            const showDivider = index === 0 || day !== localMailDay(items[index - 1].sendAt);
             return (
-              <li key={item.id} className="flex min-w-0 flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <p className="break-words text-[15px] font-semibold">{item.subject || '(No subject)'}</p>
-                  <p className="mt-0.5 truncate text-sm text-zinc-600" title={recipients.join(', ')}>
-                    {recipients[0]}{recipients.length > 1 && ` +${recipients.length - 1}`}
-                  </p>
-                  <p className="mt-1 text-sm text-zinc-600">
-                    {item.status === 'failed'
-                      ? item.canRetry ? 'Could not send' : 'Send status unknown. Check Sent.'
-                      : item.status === 'dispatching' ? <span key="sending" className="mail-count inline-block">Sending…</span>
-                        : Number.isFinite(sendTime) ? (
-                          <>
-                            <time dateTime={item.sendAt}>{dateFormat.format(sendTime)}</time>
-                            {timeLeft && <span key={timeLeft} className="mail-count ml-2 inline-block rounded bg-zinc-100 px-1.5 text-xs text-zinc-700">{timeLeft}</span>}
-                          </>
-                        ) : 'Send time unavailable'}
-                  </p>
-                </div>
-                {item.status !== 'dispatching' && (
-                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                    {item.canRetry && <button type="button" className={button} onClick={() => {
-                      setError('');
-                      setTime(localDateTime(new Date(Math.max(Date.now() + 60_000, sendTime || 0)).toISOString()));
-                      setDialog({ item, mode: 'time' });
-                    }}>{item.status === 'failed' ? 'Try again' : 'Change time'}</button>}
-                    <button type="button" className={button} onClick={() => { setError(''); setDialog({ item, mode: 'cancel' }); }}>
-                      {item.status === 'failed' ? 'Remove' : 'Cancel send'}
-                    </button>
-                  </div>
+              <Fragment key={item.id}>
+                {showDivider && (
+                  <li role="presentation" className="sticky top-0 z-10 flex items-center gap-2 bg-zinc-50 px-2 py-1.5 text-xs font-semibold text-zinc-700">
+                    <h2>{day ? <time dateTime={day}>{mailDayLabel(item.sendAt, new Date(now))}</time> : 'Date unavailable'}</h2>
+                    <span aria-hidden="true" className="h-px flex-1 bg-zinc-200" />
+                  </li>
                 )}
-              </li>
+                <li className="flex min-w-0 flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="break-words text-[15px] font-semibold">{item.subject || '(No subject)'}</p>
+                    <p className="mt-0.5 truncate text-sm text-zinc-600" title={recipients.join(', ')}>
+                      {recipients[0]}{recipients.length > 1 && ` +${recipients.length - 1}`}
+                    </p>
+                    <p className="mt-1 text-sm text-zinc-600">
+                      {item.status === 'failed'
+                        ? item.canRetry ? 'Could not send' : 'Send status unknown. Check Sent.'
+                        : item.status === 'dispatching' ? <span key="sending" className="inline-block">Sending…</span>
+                          : Number.isFinite(sendTime) ? (
+                            <>
+                              <time dateTime={item.sendAt}>{dateFormat.format(sendTime)}</time>
+                              {timeLeft && <span key={timeLeft} className="ml-2 inline-block rounded bg-zinc-100 px-1.5 text-xs text-zinc-700">{timeLeft}</span>}
+                            </>
+                          ) : 'Send time unavailable'}
+                    </p>
+                  </div>
+                  {item.status !== 'dispatching' && (
+                    <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                      {item.canRetry && <button type="button" className={button} onClick={() => {
+                        setError('');
+                        setTime(localDateTime(new Date(Math.max(Date.now() + 60_000, sendTime || 0)).toISOString()));
+                        setDialog({ item, mode: 'time' });
+                      }}>{item.status === 'failed' ? 'Try again' : 'Change time'}</button>}
+                      <button type="button" className={button} onClick={() => { setError(''); setDialog({ item, mode: 'cancel' }); }}>
+                        {item.status === 'failed' ? 'Remove' : 'Cancel send'}
+                      </button>
+                    </div>
+                  )}
+                </li>
+              </Fragment>
             );
           })}
         </ul>
