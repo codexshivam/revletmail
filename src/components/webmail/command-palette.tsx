@@ -32,13 +32,12 @@ import {
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelectFolder: (folder: JmapFolderRole) => void;
+  onSelectFolder: (folder: JmapFolderRole | 'scheduled') => void;
   onOpenCompose: () => void;
   onOpenRules: () => void;
   onOpenShortcuts: () => void;
   onOpenSettings?: () => void;
   onRefresh: () => void;
-  onEmptyTrash: () => void;
   aliases: string[];
   onSelectAlias: (alias: string | null) => void;
 }
@@ -52,11 +51,10 @@ export function CommandPalette({
   onOpenShortcuts,
   onOpenSettings,
   onRefresh,
-  onEmptyTrash,
   aliases,
   onSelectAlias,
 }: CommandPaletteProps) {
-  const handleFolderSelect = (folder: JmapFolderRole) => {
+  const handleFolderSelect = (folder: JmapFolderRole | 'scheduled') => {
     onSelectFolder(folder);
     onClose();
   };
@@ -78,11 +76,6 @@ export function CommandPalette({
 
   const handleRefresh = () => {
     onRefresh();
-    onClose();
-  };
-
-  const handleEmptyTrash = () => {
-    onEmptyTrash();
     onClose();
   };
 
@@ -133,10 +126,6 @@ export function CommandPalette({
               ?
             </span>
           </CommandItem>
-          <CommandItem onSelect={handleEmptyTrash} className="cursor-pointer">
-            <Trash2 className="mr-2 h-4 w-4 text-red-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span className="text-red-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors">Empty Trash Now</span>
-          </CommandItem>
         </CommandGroup>
 
         <CommandSeparator />
@@ -158,6 +147,10 @@ export function CommandPalette({
           <CommandItem onSelect={() => handleFolderSelect('sent')} className="cursor-pointer">
             <Send className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
             <span>Sent</span>
+          </CommandItem>
+          <CommandItem onSelect={() => handleFolderSelect('scheduled')} className="cursor-pointer">
+            <Clock className="mr-2 h-4 w-4" />
+            <span>Scheduled</span>
           </CommandItem>
           <CommandItem onSelect={() => handleFolderSelect('drafts')} className="cursor-pointer">
             <FileEdit className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
