@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
+import { MAIL_PAGE_SIZES } from '@/lib/mail-pagination';
 import {
   buildJmapBlobUrl,
   callStalwartJmap,
@@ -270,7 +271,7 @@ export async function PUT(req: NextRequest) {
 
     if (body.settings && typeof body.settings === 'object') {
       const s = body.settings;
-      if (typeof s.pageSize === 'number' && [15, 25, 50, 100].includes(s.pageSize)) {
+      if (MAIL_PAGE_SIZES.some((size) => size === s.pageSize)) {
         state.settings.pageSize = s.pageSize;
       }
       if (typeof s.undoSendSeconds === 'number' && [0, 5, 10, 20, 30].includes(s.undoSendSeconds)) {
