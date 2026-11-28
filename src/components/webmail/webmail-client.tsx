@@ -1438,17 +1438,24 @@ export function JmapWebmailClient({
     };
   }, []);
 
-  // Precompute thread message counts across email store (preferring server-computed threadMessageCount)
+  // Precompute thread message counts across email store (separating local count vs server count so opening a thread never double-counts)
   const threadCounts = useMemo(() => {
-    const map = new Map<string, number>();
+    const localCounts = new Map<string, number>();
+    const serverCounts = new Map<string, number>();
     for (const e of activeMailboxEmails) {
       if (!e.threadId) continue;
       if (activeFolder !== 'trash' && activeFolder !== 'spam' && (e.folder === 'trash' || e.folder === 'spam')) {
         continue;
       }
-      const nextCount = (map.get(e.threadId) || 0) + 1;
-      const serverCount = typeof e.threadMessageCount === 'number' ? e.threadMessageCount : 0;
-      map.set(e.threadId, Math.max(nextCount, serverCount));
+      localCounts.set(e.threadId, (localCounts.get(e.threadId) || 0) + 1);
+      if (typeof e.threadMessageCount === 'number' && e.threadMessageCount > 0) {
+        serverCounts.set(e.threadId, Math.max(serverCounts.get(e.threadId) || 0, e.threadMessageCount));
+      }
+    }
+    const map = new Map<string, number>();
+    const threadIds = new Set([...localCounts.keys(), ...serverCounts.keys()]);
+    for (const tid of threadIds) {
+      map.set(tid, Math.max(localCounts.get(tid) || 0, serverCounts.get(tid) || 0));
     }
     return map;
   }, [activeMailboxEmails, activeFolder]);
