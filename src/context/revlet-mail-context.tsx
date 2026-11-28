@@ -717,8 +717,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         return nextList;
       });
 
+      const newInboxCount = hasInitializedEmailsRef.current
+        ? created.filter((message) => message.folder === 'inbox' && message.isUnread
+          && !knownEmailIdsRef.current.has(message.id)
+          && !userSettingsRef.current.blockedSenders?.includes(message.from.email.toLowerCase())).length
+        : 0;
       notifyNewUnread(created);
       created.forEach((m) => knownEmailIdsRef.current.add(m.id));
+      if (newInboxCount > 0) {
+        window.dispatchEvent(new CustomEvent('revlet:mail-arrived', { detail: newInboxCount }));
+      }
     } catch {
       // Non-fatal; next reconnect or manual refresh reconciles
     }
