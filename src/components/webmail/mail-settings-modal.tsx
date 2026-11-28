@@ -741,47 +741,55 @@ export function GmailSettingsModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-zinc-900 sm:py-0 [&>button]:hidden">
-        <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4 sm:px-5">
+      <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-xl sm:border sm:border-slate-200 sm:shadow-xl flex flex-col p-0 overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-slate-900 sm:py-0 [&>button]:hidden">
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 sm:px-6">
           {mobileView === 'detail' && (
             <button type="button" aria-label="Back to settings" onClick={() => setMobileView('menu')}
-              className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100 sm:hidden">
-              <ChevronLeft size={20} aria-hidden="true" />
+              className="-ml-2 grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 sm:hidden">
+              <ChevronLeft size={18} aria-hidden="true" />
             </button>
           )}
-          <DialogTitle className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight text-zinc-950">
-            <span className="sm:hidden">{mobileView === 'detail' ? activeSectionMeta.label : 'Settings'}</span>
-            <span className="hidden sm:inline">Settings</span>
-          </DialogTitle>
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="truncate font-headline text-base font-bold tracking-tight text-slate-950">
+              <span className="sm:hidden">{mobileView === 'detail' ? activeSectionMeta.label : 'Settings'}</span>
+              <span className="hidden sm:inline">Settings</span>
+            </DialogTitle>
+            <p className="hidden text-xs text-slate-500 sm:block truncate">
+              {activeSectionMeta.description}
+            </p>
+          </div>
           <button type="button" onClick={onClose} aria-label="Close settings"
-            className="grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100">
-            <X size={19} aria-hidden="true" />
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors">
+            <X size={17} aria-hidden="true" />
           </button>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
           {mobileView === 'menu' && (
-            <nav aria-label="Settings sections" className="flex-1 overflow-y-auto overscroll-contain px-4 sm:hidden">
+            <nav aria-label="Settings sections" className="flex-1 overflow-y-auto overscroll-contain bg-slate-50 px-3 py-2 sm:hidden">
               {settingsSections.map((section) => (
                 <button key={section.id} type="button"
                   onClick={() => { setActiveTab(section.id); setMobileView('detail'); }}
-                  className="flex min-h-14 w-full items-center gap-2.5 border-b border-zinc-200 px-1 py-2 text-left transition-colors active:bg-zinc-100">
-                  <section.icon className="size-[18px] shrink-0 text-zinc-600" aria-hidden="true" />
+                  className="flex min-h-14 w-full items-center gap-3 border-b border-slate-200/80 px-2 py-2.5 text-left transition-colors active:bg-slate-100">
+                  <section.icon className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[15px] font-medium text-zinc-950">{section.label}</span>
-                    <span className="mt-0.5 block text-[13px] text-zinc-600">{section.description}</span>
+                    <span className="block text-sm font-semibold text-slate-950">{section.label}</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">{section.description}</span>
                   </span>
-                  <ChevronRight className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
+                  <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" aria-hidden="true" />
                 </button>
               ))}
             </nav>
           )}
 
-        {/* Desktop Left Sidebar Navigation */}
+        {/* Desktop Left Sidebar Navigation — matches app.revlet.me RecursiveSidebar */}
           <nav
             aria-label="Settings sections"
-            className="hidden sm:flex sm:w-56 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50/60 p-2 space-y-0.5 overflow-y-auto"
+            className="hidden sm:flex sm:w-60 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50 p-3 space-y-0.5 overflow-y-auto custom-scrollbar select-none"
           >
+            <div className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Preferences
+            </div>
             {settingsSections.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -790,13 +798,13 @@ export function GmailSettingsModal({
                   type="button"
                   onClick={() => setActiveTab(tab.id as SettingsTab)}
                   className={cn(
-                    'w-full px-3 py-2 rounded-lg text-left text-sm transition-colors flex items-center gap-2.5',
+                    'group w-full h-[34px] px-2.5 rounded-lg text-left text-xs transition-all duration-150 active:scale-[0.98] flex items-center gap-2.5',
                     isActive
-                      ? 'bg-white text-zinc-950 font-semibold border border-zinc-200 shadow-2xs'
-                      : 'text-slate-600 font-medium hover:text-slate-950 hover:bg-white/70 border border-transparent'
+                      ? 'bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs'
+                      : 'text-slate-700 font-medium hover:text-slate-950 hover:bg-slate-100 border border-transparent'
                   )}
                 >
-                  <tab.icon className={cn('w-4 h-4 shrink-0', isActive ? 'text-zinc-900' : 'text-slate-400')} />
+                  <tab.icon className={cn('w-4 h-4 shrink-0 transition-all duration-150 group-hover:scale-110', isActive ? 'text-slate-950 stroke-[2]' : 'text-slate-500 group-hover:text-slate-700')} />
                   <span className="truncate">{tab.label}</span>
                 </button>
               );
@@ -806,49 +814,49 @@ export function GmailSettingsModal({
           {/* Main Tab Content */}
           <div
             className={cn(
-              'flex-1 min-w-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 sm:py-6 text-sm text-zinc-800 space-y-6',
+              'flex-1 min-w-0 overflow-y-auto overscroll-contain bg-slate-50/40 px-4 sm:px-6 py-4 sm:py-6 text-xs sm:text-sm text-slate-800 space-y-6 custom-scrollbar',
               mobileView === 'menu' ? 'hidden sm:block' : 'block'
             )}
           >
           {/* 1. GENERAL TAB */}
           {activeTab === 'general' && (
-            <div className="space-y-6 divide-y divide-slate-100 max-w-2xl">
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-5 divide-y divide-slate-100 max-w-2xl">
               {/* Maximum Page Size */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                <Label htmlFor="mail-page-size" className="font-semibold text-slate-900">Maximum conversations per page</Label>
-                <div className="sm:col-span-2 flex items-center gap-2">
+                <Label htmlFor="mail-page-size" className="text-xs font-semibold text-slate-900">Maximum conversations per page</Label>
+                <div className="sm:col-span-2 flex items-center gap-2.5">
                   <div className="relative inline-flex items-center">
                     <select
                       id="mail-page-size"
                       aria-describedby="mail-page-size-help"
                       value={pageSize}
                       onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-zinc-900 font-semibold cursor-pointer shadow-2xs"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
                     >
                       {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
                     </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
-                  <span id="mail-page-size-help" className="text-xs leading-relaxed text-zinc-600">Sets the limit for each page. With Conversation view off, the limit counts individual messages.</span>
+                  <span id="mail-page-size-help" className="text-[11px] leading-relaxed text-slate-500">Sets the limit for each page. With Conversation view off, counts individual messages.</span>
                 </div>
               </div>
 
               {/* Undo Send */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-5">
-                <div className="font-semibold text-slate-900">Undo Send:</div>
+                <div className="text-xs font-semibold text-slate-900">Undo Send</div>
                 <div className="sm:col-span-2 flex items-center gap-3">
                   <div className="relative inline-flex items-center">
                     <select
                       value={undoSendSeconds}
                       onChange={(e) => setUndoSendSeconds(e.target.value)}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-zinc-900 font-semibold cursor-pointer shadow-2xs"
+                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
                     >
                       <option value="5">5 seconds</option>
                       <option value="10">10 seconds</option>
                       <option value="20">20 seconds</option>
                       <option value="30">30 seconds</option>
                     </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                   <span className="text-[11px] text-slate-500">
                     Window to cancel an email after clicking send.
@@ -858,8 +866,8 @@ export function GmailSettingsModal({
 
               {/* Default Reply Behavior */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-5">
-                <div className="font-semibold text-slate-900">Default reply behavior:</div>
-                <div className="sm:col-span-2 flex items-center gap-6">
+                <div className="text-xs font-semibold text-slate-900">Default reply behavior</div>
+                <div className="sm:col-span-2 flex items-center gap-6 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="radio"
@@ -867,7 +875,7 @@ export function GmailSettingsModal({
                       value="reply"
                       checked={defaultReplyBehavior === 'reply'}
                       onChange={() => setDefaultReplyBehavior('reply')}
-                      className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                      className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Reply</span>
                   </label>
@@ -878,7 +886,7 @@ export function GmailSettingsModal({
                       value="reply_all"
                       checked={defaultReplyBehavior === 'reply_all'}
                       onChange={() => setDefaultReplyBehavior('reply_all')}
-                      className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                      className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Reply all</span>
                   </label>
@@ -888,16 +896,16 @@ export function GmailSettingsModal({
               {/* Conversation View & Sort */}
               <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                 <div>
-                  <div className="font-semibold text-slate-900">Conversation view:</div>
+                  <div className="text-xs font-semibold text-slate-900">Conversation view</div>
                   <div className="text-[11px] text-slate-500">Group related replies into threads</div>
                 </div>
-                <div className="sm:col-span-2 space-y-2.5">
+                <div className="sm:col-span-2 space-y-2.5 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={conversationView}
                       onChange={(e) => setConversationView(e.target.checked)}
-                      className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                      className="rounded border-slate-300 accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Group emails into conversations</span>
                   </label>
@@ -906,7 +914,7 @@ export function GmailSettingsModal({
                       type="checkbox"
                       checked={newestOnTop}
                       onChange={(e) => setNewestOnTop(e.target.checked)}
-                      className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                      className="rounded border-slate-300 accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">Show newest messages on top inside threads</span>
                   </label>
@@ -916,10 +924,10 @@ export function GmailSettingsModal({
               {/* Keyboard Shortcuts */}
               <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                 <div>
-                  <div className="font-semibold text-slate-900">Keyboard shortcuts:</div>
+                  <div className="text-xs font-semibold text-slate-900">Keyboard shortcuts</div>
                   <div className="text-[11px] text-slate-500">Navigate and act with single keys</div>
                 </div>
-                <div className="sm:col-span-2 space-y-2">
+                <div className="sm:col-span-2 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center gap-5">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
@@ -933,7 +941,7 @@ export function GmailSettingsModal({
                           } catch {}
                           void updateUserSettings({ keyboardShortcuts: true });
                         }}
-                        className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                        className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
                       />
                       <span className="font-medium text-slate-800">Keyboard shortcuts on</span>
                     </label>
@@ -949,7 +957,7 @@ export function GmailSettingsModal({
                           } catch {}
                           void updateUserSettings({ keyboardShortcuts: false });
                         }}
-                        className="text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                        className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
                       />
                       <span className="font-medium text-slate-800">Keyboard shortcuts off</span>
                     </label>
@@ -963,10 +971,10 @@ export function GmailSettingsModal({
               {/* Desktop Notifications */}
               <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
                 <div>
-                  <div className="font-semibold text-slate-900">Desktop notifications:</div>
+                  <div className="text-xs font-semibold text-slate-900">Desktop notifications</div>
                   <div className="text-[11px] text-slate-500">Browser alerts for new incoming mail</div>
                 </div>
-                <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+                <div className="sm:col-span-2 flex flex-wrap items-center gap-3 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -989,7 +997,7 @@ export function GmailSettingsModal({
                         setDesktopNotifications(checked);
                         void updateUserSettings({ desktopNotifications: checked });
                       }}
-                      className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                      className="rounded border-slate-300 accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
                     />
                     <span className="font-medium text-slate-800">New mail desktop notifications</span>
                   </label>
@@ -2162,10 +2170,10 @@ export function GmailSettingsModal({
         >
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
             onClick={onClose}
-            className="h-8 text-xs text-slate-600 hover:text-slate-900"
+            className="h-8 px-3.5 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-950 rounded-lg shadow-2xs"
           >
             Cancel
           </Button>
@@ -2175,7 +2183,7 @@ export function GmailSettingsModal({
               size="sm"
               onClick={() => handleUpdatePassword()}
               disabled={isUpdatingPassword}
-              className="h-8 px-6 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium rounded-lg shadow-xs flex items-center gap-1.5"
+              className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs flex items-center gap-1.5"
             >
               {isUpdatingPassword ? (
                 <>
@@ -2192,7 +2200,7 @@ export function GmailSettingsModal({
               size="sm"
               onClick={handleSaveAll}
               disabled={isSaving}
-              className="h-8 px-6 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium rounded-lg shadow-xs"
+              className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs"
             >
               {isSaving ? 'Saving...' : 'Save Changes'}
             </Button>
