@@ -22,7 +22,7 @@ interface StepUpMfaModalProps {
   onVerified: (stepUpToken: string) => void;
 }
 
-function sanitizeMfaError(input: unknown, fallback = 'Verification failed. Please try again.'): string {
+function sanitizeMfaError(input: unknown, fallback = 'Could not verify. Try again.'): string {
   const raw = typeof input === 'string' ? input : (input as any)?.message || '';
   if (!raw) return fallback;
   if (/webauthn|fido2|totp|firebase|firestore|stalwart|jmap|notallowederror|abort|securityerror/i.test(raw)) {
@@ -258,7 +258,7 @@ export function StepUpMfaModal({
           </TabsList>
 
           {error && (
-            <div className="mt-3 p-2.5 rounded bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+            <div role="alert" className="mt-3 p-2.5 rounded bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -266,14 +266,17 @@ export function StepUpMfaModal({
 
           <TabsContent value="totp" className="space-y-3 pt-3">
             {!totpEnabled ? (
-              <p className="text-xs text-slate-500">Enroll Authenticator App in Settings → Security &amp; MFA first.</p>
+              <p className="text-xs text-slate-500">Add an authenticator app in Sign-in security.</p>
             ) : (
               <>
-                <Label className="text-xs">6-Digit Code</Label>
+                <Label className="text-xs">6-digit code</Label>
                 <Input
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value)}
                   placeholder="123456"
+                  aria-label="6-digit code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   className="font-mono text-center"
                 />
@@ -286,20 +289,20 @@ export function StepUpMfaModal({
 
           <TabsContent value="passkey" className="space-y-3 pt-3">
             {passkeyCount === 0 ? (
-              <p className="text-xs text-slate-500">Register a Passkey in Settings → Security &amp; MFA first.</p>
+              <p className="text-xs text-slate-500">Add a passkey in Sign-in security.</p>
             ) : (
               <Button type="button" onClick={verifyPasskey} disabled={submitting} className="w-full">
-                {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Use Passkey
+                {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Use passkey
               </Button>
             )}
           </TabsContent>
 
           <TabsContent value="email" className="space-y-3 pt-3">
             {!secondaryVerified ? (
-              <p className="text-xs text-slate-500">Verify a secondary email in Settings → Security &amp; MFA first.</p>
+              <p className="text-xs text-slate-500">Add a recovery email in Sign-in security.</p>
             ) : !emailSent ? (
               <Button type="button" variant="outline" onClick={sendEmailCode} disabled={submitting} className="w-full">
-                Send Verification Code
+                Send code
               </Button>
             ) : (
               <>
@@ -307,11 +310,14 @@ export function StepUpMfaModal({
                   value={emailCode}
                   onChange={(e) => setEmailCode(e.target.value)}
                   placeholder="6-digit code"
+                  aria-label="6-digit email code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   className="font-mono text-center"
                 />
                 <Button type="button" onClick={verifyEmailCode} disabled={submitting} className="w-full">
-                  Verify Email Code
+                  Verify code
                 </Button>
               </>
             )}
@@ -319,19 +325,20 @@ export function StepUpMfaModal({
 
           <TabsContent value="backup" className="space-y-3 pt-3">
             {backupRemaining === 0 ? (
-              <p className="text-xs text-slate-500">Generate Backup Codes in Settings → Security &amp; MFA first.</p>
+              <p className="text-xs text-slate-500">Get backup codes in Sign-in security.</p>
             ) : (
               <>
-                <Label className="text-xs">Single-Use Backup Code ({backupRemaining} remaining)</Label>
+                <Label className="text-xs">Backup code ({backupRemaining} remaining)</Label>
                 <Input
                   value={backupCode}
                   onChange={(e) => setBackupCode(e.target.value)}
                   placeholder="XXXX-XXXX"
+                  aria-label="Backup code"
                   maxLength={9}
                   className="font-mono text-center uppercase"
                 />
                 <Button type="button" onClick={verifyBackupCode} disabled={submitting} className="w-full">
-                  {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Verify Backup Code
+                  {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Verify code
                 </Button>
               </>
             )}
