@@ -1366,7 +1366,7 @@ export function FloatingComposeModal() {
       role="region"
       style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
       className={cn(
-        'fixed z-50 flex flex-col overflow-hidden bg-white',
+        'mail-compose-enter fixed z-50 flex flex-col overflow-hidden bg-white',
         // Mobile screen: full screen with safe-area padding
         'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
         // Desktop / tablet: bottom-right floating
@@ -2182,6 +2182,7 @@ export function FloatingComposeModal() {
                 <Button
                   type="button"
                   disabled={deliveryDisabled}
+                  data-mail-pop
                   onClick={() => void handleSend()}
                   className="h-11 px-3 sm:px-4 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
                 >
