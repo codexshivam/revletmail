@@ -1,8 +1,10 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { restoreDueSnoozes } from '@/lib/mail-folder-actions';
 import { submitOutboundMail } from '@/lib/mail-submission';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function isAuthorizedCron(req: NextRequest): boolean {
   const allowedSecrets = [
@@ -43,6 +45,10 @@ async function runDispatch(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Missing internal secret' }, { status: 500 });
   }
 
+  const snoozeRun = restoreDueSnoozes().then(() => true, (error: unknown) => {
+    console.error('[snooze dispatch]', error);
+    return false;
+  });
   try {
     const dueRes = await fetch(`${controlPlaneUrl}/api/mail/v1/scheduled?mode=due`, {
       method: 'GET',
@@ -52,6 +58,7 @@ async function runDispatch(req: NextRequest) {
     });
     const dueData = await dueRes.json().catch(() => ({}));
     if (!dueRes.ok || !dueData.ok) {
+      await snoozeRun;
       return NextResponse.json(
         { ok: false, error: dueData.error || 'Could not claim due scheduled jobs.' },
         { status: 502 }
@@ -63,7 +70,7 @@ async function runDispatch(req: NextRequest) {
     let failedCount = 0;
     let retriedCount = 0;
 
-    for (const job of jobs) {
+    await Promise.all(jobs.map(async (job) => {
       const result = await submitOutboundMail({
         orgId: String(job.orgId || ''),
         actorUid: String(job.actorUid || job.ownerEmail || ''),
@@ -81,19 +88,17 @@ async function runDispatch(req: NextRequest) {
         attachments: Array.isArray(job.attachments) ? job.attachments : [],
         submissionId: String(job.submissionId || job.id),
         draftId: typeof job.draftId === 'string' ? job.draftId : null,
+      }).catch((error: unknown) => {
+        console.error('[scheduled dispatch]', error);
+        return null;
       });
 
-      const nextStatus = result.ok
-        ? 'sent'
-        : result.retryable
-        ? 'scheduled'
+      const uncertain = !result || (result.status === 409 && result.retryable);
+      const nextStatus = result?.ok ? 'sent'
+        : (uncertain || result?.retryable) && Number(job.attempts || 1) < 5 ? 'scheduled'
         : 'failed';
 
-      if (nextStatus === 'sent') sentCount++;
-      else if (nextStatus === 'scheduled') retriedCount++;
-      else failedCount++;
-
-      await fetch(`${controlPlaneUrl}/api/mail/v1/scheduled`, {
+      const saved = await fetch(`${controlPlaneUrl}/api/mail/v1/scheduled`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -103,22 +108,30 @@ async function runDispatch(req: NextRequest) {
           orgId: job.orgId,
           id: job.id,
           systemTransition: true,
+          claimId: job.claimId,
           status: nextStatus,
-          ...(result.error ? { error: result.error } : {}),
-          ...(result.deliveryState ? { deliveryState: result.deliveryState } : {}),
+          error: result?.error,
+          deliveryState: uncertain ? 'unknown' : result?.deliveryState,
         }),
         signal: AbortSignal.timeout(5000),
-      }).catch(() => {});
-    }
+      });
+      if (!saved.ok) throw new Error('Could not record the scheduled send outcome.');
 
+      if (nextStatus === 'sent') sentCount++;
+      else if (nextStatus === 'scheduled') retriedCount++;
+      else failedCount++;
+    }));
+
+    const snoozesChecked = await snoozeRun;
     return NextResponse.json({
-      ok: true,
+      ok: snoozesChecked,
       claimed: jobs.length,
       sentCount,
       failedCount,
       retriedCount,
-    });
+    }, { status: snoozesChecked ? 200 : 502 });
   } catch (err: any) {
+    await snoozeRun;
     return NextResponse.json(
       { ok: false, error: err?.message || 'Scheduled dispatch failed.' },
       { status: 500 }
