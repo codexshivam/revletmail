@@ -1,4 +1,4 @@
-import { CalendarInviteData, EmailSecurityDetails } from '@/types/schema';
+import type { CalendarInviteData, EmailSecurityDetails } from '@/types/schema';
 
 /**
  * Extracts authentication and transport security details (SPF, DKIM, DMARC, TLS)
@@ -11,7 +11,7 @@ export function parseSecurityDetails(
     spf: 'NONE', dkim: 'NONE', dmarc: 'NONE', tlsVersion: 'Not reported', cipher: 'Not reported',
   };
   const trustedService = (process.env.STALWART_AUTH_RESULTS_ID || '').trim().toLowerCase();
-  if (!Array.isArray(headers) || !trustedService) return unknown;
+  if (process.env.STALWART_TRUST_AUTH_RESULTS !== 'true' || !Array.isArray(headers) || !trustedService) return unknown;
 
   // Only the first trace block can be attributed to our ingress server. Require
   // ingress to strip inbound Authentication-Results using its own service ID.
@@ -24,14 +24,26 @@ export function parseSecurityDetails(
   const receivedBy = received.match(/\bby\s+([a-z0-9.-]+)(?=\s|;|$)/i)?.[1]?.toLowerCase();
   if (receivedBy !== trustedService || candidates.length !== 1) return unknown;
   const result = String(candidates[0].value || '');
-  if (result.split(';')[0].trim().toLowerCase() !== trustedService) return unknown;
+  // Ignore comments, including semicolons inside comments, before parsing the optional version.
+  let normalized = result;
+  for (;;) {
+    const next = normalized.replace(/\((?:\\.|[^()\\])*\)/g, ' ');
+    if (next === normalized) break;
+    normalized = next;
+  }
+  const authserv = normalized.split(';')[0].trim().match(/^([a-z0-9.-]+)(?:\s+\d+)?$/i)?.[1];
+  if (authserv?.toLowerCase() !== trustedService) return unknown;
 
-  const method = (name: 'spf' | 'dkim' | 'dmarc') => result.split(';').slice(1)
+  const method = (name: 'spf' | 'dkim' | 'dmarc') => normalized.split(';').slice(1)
     .map((part) => part.trim().match(/^([a-z]+)\s*=\s*([a-z]+)\b/i))
     .filter((match) => match?.[1].toLowerCase() === name)
     .map((match) => match?.[2].toLowerCase());
   const verdict = (name: 'spf' | 'dkim' | 'dmarc'): 'PASS' | 'FAIL' | 'NONE' => {
     const values = method(name);
+    if (name === 'dkim') {
+      if (values.includes('pass')) return 'PASS';
+      return values.some(value => value === 'fail' || value === 'softfail') ? 'FAIL' : 'NONE';
+    }
     if (values.length !== 1) return 'NONE';
     if (values[0] === 'pass') return 'PASS';
     return values[0] === 'fail' || values[0] === 'softfail' ? 'FAIL' : 'NONE';
@@ -76,27 +88,7 @@ export function parseCalendarInvite(
     icsText = bodyHtml;
   }
 
-  if (!icsText || !icsText.includes('BEGIN:VEVENT')) {
-    // If there is an attachment named invite.ics or similar, construct a valid mock/fallback invite
-    const hasIcsAttachment = attachments?.some((a) =>
-      a.name?.toLowerCase().endsWith('.ics')
-    );
-    if (hasIcsAttachment) {
-      const now = new Date();
-      const nextHour = new Date(now.getTime() + 60 * 60 * 1000);
-      const afterHour = new Date(nextHour.getTime() + 60 * 60 * 1000);
-      return {
-        uid: `evt-${Date.now()}`,
-        summary: 'Scheduled Calendar Event',
-        start: nextHour.toISOString(),
-        end: afterHour.toISOString(),
-        location: 'Google Meet / Online',
-        organizer: 'Organizer',
-        status: 'NEEDS_ACTION',
-      };
-    }
-    return null;
-  }
+  if (!icsText.includes('BEGIN:VEVENT') || !icsText.includes('END:VEVENT')) return null;
 
   try {
     const summaryMatch = icsText.match(/SUMMARY:(.*)/i);
@@ -107,7 +99,7 @@ export function parseCalendarInvite(
     const uidMatch = icsText.match(/UID:(.*)/i);
 
     const parseIcsDate = (val?: string) => {
-      if (!val) return new Date().toISOString();
+      if (!val) return null;
       const cleaned = val.trim().replace(/[-:]/g, '');
       if (cleaned.length >= 8) {
         const y = cleaned.slice(0, 4);
@@ -119,14 +111,17 @@ export function parseCalendarInvite(
         const parsed = new Date(`${y}-${m}-${d}T${h}:${min}:${s}Z`);
         if (!isNaN(parsed.getTime())) return parsed.toISOString();
       }
-      return new Date().toISOString();
+      return null;
     };
 
+    const start = parseIcsDate(startMatch?.[1]);
+    const end = parseIcsDate(endMatch?.[1]);
+    if (!start || !end || !uidMatch?.[1]?.trim()) return null;
     return {
-      uid: uidMatch ? uidMatch[1].trim() : `evt-${Date.now()}`,
+      uid: uidMatch[1].trim(),
       summary: summaryMatch ? summaryMatch[1].trim() : 'Calendar Invitation',
-      start: parseIcsDate(startMatch?.[1]),
-      end: parseIcsDate(endMatch?.[1]),
+      start,
+      end,
       location: locationMatch ? locationMatch[1].trim() : undefined,
       organizer: orgMatch ? orgMatch[1].trim() : undefined,
       status: 'NEEDS_ACTION',
