@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveAuthoritativeAttachments } from '@/lib/mail-submission';
 import { requireSession } from '@/lib/route-auth';
 import { getMailSubjectError } from '@/lib/mail-subject';
 import {
   callStalwartJmap as callStalwartJmapRaw,
-  resolveStalwartAccountId,
+  resolveStalwartAccountIdForSession,
 } from '@/lib/mail-server-client';
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
     if (subjectError) {
       return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
     }
-    const accountId = await resolveStalwartAccountId(session.email);
+    const accountId = await resolveStalwartAccountIdForSession(session);
     if (!accountId) {
       return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
     }
@@ -106,17 +107,13 @@ export async function POST(req: NextRequest) {
             bodyText
           )}</div>`;
 
-    const draftAttachments = Array.isArray(body.attachments)
-      ? body.attachments
-          .filter((a: any) => a && typeof a.blobId === 'string' && a.blobId.trim())
-          .map((a: any) => ({
-            blobId: a.blobId.trim(),
-            type: typeof a.type === 'string' && a.type ? a.type : 'application/octet-stream',
-            name: typeof a.name === 'string' && a.name ? a.name : 'attachment',
-            ...(a.cid ? { cid: String(a.cid).replace(/^<|>$/g, '') } : {}),
-            disposition: a.disposition === 'inline' ? 'inline' : 'attachment',
-          }))
-      : [];
+    const verified = await resolveAuthoritativeAttachments({
+      accountId, ownerEmail: session.email, attachments: Array.isArray(body.attachments) ? body.attachments : [],
+    });
+    if (!verified.ok) return NextResponse.json({ ok: false, error: verified.error }, { status: verified.status });
+    const draftAttachments = verified.attachments.map(({ blobId, type, name, cid, disposition }) => ({
+      blobId, type, name, disposition, ...(cid ? { cid } : {}),
+    }));
 
     const draftData = {
       mailboxIds: { [draftsMailboxId]: true },
@@ -125,6 +122,8 @@ export async function POST(req: NextRequest) {
       to: toObjs,
       ...(ccObjs.length > 0 ? { cc: ccObjs } : {}),
       ...(bccObjs.length > 0 ? { bcc: bccObjs } : {}),
+      ...(Array.isArray(body.inReplyTo) ? { inReplyTo: body.inReplyTo.filter((value: unknown) => typeof value === 'string' && !/[\r\n]/.test(value)).slice(0, 50) } : {}),
+      ...(Array.isArray(body.references) ? { references: body.references.filter((value: unknown) => typeof value === 'string' && !/[\r\n]/.test(value)).slice(0, 50) } : {}),
       subject: subject || '(No Subject)',
       bodyValues: {
         text: { value: bodyText },
@@ -222,7 +221,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Missing draftId' }, { status: 400 });
     }
 
-    const accountId = await resolveStalwartAccountId(session.email);
+    const accountId = await resolveStalwartAccountIdForSession(session);
     if (!accountId) {
       return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
     }
