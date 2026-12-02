@@ -1,3 +1,4 @@
+import { mailSecurityState } from './lib/mail-security-state';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
@@ -72,7 +73,7 @@ async function getEdgeMasterKey(): Promise<CryptoKey | null> {
 
 async function verifySessionTokenEdge(
   token: string | undefined
-): Promise<{ valid: boolean; role?: string; mfaPending?: boolean; mfaVerified?: boolean } | null> {
+): Promise<{ valid: boolean; role?: string; mfaPending?: boolean; mfaVerified?: boolean; factorVerified?: boolean; orgId: string; userId: string; jti: string; iat: number } | null> {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
@@ -100,15 +101,17 @@ async function verifySessionTokenEdge(
       combined as unknown as BufferSource
     );
     const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as {
+      orgId: string; userId: string; jti: string; iat: number; factorVerified?: boolean; purpose?: string;
       exp?: number;
       role?: string;
       mfaPending?: boolean;
       mfaVerified?: boolean;
     };
-    if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
+    if (!parsed || parsed.purpose !== 'session' || typeof parsed.exp !== 'number' || Date.now() >= parsed.exp) {
       return null;
     }
     return {
+      ...parsed,
       valid: true,
       role: parsed.role,
       mfaPending: Boolean(parsed.mfaPending),
@@ -119,7 +122,23 @@ async function verifySessionTokenEdge(
   }
 }
 
-export async function middleware(request: NextRequest) {
+const sessionChecks = new Map<string, { expires: number; result: Promise<{ active: boolean; enforceMfa: boolean }> }>();
+
+function checkSession(claims: { orgId: string; userId: string; jti: string; iat: number }) {
+  const key = JSON.stringify([claims.orgId, claims.userId, claims.jti, claims.iat]);
+  const cached = sessionChecks.get(key);
+  if (cached && cached.expires > Date.now()) return cached.result;
+  if (sessionChecks.size >= 4096) sessionChecks.delete(sessionChecks.keys().next().value!);
+  const result = mailSecurityState({ action: 'check', orgId: claims.orgId, userId: claims.userId, jti: claims.jti, iat: claims.iat })
+    .catch(error => {
+      if (sessionChecks.get(key)?.result === result) sessionChecks.delete(key);
+      throw error;
+    });
+  sessionChecks.set(key, { expires: Date.now() + 15_000, result });
+  return result;
+}
+
+async function handleRequest(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // 1. Prevent Directory Traversal
@@ -141,28 +160,8 @@ export async function middleware(request: NextRequest) {
   }
 
   // Resolve public host/origin safely behind AWS Amplify / CloudFront reverse proxy
-  const forwardedHost = (request.headers.get('x-forwarded-host') || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  const headerHost = (request.headers.get('host') || '').trim().toLowerCase();
-  const configuredHost = (() => {
-    try {
-      return process.env.NEXT_PUBLIC_APP_URL
-        ? new URL(process.env.NEXT_PUBLIC_APP_URL).host.toLowerCase()
-        : '';
-    } catch {
-      return '';
-    }
-  })();
-  const allowedHosts = new Set(
-    [request.nextUrl.host.toLowerCase(), forwardedHost, headerHost, configuredHost].filter(Boolean)
-  );
-  const publicBaseUrl = forwardedHost
-    ? `https://${forwardedHost}`
-    : configuredHost && !request.nextUrl.host.includes('localhost')
-      ? `https://${configuredHost}`
-      : request.url;
+  const publicBaseUrl = new URL(process.env.NEXT_PUBLIC_APP_URL ||
+    (process.env.NODE_ENV === 'production' ? 'https://mail.revlet.me' : request.nextUrl.origin)).origin;
 
   // 2.5. CSRF Origin check on state-changing browser API requests
   const isStateChanging =
@@ -176,22 +175,7 @@ export async function middleware(request: NextRequest) {
     !pathname.startsWith('/api/cron')
   ) {
     const origin = request.headers.get('origin');
-    if (origin) {
-      try {
-        const originHost = new URL(origin).host.toLowerCase();
-        if (!allowedHosts.has(originHost)) {
-          return NextResponse.json(
-            { ok: false, error: 'Forbidden: Cross-origin state-changing request.' },
-            { status: 403 },
-          );
-        }
-      } catch {
-        return NextResponse.json(
-          { ok: false, error: 'Forbidden: Invalid Origin header.' },
-          { status: 403 },
-        );
-      }
-    }
+    if (origin !== publicBaseUrl) return NextResponse.json({ ok: false, error: 'Same-origin request required.' }, { status: 403 });
   }
 
   const sessionCookie = request.cookies.get('revlet_mail_session')?.value;
@@ -203,14 +187,30 @@ export async function middleware(request: NextRequest) {
       pathname.startsWith('/mail/') ||
       pathname.startsWith('/api/'));
 
-  const verified = sessionCookie ? await verifySessionTokenEdge(sessionCookie) : null;
+  let verified = sessionCookie ? await verifySessionTokenEdge(sessionCookie) : null;
 
+  if (verified && !['/api/auth/logout', '/api/auth/login'].includes(pathname)) {
+    try {
+      const live = await checkSession(verified);
+      if (!live.active || (live.enforceMfa && !verified.factorVerified && !verified.mfaPending)) {
+        const response = pathname.startsWith('/api/')
+          ? NextResponse.json({ ok: false, error: 'Sign in again.' }, { status: 401 })
+          : NextResponse.redirect(new URL('/login', publicBaseUrl));
+        response.cookies.delete('revlet_mail_session');
+        return response;
+      }
+    } catch {
+      return pathname.startsWith('/api/')
+        ? NextResponse.json({ ok: false, error: 'Session verification unavailable.' }, { status: 503 })
+        : new NextResponse('Mail sign-in is temporarily unavailable. Please reload shortly.', { status: 503, headers: { 'Retry-After': '15' } });
+    }
+  }
   const mfaIncomplete = Boolean(verified?.valid && verified.mfaPending && !verified.mfaVerified);
 
   const sanitizeReturnPath = (raw: string | null): string => {
     if (!raw) return '/mail/inbox';
     const trimmed = raw.trim();
-    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.startsWith('/login')) {
+    if (/[\x00-\x1f\x7f]/.test(raw) || !trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.startsWith('/login')) {
       return '/mail/inbox';
     }
     return trimmed;
@@ -275,8 +275,17 @@ export async function middleware(request: NextRequest) {
   return response;
 }
 
+export async function middleware(request: NextRequest) {
+  const response = await handleRequest(request);
+  if (!['/robots.txt', '/sitemap.xml'].includes(request.nextUrl.pathname)) {
+    response.headers.set('Cache-Control', 'private, no-store, max-age=0');
+  }
+  return response;
+}
+
 export const config = {
   matcher: [
+    '/api/:path*',
     /*
      * Match all request paths except:
      * - _next/static (static files)
