@@ -141,7 +141,7 @@ export function StepUpMfaModal({
             type: 'public-key',
           })),
           timeout: 60000,
-          userVerification: 'preferred',
+          userVerification: 'required',
         },
       })) as PublicKeyCredential | null;
 
