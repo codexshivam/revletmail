@@ -36,7 +36,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const secret = (process.env.CRON_SECRET || process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+    const secret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+    if (!secret) return NextResponse.json({ ok: false, error: 'Purge service unavailable.' }, { status: 503 });
     const controlPlane = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
     const response = await fetch(`${controlPlane}/api/mail/v1/purge-expired?mode=ephemeral`, {
       method: 'POST', headers: { Authorization: `Bearer ${secret}` }, cache: 'no-store',
@@ -51,3 +52,6 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   return POST(req);
 }
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
