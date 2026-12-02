@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
   ).replace(/\/$/, '');
   const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
 
+  if (!internalSecret || !session.orgId || !session.userId) return NextResponse.json({ ok: false, user: null }, { status: 503 });
   if (internalSecret && session.orgId && (session.userId || session.email)) {
     try {
       const qs = new URLSearchParams({
@@ -100,7 +101,7 @@ export async function GET(req: NextRequest) {
       }
 
       // Check org-enforced MFA
-      if (liveOrg?.enforceMfa && !session.mfaVerified) {
+      if (liveOrg?.enforceMfa && !session.factorVerified) {
         return NextResponse.json(
           { ok: false, user: null, mfaPending: true, error: 'MFA verification required.' },
           { status: 403 }
@@ -119,6 +120,17 @@ export async function GET(req: NextRequest) {
         tokenNeedsRefresh = true;
       }
 
+      const displayName = liveMb.displayName || session.displayName;
+      const primary = liveMb.primaryEmail || session.email;
+      const identities = [primary, ...liveAliases].map((email, index) => ({
+        id: index ? `id-alias-${session.userId}-${index - 1}` : `id-primary-${session.userId}`,
+        name: displayName, email, isPrimary: index === 0, mayDelete: index !== 0,
+      }));
+      if (primary !== session.email || JSON.stringify(session.identities) !== JSON.stringify(identities)) {
+        updatedSession.email = primary;
+        updatedSession.identities = identities;
+        tokenNeedsRefresh = true;
+      }
       if (liveMb.displayName && liveMb.displayName !== session.displayName) {
         updatedSession.displayName = liveMb.displayName;
         tokenNeedsRefresh = true;
@@ -135,11 +147,9 @@ export async function GET(req: NextRequest) {
       }
 
       if (
-        typeof liveMb.stalwartAccountId === 'string' &&
-        liveMb.stalwartAccountId &&
-        liveMb.stalwartAccountId !== session.stalwartAccountId
+        (liveMb.stalwartAccountId || undefined) !== session.stalwartAccountId
       ) {
-        updatedSession.stalwartAccountId = liveMb.stalwartAccountId;
+        updatedSession.stalwartAccountId = liveMb.stalwartAccountId || undefined;
         tokenNeedsRefresh = true;
       }
 
