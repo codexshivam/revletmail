@@ -145,6 +145,7 @@ export function rewriteInlineImagesToCid(
   for (const att of attachments) {
     if (att.disposition !== 'inline' || !att.cid) continue;
     const cleanCid = att.cid.replace(/^<|>$/g, '');
+    if (!/^[a-zA-Z0-9._@+-]{1,256}$/.test(cleanCid)) continue;
     const encodedBlob = encodeURIComponent(att.blobId);
     // Replace any img src pointing to /api/mail/attachments?blobId=<blobId>... with cid:<cid>
     const escapedBlob = encodedBlob.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -157,10 +158,13 @@ export function rewriteInlineImagesToCid(
   // Also rewrite any img tag carrying data-cid="<cid>" whose src still points to /api/mail/attachments
   next = next.replace(
     /<img\b([^>]*?)\bdata-cid=(["'])([^"']+)\2([^>]*?)>/gi,
-    (_full, before, _q, cidVal, after) => {
+    (full, before, _q, cidVal, after) => {
+      const cid = String(cidVal).replace(/^<|>$/g, '');
+      if (!/^[a-zA-Z0-9._@+-]{1,256}$/.test(cid) ||
+          !attachments.some(att => att.disposition === 'inline' && att.cid === cid)) return full;
       const attrs = `${before} ${after}`.replace(
         /\bsrc=(["'])[^"']*\1/i,
-        `src="cid:${String(cidVal).replace(/^<|>$/g, '')}"`
+        `src="cid:${cid}"`
       );
       return `<img${attrs}>`;
     }
@@ -422,12 +426,16 @@ export async function resolveAuthoritativeAttachments(params: {
       };
     }
 
+    const cid = typeof rawAtt.cid === 'string' ? rawAtt.cid.replace(/^<|>$/g, '') : '';
+    if (rawAtt.cid !== undefined && !/^[a-zA-Z0-9._@+-]{1,256}$/.test(cid)) {
+      return { ok: false, status: 400, error: 'Invalid attachment content ID.' };
+    }
     resolved.push({
       blobId,
       name,
       type,
       size,
-      ...(rawAtt.cid ? { cid: String(rawAtt.cid).replace(/^<|>$/g, '') } : {}),
+      ...(cid ? { cid } : {}),
       filenameVerified: Boolean(verified || rawAtt.sourceMessageId),
       disposition: rawAtt.disposition === 'inline' ? 'inline' : 'attachment',
       ...(tokenToKeep ? { verificationToken: tokenToKeep } : {}),
