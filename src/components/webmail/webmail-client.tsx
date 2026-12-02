@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/dialog';
 import { ScheduledMessages } from './scheduled-messages';
 import { useToast } from '@/hooks/use-toast';
-import { localMailDay, mailDayLabel } from '@/lib/mail-day';
+import { localMailDay } from '@/lib/mail-day';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import { StalwartAdminService } from '@/services/mail-directory-service';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';

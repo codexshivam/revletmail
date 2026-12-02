@@ -6,16 +6,3 @@ export function localMailDay(value: string | Date) {
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
 }
-
-export function mailDayLabel(value: string, now: Date) {
-  const date = new Date(value);
-  const day = localMailDay(date);
-  if (day === null) return 'Date unavailable';
-  if (day === localMailDay(now)) return 'Today';
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  if (day === localMailDay(yesterday)) return 'Yesterday';
-  return date.toLocaleDateString([], {
-    weekday: 'short', month: 'short', day: 'numeric',
-    ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
-  });
-}

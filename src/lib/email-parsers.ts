@@ -135,29 +135,3 @@ export function parseCalendarInvite(
     return null;
   }
 }
-
-/**
- * Checks for tracking pixels and remote image resources in HTML emails.
- */
-export function inspectRemoteImages(html: string): {
-  hasRemoteImages: boolean;
-  blockedHtml: string;
-} {
-  if (!html) return { hasRemoteImages: false, blockedHtml: '' };
-
-  // Match <img> tags with external HTTP/HTTPS src
-  const imgRegex = /<img\s+([^>]*?)src=["'](https?:\/\/[^"']+)["']([^>]*?)>/gi;
-  let hasRemoteImages = false;
-
-  const blockedHtml = html.replace(imgRegex, (match, prefix, src, suffix) => {
-    // Exclude inline data URI images
-    if (src.startsWith('data:')) {
-      return match;
-    }
-    hasRemoteImages = true;
-    // Replace src with data-blocked-src so image is not fetched until authorized
-    return `<img ${prefix} data-blocked-src="${src}" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%2394a3b8'><rect width='100%' height='100%' fill='%23f1f5f9'/></svg>" style="opacity: 0.4; border: 1px dashed #cbd5e1;" title="Remote image blocked for privacy" ${suffix}>`;
-  });
-
-  return { hasRemoteImages, blockedHtml };
-}

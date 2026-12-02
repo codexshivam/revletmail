@@ -178,14 +178,6 @@ export class StalwartResolutionError extends Error {
   }
 }
 
-export function invalidateStalwartAccountCache(email: string, orgId?: string, userId?: string): void {
-  const cleanEmail = email.toLowerCase().trim();
-  accountIdCache.delete(cleanEmail);
-  if (orgId && userId) {
-    accountIdCache.delete(`${orgId}::${userId}::${cleanEmail}`);
-  }
-}
-
 async function backfillStalwartAccountId(
   orgId: string,
   userId: string,

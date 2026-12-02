@@ -75,10 +75,6 @@ export function requireRole(req: NextRequest, allowedRoles: string[]): AuthResul
   return auth;
 }
 
-export function requireOrgAdmin(req: NextRequest): AuthResult {
-  return requireRole(req, ['ORG_ADMIN']);
-}
-
 export function requireStepUpMfa(req: NextRequest, session: MailUserSession): NextResponse | null {
   const headerToken = req.headers.get('x-revlet-stepup') || '';
   const cookieToken = req.cookies.get(STEPUP_COOKIE_NAME)?.value || '';

@@ -8,8 +8,6 @@ import {
   getAnalytics,
   isSupported as isAnalyticsSupported,
   logEvent,
-  setUserId,
-  setUserProperties,
 } from 'firebase/analytics';
 import {
   Crashlytics,
@@ -20,7 +18,6 @@ import {
 import {
   FirebasePerformance,
   getPerformance,
-  trace as createPerfTrace,
 } from 'firebase/performance';
 
 export const mailFirebaseConfig = {
@@ -126,33 +123,6 @@ export async function initMailFirebaseTelemetry(): Promise<{
   };
 }
 
-export function trackMailAnalyticsEvent(
-  eventName: string,
-  eventParams?: Record<string, unknown>
-): void {
-  if (typeof window === 'undefined' || !mailAnalytics) return;
-  try {
-    logEvent(mailAnalytics, eventName, eventParams);
-  } catch {
-    // Non-fatal
-  }
-}
-
-export function setMailTelemetryUser(
-  userEmail: string | null,
-  orgId?: string | null
-): void {
-  if (typeof window === 'undefined' || !mailAnalytics) return;
-  try {
-    setUserId(mailAnalytics, userEmail ? userEmail.toLowerCase() : null);
-    if (orgId) {
-      setUserProperties(mailAnalytics, { org_id: orgId });
-    }
-  } catch {
-    // Non-fatal
-  }
-}
-
 export function reportMailCrashException(
   error: unknown,
   meta: MailCrashReportMeta = {}
@@ -198,44 +168,6 @@ export function reportMailCrashException(
       });
     } catch {
       // Non-fatal
-    }
-  }
-}
-
-export async function measureMailPerformanceTrace<T>(
-  traceName: string,
-  operation: () => Promise<T>,
-  attributes?: Record<string, string>
-): Promise<T> {
-  if (typeof window === 'undefined' || !mailPerformance) {
-    return operation();
-  }
-
-  let perfTrace: ReturnType<typeof createPerfTrace> | null = null;
-  try {
-    perfTrace = createPerfTrace(mailPerformance, traceName);
-    if (attributes) {
-      for (const [k, v] of Object.entries(attributes)) {
-        perfTrace.putAttribute(k, String(v).slice(0, 100));
-      }
-    }
-    perfTrace.start();
-  } catch {
-    perfTrace = null;
-  }
-
-  try {
-    const result = await operation();
-    perfTrace?.putAttribute('status', 'ok');
-    return result;
-  } catch (err) {
-    perfTrace?.putAttribute('status', 'error');
-    throw err;
-  } finally {
-    try {
-      perfTrace?.stop();
-    } catch {
-      // Ignore
     }
   }
 }
