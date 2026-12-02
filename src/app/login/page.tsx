@@ -19,7 +19,7 @@ export default function MailLoginPage() {
     const raw = new URLSearchParams(window.location.search).get('next');
     if (!raw) return '/mail/inbox';
     const trimmed = raw.trim();
-    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.startsWith('/login')) {
+    if (/[\x00-\x1f\x7f]/.test(raw) || !trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\') || trimmed.startsWith('/login')) {
       return '/mail/inbox';
     }
     return trimmed;
@@ -86,6 +86,7 @@ export default function MailLoginPage() {
             body: JSON.stringify({ action: 'totp_setup' }),
           });
           const setupData = await setupRes.json().catch(() => ({}));
+          if (!setupData?.ok || !setupData.secret) setErrorMessage('Could not start authenticator setup. Please sign in again.');
           if (setupData?.ok && setupData.secret) {
             setEnrollSecret(setupData.secret);
             if (setupData.otpauthUri) {
@@ -97,7 +98,7 @@ export default function MailLoginPage() {
         }
       }
     } catch {
-      // ignore
+      setErrorMessage('Could not load verification. Please try signing in again.');
     }
   };
 
@@ -218,7 +219,7 @@ export default function MailLoginPage() {
               id: toBuf(c.id),
               type: 'public-key',
             })),
-            userVerification: 'preferred',
+            userVerification: 'required',
             timeout: 60000,
           },
         })) as PublicKeyCredential | null;
@@ -283,6 +284,8 @@ export default function MailLoginPage() {
 
   const handleSwitchMailAccount = async () => {
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setTurnstileToken(null);
+    setTurnstileResetKey(key => key + 1);
     setMfaStep('none');
     setMfaCode('');
     setErrorMessage(null);
