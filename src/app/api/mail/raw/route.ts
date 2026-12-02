@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   const blobId = (searchParams.get('blobId') || '').trim();
   const download = searchParams.get('download') === '1';
   const filename =
-    (searchParams.get('filename') || 'message.eml').replace(/[^a-zA-Z0-9._\-\s]/g, '_').slice(0, 100) ||
+    (searchParams.get('filename') || 'message.eml').replace(/[^a-zA-Z0-9._\- ]/g, '_').slice(0, 100) ||
     'message.eml';
 
   if (!blobId || blobId === '.' || blobId === '..' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(blobId)) {
@@ -74,10 +74,31 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ ok: true, raw: await res.text() });
+    const reader = res.body?.getReader();
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let raw = '';
+    if (reader) {
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          bytes += chunk.value.byteLength;
+          if (bytes > 2 * 1024 * 1024) {
+            await reader.cancel();
+            return NextResponse.json({ ok: false, error: 'Message exceeds preview limit. Download the original instead.' }, { status: 413 });
+          }
+          raw += decoder.decode(chunk.value, { stream: true });
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      raw += decoder.decode();
+    }
+    return NextResponse.json({ ok: true, raw });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to retrieve raw message' },
+      { ok: false, error: 'Failed to retrieve raw message' },
       { status: 500 }
     );
   }
