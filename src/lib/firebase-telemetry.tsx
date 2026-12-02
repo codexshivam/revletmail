@@ -28,9 +28,7 @@ export const mailFirebaseConfig = {
   storageBucket:
     process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
     'revlet.firebasestorage.app',
-  apiKey:
-    process.env.NEXT_PUBLIC_FIREBASE_API_KEY ||
-    'AIzaSyBhVMeSFbsEyJaoxd1Ou7ituOZzt_GaKjA',
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain:
     process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'revlet.firebaseapp.com',
   messagingSenderId:
@@ -55,6 +53,7 @@ export interface MailCrashReportMeta {
 
 export function getOrInitMailFirebaseApp(): FirebaseApp | null {
   if (typeof window === 'undefined') return null;
+  if (!mailFirebaseConfig.apiKey) return null;
   if (!mailApp) {
     mailApp = getApps().length ? getApp() : initializeApp(mailFirebaseConfig);
   }
