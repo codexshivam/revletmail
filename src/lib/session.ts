@@ -8,6 +8,7 @@ export interface SharedMailboxAccess {
 }
 
 export interface MailUserSession {
+  purpose?: 'session' | 'trusted-device';
   userId: string;
   email: string;
   displayName: string;
@@ -23,6 +24,7 @@ export interface MailUserSession {
   isCatchAllTarget: boolean;
   mfaPending?: boolean;
   mfaVerified?: boolean;
+  factorVerified?: boolean;
   enforceMfa?: boolean;
   enrolledMethods?: string[];
   stalwartAccountId?: string;
@@ -40,9 +42,11 @@ export interface MailUserSession {
 
 export const STEPUP_COOKIE_NAME = 'revlet_mail_stepup';
 
-export function createStepUpToken(userId: string, method: string, ttlSeconds = 600): string {
+export function createStepUpToken(session: MailUserSession, method: string, ttlSeconds = 600): string {
   const payload = JSON.stringify({
-    uid: userId,
+    uid: session.userId,
+    org: session.orgId,
+    sid: session.jti,
     method,
     exp: Date.now() + ttlSeconds * 1000,
   });
@@ -51,7 +55,7 @@ export function createStepUpToken(userId: string, method: string, ttlSeconds = 6
   return `${encoded}.${sig}`;
 }
 
-export function verifyStepUpToken(token: string | undefined | null, expectedUserId: string): boolean {
+export function verifyStepUpToken(token: string | undefined | null, session: MailUserSession): boolean {
   if (!token || typeof token !== 'string') return false;
   const parts = token.split('.');
   if (parts.length !== 2) return false;
@@ -61,7 +65,7 @@ export function verifyStepUpToken(token: string | undefined | null, expectedUser
     const b = Buffer.from(expectedSig, 'utf8');
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
     const decoded = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
-    return decoded?.uid === expectedUserId && typeof decoded.exp === 'number' && decoded.exp > Date.now();
+    return Boolean(session.jti) && decoded?.sid === session.jti && decoded?.org === session.orgId && decoded?.uid === session.userId && typeof decoded.exp === 'number' && decoded.exp > Date.now();
   } catch {
     return false;
   }
@@ -69,59 +73,6 @@ export function verifyStepUpToken(token: string | undefined | null, expectedUser
 
 export const SESSION_COOKIE_NAME = 'revlet_mail_session';
 export const SESSION_COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 days in seconds
-
-// Bounded in-memory revocation lists for logout and password-change invalidation.
-// Note: In multi-instance deployments, back this with Redis / shared control-plane state.
-const MAX_REVOKED_ENTRIES = 10_000;
-const revokedJtis = new Map<string, number>();
-const userRevokedBefore = new Map<string, number>();
-
-function pruneRevokedEntries(now: number) {
-  if (revokedJtis.size > MAX_REVOKED_ENTRIES) {
-    for (const [jti, exp] of revokedJtis.entries()) {
-      if (exp <= now || revokedJtis.size > MAX_REVOKED_ENTRIES) {
-        revokedJtis.delete(jti);
-      }
-    }
-  }
-  if (userRevokedBefore.size > MAX_REVOKED_ENTRIES) {
-    const oldestKey = userRevokedBefore.keys().next().value;
-    if (oldestKey) userRevokedBefore.delete(oldestKey);
-  }
-}
-
-export function revokeSession(jti: string | undefined, exp: number): void {
-  if (!jti) return;
-  const now = Date.now();
-  pruneRevokedEntries(now);
-  revokedJtis.set(jti, exp);
-}
-
-export function revokeAllUserSessions(userId: string | undefined): void {
-  if (!userId) return;
-  const now = Date.now();
-  pruneRevokedEntries(now);
-  userRevokedBefore.set(userId, now);
-}
-
-function isSessionRevoked(session: MailUserSession): boolean {
-  const now = Date.now();
-  if (session.jti) {
-    const exp = revokedJtis.get(session.jti);
-    if (typeof exp === 'number') {
-      if (exp > now) return true;
-      revokedJtis.delete(session.jti);
-    }
-  }
-  if (session.userId) {
-    const revokedBefore = userRevokedBefore.get(session.userId);
-    if (typeof revokedBefore === 'number') {
-      const issuedAt = typeof session.iat === 'number' ? session.iat : 0;
-      if (issuedAt <= revokedBefore) return true;
-    }
-  }
-  return false;
-}
 
 function getMasterKey(): Buffer {
   const secret = (process.env.TOKEN_ENCRYPTION_SECRET || '').trim();
@@ -148,9 +99,10 @@ export function createSessionToken(
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
 
   const now = Date.now();
-  const exp = payload.exp || now + SESSION_COOKIE_MAX_AGE * 1000;
+  const exp = payload.mfaPending ? Math.min(payload.exp ?? Infinity, now + 600_000) : payload.exp ?? now + SESSION_COOKIE_MAX_AGE * 1000;
   const sessionData: MailUserSession = {
     ...payload,
+    purpose: payload.purpose ?? 'session',
     jti: payload.jti || crypto.randomUUID(),
     iat: payload.iat || now,
     exp,
@@ -165,9 +117,9 @@ export function createSessionToken(
 
 /**
  * Decrypts and validates an encrypted session token.
- * Returns null if token is malformed, tampered with, expired, or revoked.
+ * Returns null if token is malformed, tampered with, expired, or issued for another purpose.
  */
-export function verifySessionToken(token: string): MailUserSession | null {
+export function verifySessionToken(token: string, purpose: MailUserSession['purpose'] = 'session'): MailUserSession | null {
   if (!token || typeof token !== 'string') return null;
 
   const parts = token.split('.');
@@ -191,8 +143,8 @@ export function verifySessionToken(token: string): MailUserSession | null {
     const session = JSON.parse(decrypted.toString('utf8')) as MailUserSession;
 
     if (!session || typeof session.exp !== 'number') return null;
-    if (Date.now() > session.exp) return null;
-    if (isSessionRevoked(session)) return null;
+    if (Date.now() >= session.exp) return null;
+    if (session.purpose !== purpose) return null;
 
     return session;
   } catch {
