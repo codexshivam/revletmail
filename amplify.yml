@@ -3,11 +3,16 @@ frontend:
   phases:
     preBuild:
       commands:
-        - nvm install 22 && nvm use 22
+        - nvm install 24 && nvm use 24
         - npm ci --no-audit --no-fund
     build:
       commands:
-        - env | grep -E '^(NEXT_PUBLIC_|STALWART_|REVLET_|TOKEN_ENCRYPTION_|CRON_|TURNSTILE_|MAIL_)' > .env.production || true
+        - |
+          if [ "${AWS_BRANCH:-}" = "main" ]; then
+            export REVLET_CONTROL_PLANE_URL="${REVLET_CONTROL_PLANE_URL:-https://app.revlet.me}"
+          fi
+          test -n "${REVLET_CONTROL_PLANE_URL:-}"
+        - env | grep -E '^(NEXT_PUBLIC_|STALWART_|REVLET_|TOKEN_ENCRYPTION_|CRON_|TURNSTILE_|WEBAUTHN_RP_ID=|BOUNCE_WEBHOOK_SECRET=|MAIL_)' > .env.production || true
         - npm run build
   artifacts:
     baseDirectory: .next
