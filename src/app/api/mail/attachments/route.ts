@@ -235,7 +235,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to download attachment' },
+      { ok: false, error: 'Failed to download attachment' },
       { status: 500 }
     );
   }
