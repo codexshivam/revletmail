@@ -306,9 +306,13 @@ function buildJmapSearchFilter(
     } else if (key === 'subject') {
       conditions.push({ subject: val });
     } else if (key === 'size') {
-      const size = val.match(/^([<>]?)(\d{1,9})([kmg]?)$/i);
+      const size = val.match(/^([<>]?)(\d{1,9})([bkmg]?)$/i);
       if (size) {
-        const bytes = Number(size[2]) * 1024 ** (' kmg'.indexOf(size[3].toLowerCase() || ' '));
+        if (size[1] === '<' && Number(size[2]) === 0) {
+          conditions.push({ operator: 'AND', conditions: [{ minSize: 1 }, { maxSize: 0 }] });
+          return '';
+        }
+        const bytes = Number(size[2]) * 1024 ** ('bkmg'.indexOf(size[3].toLowerCase() || 'b'));
         conditions.push(size[1] === '<' ? { maxSize: bytes - 1 } : { minSize: bytes + Number(size[1] === '>') });
       }
     } else if (key === 'filename') {
@@ -729,7 +733,8 @@ export async function PATCH(req: NextRequest) {
             .flatMap(key => Array.isArray(message[key]) ? message[key] : []),
         ];
         for (const address of addresses) {
-          const email = String(address).trim().toLowerCase();
+          const raw = String(address).trim();
+          const email = (raw.match(/<([^<>]+)>/)?.[1] || raw).trim().toLowerCase();
           const grant = grants.get(email);
           if (grant && grant !== 'FULL_ACCESS')
             return NextResponse.json({ ok: false, error: 'Full access is required to change shared mailbox messages.' }, { status: 403 });
@@ -741,9 +746,9 @@ export async function PATCH(req: NextRequest) {
     if (action === 'destroy') {
       const policy = await fetchOrgGovernancePolicy(session.orgId, { fresh: true });
       if (!policy) return NextResponse.json({ ok: false, error: 'Retention policy unavailable.' }, { status: 503 });
-      const addresses = new Set([session.email, ...session.aliases, ...sharedRecipients].map(email => email.toLowerCase()));
+      const addresses = new Set([session.email, ...(Array.isArray(live.mailbox.aliases) ? live.mailbox.aliases : []), ...sharedRecipients].map(email => email.toLowerCase()));
       if (policy.legalHolds.some(hold => hold.status.toLowerCase() === 'active' &&
-        (hold.holdAllMailboxes || hold.custodianEmails?.some(email => email === '*' || addresses.has(email.toLowerCase()))))) {
+        (hold.holdAllMailboxes || !hold.custodianEmails?.length || hold.custodianEmails.some(email => email === '*' || addresses.has(email.toLowerCase()))))) {
         return NextResponse.json({ ok: false, error: 'This mailbox is under legal hold.' }, { status: 403 });
       }
       const destroyRes = await callStalwartJmap([
@@ -776,7 +781,7 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ ok: false, error: 'No eligible read receipt request.' }, { status: 400 });
       const result = await submitOutboundMail({
         accountId, orgId: session.orgId, actorUid: session.userId, ownerEmail: session.email,
-        fromEmail: session.email, to: [recipient], subject: `Read: ${String(message.subject || '(no subject)').replace(/[\r\n]/g, ' ')}`,
+        fromEmail: session.email, to: [recipient], subject: `Read: ${String(message.subject || '(no subject)').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 494)}`,
         bodyText: 'Your message was displayed.', submissionId: `mdn-${createHash('sha256').update(JSON.stringify([session.userId, id])).digest('hex')}`,
       });
       if (!result.ok) return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
