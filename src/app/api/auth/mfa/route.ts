@@ -113,6 +113,7 @@ async function saveMfaRecord(orgId: string, email: string, userId: string, rec: 
     }),
   });
   if (!res.ok) {
+    if (res.status === 409) throw new MfaConflictError();
     throw new Error('Failed to persist MFA configuration to control plane.');
   }
 }
@@ -248,7 +249,27 @@ function verifyTotpCode(rec: UserMfaRecord, secret: string, code: string): boole
   return false;
 }
 
-export async function GET(req: NextRequest) {
+class MfaConflictError extends Error {}
+
+async function respondToMfa(handler: () => Promise<NextResponse>) {
+  try {
+    return await handler();
+  } catch (error) {
+    if (error instanceof MfaConflictError)
+      return NextResponse.json({ ok: false, error: 'Security settings changed. Try again.' }, { status: 409 });
+    return NextResponse.json({ ok: false, error: 'Security verification unavailable. Try again.' }, { status: 503 });
+  }
+}
+
+export function GET(req: NextRequest) {
+  return respondToMfa(() => getMfa(req));
+}
+
+export function POST(req: NextRequest) {
+  return respondToMfa(() => postMfa(req));
+}
+
+async function getMfa(req: NextRequest) {
   const auth = requireSessionAllowPendingMfa(req);
   if (!auth.ok) return auth.response;
 
@@ -276,7 +297,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+async function postMfa(req: NextRequest) {
   const auth = requireSessionAllowPendingMfa(req);
   if (!auth.ok) return auth.response;
 
@@ -352,7 +373,7 @@ export async function POST(req: NextRequest) {
   }
   async function saveVerification() {
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
-    if (windowEnd) await mailSecurityState({ action: 'clear-limit', key: attemptKey, maxRequests: 5, windowMs: 900000, windowEnd });
+    if (windowEnd) await mailSecurityState({ action: 'clear-limit', key: attemptKey, maxRequests: 5, windowMs: 900000, windowEnd }).catch(() => {});
   }
 
   if (action === 'totp_setup') {
