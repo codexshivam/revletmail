@@ -93,12 +93,14 @@ export async function readCachedEmails<T>(
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
+      db.close();
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(key);
       req.onsuccess = () => {
         const val = req.result as MailboxSnapshot<T> | undefined;
         if (
           val &&
+          val.updatedAt >= Date.now() - 86400_000 &&
           Array.isArray(val.emails) &&
           val.orgId === orgId.trim() &&
           val.userId === userId.trim() &&
@@ -127,30 +129,54 @@ export async function writeCachedEmails<T>(
 ): Promise<void> {
   const key = buildCacheAccountKey(orgId, userId, mailboxEmail, folder);
   if (!key) return;
-  const db = await openCacheDb();
-  if (!db) return;
-
-  return new Promise((resolve) => {
+  const snapshot: MailboxSnapshot<T> = {
+    accountKey: key, orgId: orgId.trim(), userId: userId.trim(),
+    mailboxEmail: mailboxEmail.toLowerCase().trim(), folder: folder.toLowerCase().trim(),
+    emails: emails.slice(0, 250), total, state: state ?? null, updatedAt: Date.now(),
+  };
+  const put = async (evict: boolean) => {
+    const db = await openCacheDb();
+    if (!db) return;
     try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      store.put({
-        accountKey: key,
-        orgId: orgId.trim(),
-        userId: userId.trim(),
-        mailboxEmail: mailboxEmail.toLowerCase().trim(),
-        folder: folder.toLowerCase().trim(),
-        emails: emails.slice(0, 250),
-        total,
-        state: state ?? null,
-        updatedAt: Date.now(),
-      } satisfies MailboxSnapshot<T>);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        if (!evict) {
+          store.put(snapshot);
+          return;
+        }
+        const entries: Array<{ key: IDBValidKey; age: number }> = [];
+        const cursor = store.openCursor();
+        cursor.onsuccess = () => {
+          const row = cursor.result;
+          if (row) {
+            if (row.primaryKey !== key) entries.push({ key: row.primaryKey, age: row.value.updatedAt || 0 });
+            row.continue();
+            return;
+          }
+          entries.sort((a, b) => a.age - b.age);
+          for (const entry of entries.slice(0, Math.max(1, Math.ceil(entries.length / 4)))) store.delete(entry.key);
+        };
+      });
+    } finally {
+      db.close();
     }
-  });
+  };
+
+  try {
+    await put(false);
+  } catch (error) {
+    try {
+      if ((error as DOMException | null)?.name !== 'QuotaExceededError') throw error;
+      // Commit eviction separately so an oversized replacement cannot undo it.
+      await put(true);
+      await put(false);
+    } catch (retryError) {
+      console.warn('[Mail cache] IndexedDB write failed.', (retryError as DOMException | null)?.name);
+    }
+  }
 }
 
 export async function clearCachedEmails(): Promise<void> {
@@ -160,9 +186,13 @@ export async function clearCachedEmails(): Promise<void> {
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, 'readwrite');
+        db.close();
         tx.objectStore(STORE_NAME).clear();
         tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.onabort = tx.onerror = () => {
+          console.warn('[Mail cache] IndexedDB clear failed.', tx.error?.name);
+          resolve();
+        };
       } catch {
         resolve();
       }
@@ -178,7 +208,11 @@ export async function clearCachedEmails(): Promise<void> {
 }
 
 const PRIVATE_STORAGE_PREFIXES = [
+  'revletmail_cache_owner',
   'revletmail_user_settings_',
+  'revletmail_sieve_rules',
+  'revlet_user_snippets:',
+  'revlet_mdn_handled_ids',
   'revlet_trusted_senders',
   'revlet_blocked_senders',
   'revlet_display_name_',
@@ -190,7 +224,7 @@ const PRIVATE_STORAGE_PREFIXES = [
 
 export async function clearAllPrivateClientStorage(): Promise<void> {
   if (typeof window === 'undefined') return;
-  await clearCachedEmails();
+  const clearing = clearCachedEmails();
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -210,6 +244,7 @@ export async function clearAllPrivateClientStorage(): Promise<void> {
   } catch {
     // ignore
   }
+  await clearing;
 }
 
 export type AuthClearReason = 'logout' | 'revoked' | 'account_switch';
