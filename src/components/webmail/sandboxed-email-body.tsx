@@ -10,6 +10,7 @@ interface SandboxedEmailBodyProps {
   text?: string;
   compact?: boolean;
   attachments?: JmapAttachment[];
+  allowRemoteImages?: boolean;
 }
 
 function escapeHtml(value: string): string {
@@ -98,6 +99,7 @@ export function SandboxedEmailBody({
   text,
   compact = false,
   attachments = [],
+  allowRemoteImages = false,
 }: SandboxedEmailBodyProps) {
   const [showTrimmedContent, setShowTrimmedContent] = useState(false);
   const [iframeHeight, setIframeHeight] = useState<number>(compact ? 96 : 160);
@@ -123,7 +125,9 @@ export function SandboxedEmailBody({
     // Resolve cid: inline MIME images (quoted or unquoted) to authenticated blob download URLs
     if (attachments.length > 0 && /cid:/i.test(raw)) {
       const resolveCidUrl = (cidRaw: string): string | null => {
-        const cleanCid = cidRaw.replace(/^<|>$/g, '').trim().toLowerCase();
+        let decoded = cidRaw;
+        try { decoded = decodeURIComponent(cidRaw); } catch {}
+        const cleanCid = decoded.replace(/^<|>$/g, '').trim().toLowerCase();
         const match = attachments.find(
           (att) => att.cid && att.cid.replace(/^<|>$/g, '').trim().toLowerCase() === cleanCid
         );
@@ -148,13 +152,14 @@ export function SandboxedEmailBody({
   const activeHtml = useMemo(() => {
     const sanitized = sanitizeEmailHtml(combinedSourceHtml, {
       preserveReadingStyles: true,
-      blockRemoteImages: false,
-      resolveBlockedImages: true,
+      sandboxedDocument: true,
+      blockRemoteImages: !allowRemoteImages,
+      resolveBlockedImages: false,
     });
     if (sanitized.trim()) return sanitized;
     if (text?.trim()) return `<div style="white-space: pre-wrap">${escapeHtml(text)}</div>`;
     return '';
-  }, [combinedSourceHtml, text]);
+  }, [combinedSourceHtml, text, allowRemoteImages]);
 
   const srcDocContent = useMemo(() => {
     return `<!DOCTYPE html>
@@ -163,7 +168,7 @@ export function SandboxedEmailBody({
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:${allowRemoteImages ? ' https:' : ''}; style-src 'unsafe-inline'; form-action 'none'">
     <base target="_blank" />
     <style>
       *, *:before, *:after { box-sizing: border-box; }
@@ -244,7 +249,7 @@ export function SandboxedEmailBody({
     ${activeHtml || '<p style="color:#52525b">This message has no body text.</p>'}
   </body>
 </html>`;
-  }, [activeHtml]);
+  }, [activeHtml, allowRemoteImages]);
 
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
@@ -273,6 +278,8 @@ export function SandboxedEmailBody({
           const href = (link.getAttribute('href') || '').trim();
           if (/^\s*javascript:/i.test(href)) {
             link.removeAttribute('href');
+          } else if (href.startsWith('#')) {
+            link.setAttribute('target', '_self');
           } else {
             link.setAttribute('target', '_blank');
             link.setAttribute('rel', 'noopener noreferrer');
