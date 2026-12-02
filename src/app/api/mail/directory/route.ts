@@ -22,16 +22,20 @@ export async function GET(req: NextRequest) {
 
   try {
     const dirRes = await fetch(
-      `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(session.orgDomain)}`,
+      `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(session.orgDomain)}&orgId=${encodeURIComponent(session.orgId)}`,
       {
         headers: { Authorization: `Bearer ${internalSecret}` },
         cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
       }
     );
     if (!dirRes.ok) {
       return NextResponse.json({ ok: false, error: 'Directory unavailable.' }, { status: 503 });
     }
     const dirData = await dirRes.json();
+    if (!dirData.ok || dirData.organization?.id !== session.orgId) {
+      return NextResponse.json({ ok: false, error: 'Directory unavailable.' }, { status: 503 });
+    }
     return NextResponse.json({
       ok: true,
       groups: Array.isArray(dirData.groups) ? dirData.groups : [],
