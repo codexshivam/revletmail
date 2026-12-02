@@ -88,7 +88,9 @@ export function parseCalendarInvite(
     icsText = bodyHtml;
   }
 
-  if (!icsText.includes('BEGIN:VEVENT') || !icsText.includes('END:VEVENT')) return null;
+  const event = icsText.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/i)?.[0];
+  if (!event) return null;
+  icsText = event;
 
   try {
     const summaryMatch = icsText.match(/SUMMARY:(.*)/i);
