@@ -25,16 +25,16 @@ export async function stalwartFetch(
   const method = options.method || 'GET';
   const headers = options.headers || {};
   const timeoutMs = options.timeoutMs || 7000;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = AbortSignal.timeout(timeoutMs);
 
-  try {
+  {
     const res = await fetch(urlStr, {
       method,
       headers,
       body: options.body ? (options.body as any) : undefined,
       cache: 'no-store',
-      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+      redirect: 'error',
+      signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
       ...(options.body instanceof ReadableStream ? { duplex: 'half' } : {}),
     });
     const outHeaders: Record<string, string> = {};
@@ -51,13 +51,14 @@ export async function stalwartFetch(
       json: () => res.json(),
       arrayBuffer: () => res.arrayBuffer(),
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 export function getStalwartConfig() {
   const baseUrl = (process.env.STALWART_BASE_URL || 'https://mx.revlet.me').replace(/\/+$/, '');
+  if (new URL(baseUrl).protocol !== 'https:') {
+    throw new Error('Stalwart requires HTTPS.');
+  }
   const user = (process.env.STALWART_ADMIN_USER || '').trim();
   const pass = (process.env.STALWART_ADMIN_TOKEN || '').trim();
 
@@ -113,18 +114,16 @@ export function buildJmapBlobUrl(
   params: { accountId: string; blobId?: string; name?: string; type?: string }
 ): string {
   const { baseUrl } = getStalwartConfig();
-  if (template) {
-    let url = template
-      .replace('{accountId}', encodeURIComponent(params.accountId))
-      .replace('{blobId}', encodeURIComponent(params.blobId || ''))
-      .replace('{name}', encodeURIComponent(params.name || 'file'))
-      .replace('{type}', encodeURIComponent(params.type || 'application/octet-stream'));
-    if (url.startsWith('/')) {
-      url = `${baseUrl}${url}`;
-    }
-    return url;
+  const path = (template || fallbackPath)
+    .replace('{accountId}', encodeURIComponent(params.accountId))
+    .replace('{blobId}', encodeURIComponent(params.blobId || ''))
+    .replace('{name}', encodeURIComponent(params.name || 'file'))
+    .replace('{type}', encodeURIComponent(params.type || 'application/octet-stream'));
+  const url = new URL(path, baseUrl);
+  if (url.origin !== new URL(baseUrl).origin || url.username || url.password) {
+    throw new Error('Untrusted mail blob URL.');
   }
-  return `${baseUrl}${fallbackPath}`;
+  return url.href;
 }
 
 export function matchStalwartAccountByEmail(
@@ -221,16 +220,16 @@ export async function resolveStalwartAccountIdForSession(session: {
   const scopedKey =
     session.orgId && session.userId
       ? `${session.orgId}::${session.userId}::${cleanEmail}`
-      : cleanEmail;
+      : '';
 
+  if (accountIdCache.size >= 2048) accountIdCache.clear();
   if (session.stalwartAccountId && session.stalwartAccountId.trim()) {
     const id = session.stalwartAccountId.trim();
-    accountIdCache.set(scopedKey, { id, cachedAt: Date.now() });
-    accountIdCache.set(cleanEmail, { id, cachedAt: Date.now() });
+    if (scopedKey) accountIdCache.set(scopedKey, { id, cachedAt: Date.now() });
     return id;
   }
 
-  const cached = accountIdCache.get(scopedKey) || accountIdCache.get(cleanEmail);
+  const cached = accountIdCache.get(scopedKey);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
     return cached.id;
   }
@@ -275,8 +274,7 @@ export async function resolveStalwartAccountIdForSession(session: {
     }
 
     if (resolvedId) {
-      accountIdCache.set(scopedKey, { id: resolvedId, cachedAt: Date.now() });
-      accountIdCache.set(cleanEmail, { id: resolvedId, cachedAt: Date.now() });
+      if (scopedKey) accountIdCache.set(scopedKey, { id: resolvedId, cachedAt: Date.now() });
       if (session.orgId && session.userId) {
         void backfillStalwartAccountId(session.orgId, session.userId, resolvedId);
       }
