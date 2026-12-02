@@ -140,6 +140,30 @@ export async function middleware(request: NextRequest) {
     }
   }
 
+  // Resolve public host/origin safely behind AWS Amplify / CloudFront reverse proxy
+  const forwardedHost = (request.headers.get('x-forwarded-host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const headerHost = (request.headers.get('host') || '').trim().toLowerCase();
+  const configuredHost = (() => {
+    try {
+      return process.env.NEXT_PUBLIC_APP_URL
+        ? new URL(process.env.NEXT_PUBLIC_APP_URL).host.toLowerCase()
+        : '';
+    } catch {
+      return '';
+    }
+  })();
+  const allowedHosts = new Set(
+    [request.nextUrl.host.toLowerCase(), forwardedHost, headerHost, configuredHost].filter(Boolean)
+  );
+  const publicBaseUrl = forwardedHost
+    ? `https://${forwardedHost}`
+    : configuredHost && !request.nextUrl.host.includes('localhost')
+      ? `https://${configuredHost}`
+      : request.url;
+
   // 2.5. CSRF Origin check on state-changing browser API requests
   const isStateChanging =
     request.method !== 'GET' &&
@@ -155,8 +179,7 @@ export async function middleware(request: NextRequest) {
     if (origin) {
       try {
         const originHost = new URL(origin).host.toLowerCase();
-        const requestHost = request.nextUrl.host.toLowerCase();
-        if (originHost !== requestHost) {
+        if (!allowedHosts.has(originHost)) {
           return NextResponse.json(
             { ok: false, error: 'Forbidden: Cross-origin state-changing request.' },
             { status: 403 },
@@ -196,7 +219,7 @@ export async function middleware(request: NextRequest) {
   // If on login page and already holding a cryptographically valid, MFA-satisfied session, redirect to validated destination or /mail/inbox
   if (pathname === '/login' && verified?.valid && !mfaIncomplete) {
     const dest = sanitizeReturnPath(request.nextUrl.searchParams.get('next'));
-    return NextResponse.redirect(new URL(dest, request.url));
+    return NextResponse.redirect(new URL(dest, publicBaseUrl));
   }
 
   // Enforce MFA verification before accessing any protected page or mail API
@@ -212,7 +235,7 @@ export async function middleware(request: NextRequest) {
       );
     }
     const nextPath = sanitizeReturnPath(`${pathname}${request.nextUrl.search}`);
-    const loginUrl = new URL('/login', request.url);
+    const loginUrl = new URL('/login', publicBaseUrl);
     loginUrl.searchParams.set('mfa', '1');
     loginUrl.searchParams.set('next', nextPath);
     const res = NextResponse.redirect(loginUrl);
@@ -232,7 +255,7 @@ export async function middleware(request: NextRequest) {
       return res;
     }
     const nextPath = sanitizeReturnPath(`${pathname}${request.nextUrl.search}`);
-    const loginUrl = new URL('/login', request.url);
+    const loginUrl = new URL('/login', publicBaseUrl);
     if (pathname !== '/' && nextPath !== '/mail/inbox') {
       loginUrl.searchParams.set('next', nextPath);
     }
