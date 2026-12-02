@@ -137,7 +137,8 @@ async function syncFilterRulesToStalwart(
   session: MailUserSession,
   rules: PersistedUserState['rules'],
   blockedSenders: string[],
-  rulesKnown: boolean
+  rulesKnown: boolean,
+  previousBlockedSenders: string[]
 ): Promise<void> {
   const scriptContent = compileSieveScript(rules, blockedSenders);
 
@@ -145,26 +146,30 @@ async function syncFilterRulesToStalwart(
     ['SieveScript/get', { accountId: undefined }, 's0'],
   ]);
 
-  if (!getRes.methodResponses.some(([name, payload]) => name === 'SieveScript/get' && Array.isArray(payload.list)))
-    throw new Error('Could not read existing filter scripts.');
-  let existingId: string | null = null;
-  for (const [name, payload] of getRes.methodResponses) {
-    if (name === 'SieveScript/get' && Array.isArray(payload.list)) {
-      const found = payload.list.find(
-        (s: { id: string; name?: string }) => s.name === 'revlet-filters'
-      );
-      if (!rulesKnown && payload.list.some((script: { isActive?: boolean }) => script.isActive)) {
+  const scripts = getRes.methodResponses.find(([name, , tag]) => name === 'SieveScript/get' && tag === 's0')?.[1]?.list;
+  if (!Array.isArray(scripts)) throw new Error('Could not read existing filter scripts.');
+  const existing = scripts.find(script => script.name === 'revlet-filters');
+  const existingId = existing?.id;
+  const accountId = await resolveStalwartAccountIdForSession(session);
+  const { authHeader } = getStalwartConfig();
+  const sessionData = await getJmapSessionMetadata();
+  if (!rulesKnown) {
+    for (const active of scripts.filter(script => script.isActive)) {
+      if (active.id !== existingId || typeof active.blobId !== 'string' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(active.blobId) ||
+          active.blobId === '.' || active.blobId === '..') {
         throw new Error('Save existing filter rules before changing blocked senders.');
       }
-      if (found) existingId = found.id;
+      const downloadUrl = buildJmapBlobUrl(sessionData?.downloadUrl,
+        `/jmap/download/${encodeURIComponent(accountId)}/${encodeURIComponent(active.blobId)}/revlet-filters.sieve`,
+        { accountId, blobId: active.blobId, name: 'revlet-filters.sieve', type: 'application/sieve' });
+      const response = await stalwartFetch(downloadUrl, { headers: { Authorization: authHeader } });
+      const previous = compileSieveScript([], previousBlockedSenders).trim();
+      if (!response.ok || (await response.text()).replace(/\r\n/g, '\n').trim() !== previous) {
+        throw new Error('Save existing filter rules before changing blocked senders.');
+      }
     }
   }
 
-  const accountId = await resolveStalwartAccountIdForSession(session);
-  if (!accountId) throw new Error('Mailbox could not be resolved for filter activation.');
-
-  const { authHeader } = getStalwartConfig();
-  const sessionData = await getJmapSessionMetadata();
   const uploadUrl = buildJmapBlobUrl(sessionData?.uploadUrl, `/jmap/upload/${encodeURIComponent(accountId)}/`, {
     accountId,
   });
@@ -220,8 +225,8 @@ async function syncFilterRulesToStalwart(
   const activeResult = await jmapRequest(session, [
     ['SieveScript/get', { ids: [scriptId], properties: ['id', 'isActive'] }, 'verifyActive'],
   ]);
-  const scripts = activeResult.methodResponses.find(([name, , tag]) => name === 'SieveScript/get' && tag === 'verifyActive')?.[1]?.list;
-  if (!Array.isArray(scripts) || !scripts.some((script) => script.id === scriptId && script.isActive === true)) {
+  const activeScripts = activeResult.methodResponses.find(([name, , tag]) => name === 'SieveScript/get' && tag === 'verifyActive')?.[1]?.list;
+  if (!Array.isArray(activeScripts) || !activeScripts.some((script) => script.id === scriptId && script.isActive === true)) {
     throw new Error('The mail server did not activate the filter script.');
   }
 }
@@ -231,7 +236,8 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const { session } = auth;
-  const state = await fetchPersistedUserState(session.orgId, session.email);
+  const state = await fetchPersistedUserState(session.orgId, session.email).catch(() => null);
+  if (!state) return NextResponse.json({ ok: false, error: 'Settings unavailable.' }, { status: 503 });
 
   return NextResponse.json({
     ok: true,
@@ -285,7 +291,8 @@ export async function PUT(req: NextRequest) {
     if (!locked) return NextResponse.json({ ok: false, error: 'Settings are being updated. Retry shortly.' }, { status: 409 });
     const state = await fetchPersistedUserState(session.orgId, session.email);
 
-    const prevBlockedKey = [...state.settings.blockedSenders].sort().join(',');
+    const previousBlockedSenders = [...state.settings.blockedSenders];
+    const prevBlockedKey = [...previousBlockedSenders].sort().join(',');
 
     if (body.settings && typeof body.settings === 'object') {
       const s = body.settings;
@@ -307,6 +314,8 @@ export async function PUT(req: NextRequest) {
       if (typeof s.newestOnTop === 'boolean') {
         state.settings.newestOnTop = s.newestOnTop;
       }
+      if (s.readingPaneLayout === 'right' || s.readingPaneLayout === 'bottom' || s.readingPaneLayout === 'off') state.settings.readingPaneLayout = s.readingPaneLayout;
+      if (s.theme === 'light' || s.theme === 'dark') state.settings.theme = s.theme;
       if (typeof s.desktopNotifications === 'boolean') {
         state.settings.desktopNotifications = s.desktopNotifications;
       }
@@ -330,7 +339,7 @@ export async function PUT(req: NextRequest) {
           return NextResponse.json({ ok: false, error: 'Unknown sending identity.' }, { status: 403 });
         state.identityOverrides[normEmail] = {
           name: typeof name === 'string' ? name.trim() : '',
-          htmlSignature: typeof htmlSignature === 'string' ? sanitizeHtml(htmlSignature) : '',
+          htmlSignature: typeof htmlSignature === 'string' ? sanitizeHtml(htmlSignature, { allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img'], allowedSchemesByTag: { img: ['https'] }, allowProtocolRelative: false }) : '',
         };
 
         try {
@@ -425,8 +434,10 @@ export async function PUT(req: NextRequest) {
         session,
         state.rules,
         state.settings.blockedSenders,
-        Boolean(state.rulesKnown)
+        Boolean(state.rulesKnown),
+        previousBlockedSenders
       );
+      state.rulesKnown = true;
       sieveSynced = true;
     }
 
