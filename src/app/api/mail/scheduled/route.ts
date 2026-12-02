@@ -95,7 +95,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, scheduled });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Could not load scheduled messages.' },
+      { ok: false, error: 'Could not load scheduled messages.' },
       { status: 503 }
     );
   }
@@ -249,7 +249,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, id: persistData.scheduled?.id });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to schedule email' },
+      { ok: false, error: 'Failed to schedule email' },
       { status: 500 }
     );
   }
@@ -292,7 +292,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json(data, { status: res.status });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to update scheduled email' },
+      { ok: false, error: 'Failed to update scheduled email' },
       { status: 500 }
     );
   }
@@ -330,7 +330,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json(data, { status: res.status });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to cancel scheduled email' },
+      { ok: false, error: 'Failed to cancel scheduled email' },
       { status: 500 }
     );
   }
