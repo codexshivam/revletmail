@@ -21,11 +21,13 @@ export interface PersistedUserState {
     name: string;
     enabled: boolean;
     matchType: 'all' | 'any';
-    conditions: Array<{ field: 'from' | 'to' | 'subject' | 'body'; operator: 'contains' | 'equals'; value: string }>;
+    conditions: Array<{ field: 'from' | 'to' | 'subject' | 'body'; operator: 'contains' | 'equals' | 'starts_with'; value: string }>;
     actions: Array<{ type: 'move_to' | 'star' | 'mark_read' | 'trash'; targetMailboxRole?: string }>;
   }>;
   customLabels: Array<{ id: string; name: string; color: string }>;
   snoozedUntilMap: Record<string, string>;
+  rulesKnown?: boolean;
+  version?: number;
   persisted?: boolean;
 }
 
@@ -41,20 +43,7 @@ const DEFAULT_SETTINGS: MailSettings = {
   trustedSenders: [],
 };
 
-// Shared across Next.js route workers in the same Node process via globalThis
-const globalForUserSettings = globalThis as unknown as {
-  __revletMailUserStateStore?: Map<string, PersistedUserState>;
-};
-
-export const userStateStore: Map<string, PersistedUserState> =
-  globalForUserSettings.__revletMailUserStateStore ||
-  (globalForUserSettings.__revletMailUserStateStore = new Map<string, PersistedUserState>());
-
-export function getOrInitUserState(email: string): PersistedUserState {
-  const key = email.toLowerCase();
-  const existing = userStateStore.get(key);
-  if (existing) return existing;
-
+function defaultUserState(): PersistedUserState {
   const fresh: PersistedUserState = {
     settings: {
       ...DEFAULT_SETTINGS,
@@ -68,7 +57,6 @@ export function getOrInitUserState(email: string): PersistedUserState {
     snoozedUntilMap: {},
     persisted: false,
   };
-  userStateStore.set(key, fresh);
   return fresh;
 }
 
@@ -76,12 +64,12 @@ export async function fetchPersistedUserState(
   orgId: string | undefined,
   email: string
 ): Promise<PersistedUserState> {
-  const fallback = getOrInitUserState(email);
-  if (!orgId) return fallback;
+  const fallback = defaultUserState();
+  if (!orgId) throw new Error('Settings unavailable.');
 
   const controlPlaneUrl = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
   const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!internalSecret) return fallback;
+  if (!internalSecret) throw new Error('Settings unavailable.');
 
   try {
     const res = await fetch(
@@ -94,9 +82,9 @@ export async function fetchPersistedUserState(
         cache: 'no-store',
       }
     );
-    if (!res.ok) return fallback;
+    if (!res.ok) throw new Error('Settings unavailable.');
     const data = await res.json();
-    if (!data?.ok) return fallback;
+    if (!data?.ok) throw new Error('Settings unavailable.');
 
     const merged: PersistedUserState = {
       settings: {
@@ -121,48 +109,59 @@ export async function fetchPersistedUserState(
         data.snoozedUntilMap && typeof data.snoozedUntilMap === 'object'
           ? data.snoozedUntilMap
           : fallback.snoozedUntilMap,
+      rulesKnown: data.rulesKnown === true,
       persisted: true,
     };
 
-    userStateStore.set(email.toLowerCase(), merged);
+    merged.version = data.version ?? 0;
     return merged;
   } catch {
-    return fallback;
+    throw new Error('Settings unavailable.');
   }
 }
 
 export async function savePersistedUserState(
   orgId: string | undefined,
   email: string,
-  state: PersistedUserState
+  state: PersistedUserState,
+  writer: string
 ): Promise<void> {
-  state.persisted = true;
-  userStateStore.set(email.toLowerCase(), state);
-  if (!orgId) return;
-
+  if (!orgId) throw new Error('Missing organization.');
   const controlPlaneUrl = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
   const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!internalSecret) return;
+  if (!internalSecret) throw new Error('Settings unavailable.');
 
-  try {
-    await fetch(`${controlPlaneUrl}/api/mail/v1/user-settings`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${internalSecret}`,
-      },
-      body: JSON.stringify({
-        orgId,
-        email: email.toLowerCase(),
-        settings: state.settings,
-        identityOverrides: state.identityOverrides,
-        snippets: state.snippets,
-        rules: state.rules,
-        customLabels: state.customLabels,
-        snoozedUntilMap: state.snoozedUntilMap,
-      }),
-    });
-  } catch (err) {
-    console.warn('[Mail Settings] Failed to persist settings to control plane:', err);
-  }
+  const res = await fetch(`${controlPlaneUrl}/api/mail/v1/user-settings`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${internalSecret}`,
+    },
+    body: JSON.stringify({
+      orgId,
+      email: email.toLowerCase(),
+      version: state.version ?? 0,
+      writer,
+      settings: state.settings,
+      identityOverrides: state.identityOverrides,
+      snippets: state.snippets,
+      ...(state.rulesKnown ? { rules: state.rules } : {}),
+      customLabels: state.customLabels,
+      snoozedUntilMap: state.snoozedUntilMap,
+    }),
+  });
+  if (!res.ok) throw new Error('Settings could not be saved.');
+}
+
+export async function settingsWriter(action: 'acquire' | 'release', orgId: string, email: string, writer: string, input?: unknown) {
+  const url = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
+  const secret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+  const response = await fetch(`${url}/api/mail/v1/user-settings`, {
+    method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(8000),
+    headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, orgId, email, writer, input }),
+  });
+  if (response.status === 409) return false;
+  if (!response.ok) throw new Error('Settings service unavailable.');
+  return true;
 }
