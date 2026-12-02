@@ -5256,12 +5256,11 @@ export function JmapWebmailClient({
                               </div>
                             ) : (
                               <SandboxedEmailBody
+                                key={threadMsg.id}
                                 html={threadMsg.bodyHtml}
                                 text={threadMsg.bodyText}
                                 compact={arr.length > 1}
                                 attachments={threadMsg.attachments}
-                                allowRemoteImages={userSettings?.trustedSenders?.some(sender => sender.toLowerCase() === threadMsg.from.email.toLowerCase())
-                                  && threadMsg.securityDetails?.dmarc === 'PASS'}
                               />
                             )}
                           </div>
