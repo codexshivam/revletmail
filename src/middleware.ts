@@ -189,17 +189,18 @@ async function handleRequest(request: NextRequest) {
 
   let verified = sessionCookie ? await verifySessionTokenEdge(sessionCookie) : null;
 
-  if (verified && !['/api/auth/logout', '/api/auth/login'].includes(pathname)) {
+  if (verified && (isProtected || ['/login', '/api/auth/me', '/api/auth/mfa'].includes(pathname))) {
     try {
       const live = await checkSession(verified);
       if (!live.active || (live.enforceMfa && !verified.factorVerified && !verified.mfaPending)) {
-        const response = pathname.startsWith('/api/')
+        const response = pathname === '/login' ? NextResponse.next() : pathname.startsWith('/api/')
           ? NextResponse.json({ ok: false, error: 'Sign in again.' }, { status: 401 })
           : NextResponse.redirect(new URL('/login', publicBaseUrl));
         response.cookies.delete('revlet_mail_session');
         return response;
       }
     } catch {
+      if (pathname === '/login') return NextResponse.next();
       return pathname.startsWith('/api/')
         ? NextResponse.json({ ok: false, error: 'Session verification unavailable.' }, { status: 503 })
         : new NextResponse('Mail sign-in is temporarily unavailable. Please reload shortly.', { status: 503, headers: { 'Retry-After': '15' } });
