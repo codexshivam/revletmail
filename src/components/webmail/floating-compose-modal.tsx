@@ -1142,26 +1142,6 @@ export function FloatingComposeModal() {
     }
   };
 
-  const handleAttachSampleFile = () => {
-    const fileNames = [
-      { name: 'document.pdf', type: 'application/pdf', size: 142800 },
-      { name: 'notes.txt', type: 'text/plain', size: 18400 },
-      { name: 'presentation.pdf', type: 'application/pdf', size: 512000 },
-    ];
-    const pick = fileNames[attachments.length % fileNames.length];
-    const newBlob: JmapAttachment = {
-      blobId: `blob-${Date.now().toString(36)}`,
-      name: pick.name,
-      type: pick.type,
-      size: pick.size,
-    };
-    setAttachments((prev) => [...prev, newBlob]);
-    toast({
-      title: 'Attachment added',
-      description: pick.name,
-    });
-  };
-
   const handleSend = async (confirmed = false) => {
     if (isSubmittingRef.current) return;
     if (!ensureAttachmentsReady()) return;
