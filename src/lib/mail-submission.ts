@@ -214,8 +214,8 @@ export async function verifyLiveSenderAuthorization(params: {
     const aliases: string[] = Array.isArray(mb.aliases)
       ? mb.aliases.map((a: string) => String(a).toLowerCase().trim())
       : [];
-    const shared: string[] = Array.isArray(data.sharedMailboxes)
-      ? data.sharedMailboxes
+    const shared: string[] = Array.isArray(data.mailbox?.sharedMailboxes)
+      ? data.mailbox?.sharedMailboxes
           .filter((sm: any) => sm?.accessLevel === 'FULL_ACCESS' || sm?.accessLevel === 'SEND_AS')
           .map((sm: any) => String(sm.email || '').toLowerCase().trim())
       : [];
@@ -253,6 +253,7 @@ export interface ResolvedAttachment {
   cid?: string;
   disposition: 'inline' | 'attachment';
   verificationToken?: string;
+  filenameVerified: boolean;
 }
 
 /**
@@ -285,7 +286,9 @@ export async function resolveAuthoritativeAttachments(params: {
 
   for (const rawAtt of inputList) {
     const rawBlobId = rawAtt.blobId.trim();
-    const rawName = String(rawAtt.name || 'attachment').slice(0, 200);
+    const rawName = String(rawAtt.name || 'attachment').replace(/[\x00-\x1f\x7f/\\]/g, '_').trim().slice(0, 200) || 'attachment';
+    if (!/^[a-zA-Z0-9._:-]{1,256}$/.test(rawBlobId) || rawBlobId === '.' || rawBlobId === '..')
+      return { ok: false, status: 400, error: 'Invalid attachment identifier.' };
     const verified = verifyAttachmentMeta(rawAtt.verificationToken, params.ownerEmail);
 
     let blobId: string;
@@ -344,7 +347,7 @@ export async function resolveAuthoritativeAttachments(params: {
             return { ok: false, status: 403, error: 'The source email attachment could not be verified.' };
           }
           size = part.size;
-          name = original ? rawName : String(part.name || rawName).slice(0, 200);
+          name = original ? (rawName.toLowerCase().endsWith('.eml') ? rawName : `${rawName}.eml`) : String(part.name || 'attachment').slice(0, 200);
           type = original ? 'message/rfc822' : String(part.type || 'application/octet-stream');
         } else {
           const probe = await stalwartFetch(probeUrl, { method: 'HEAD', headers: { Authorization: authHeader } });
@@ -425,6 +428,7 @@ export async function resolveAuthoritativeAttachments(params: {
       type,
       size,
       ...(rawAtt.cid ? { cid: String(rawAtt.cid).replace(/^<|>$/g, '') } : {}),
+      filenameVerified: Boolean(verified || rawAtt.sourceMessageId),
       disposition: rawAtt.disposition === 'inline' ? 'inline' : 'attachment',
       ...(tokenToKeep ? { verificationToken: tokenToKeep } : {}),
     });
@@ -453,6 +457,16 @@ export async function submitOutboundMail(params: {
   submissionId?: string;
   draftId?: string | null;
 }): Promise<OutboundSubmissionResult> {
+  const address = /^[^\s<>@,;]+@[^\s<>@,;]+$/;
+  const recipientLists = [params.to, params.cc ?? [], params.bcc ?? []];
+  if ([params.inReplyTo, params.references].some(list => list !== undefined && (!Array.isArray(list) || list.length > 100))) {
+    return { ok: false, status: 400, error: 'Invalid message references.' };
+  }
+  const headerValues = [params.fromName ?? '', params.subject, ...(params.inReplyTo ?? []), ...(params.references ?? [])];
+  if (recipientLists.some(list => !Array.isArray(list) || list.some(value => typeof value !== 'string' || !address.test(value.trim()))) ||
+      !address.test(params.fromEmail) || headerValues.some(value => typeof value !== 'string' || /[\r\n\0]/.test(value))) {
+    return { ok: false, status: 400, error: 'Invalid message address or header.' };
+  }
   const cleanTo = Array.from(new Set(params.to.map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'))));
   const cleanCc = Array.from(new Set((params.cc || []).map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'))));
   const cleanBcc = Array.from(new Set((params.bcc || []).map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'))));
@@ -563,7 +577,8 @@ export async function submitOutboundMail(params: {
   const metaResponses = await callStalwartJmap([
     ['Mailbox/get', { accountId, ids: null }, 'mb'],
     ['Identity/get', { accountId, ids: null }, 'id'],
-  ]);
+  ]).catch(() => null);
+  if (!metaResponses) return { ok: false, status: 503, retryable: true, error: 'Mail server metadata is unavailable.' };
   const mbList: any[] =
     metaResponses.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1]?.list || [];
   const idList: any[] =
@@ -618,6 +633,24 @@ export async function submitOutboundMail(params: {
     (params.submissionId && /^[a-zA-Z0-9_-]{1,128}$/.test(params.submissionId) ? params.submissionId : '') ||
     `sub-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
 
+  const submissionMarker = `${stableSubmissionId}.${crypto.createHmac('sha256', internalSecret).update(`ses:${params.orgId}:${stableSubmissionId}`).digest('hex')}`;
+  async function recoverAcceptedSubmission() {
+    const results = await callStalwartJmap([
+      ['Email/query', { accountId, filter: { header: ['X-Revlet-Submission', submissionMarker] }, limit: 2 }, 'recoveryQuery'],
+      ['Email/get', { accountId, '#ids': { resultOf: 'recoveryQuery', name: 'Email/query', path: '/ids' },
+        properties: ['id', 'threadId', 'header:X-Revlet-Submission:asText'] }, 'recoveryEmails'],
+    ]);
+    const matches = results.find(([name, , tag]) => name === 'Email/get' && tag === 'recoveryEmails')?.[1]?.list;
+    const email = Array.isArray(matches) && matches.find(item => item['header:X-Revlet-Submission:asText'] === submissionMarker);
+    if (!email?.id) return null;
+    const submissions = await callStalwartJmap([
+      ['EmailSubmission/query', { accountId, filter: { emailIds: [email.id] }, limit: 2 }, 'recoverySubmission'],
+    ]);
+    const ids = submissions.find(([name, , tag]) => name === 'EmailSubmission/query' && tag === 'recoverySubmission')?.[1]?.ids;
+    if (!Array.isArray(ids) || ids.length !== 1) return null;
+    return { emailId: email.id, threadId: email.threadId, jmapSubmissionId: ids[0] };
+  }
+
   try {
     const quotaRes = await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
       method: 'POST',
@@ -668,6 +701,17 @@ export async function submitOutboundMail(params: {
         };
       }
       if (rec.submissionStatus !== 'failed') {
+        const recovered = await recoverAcceptedSubmission().catch(() => null);
+        if (recovered) {
+          await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
+            method: 'PATCH', signal: AbortSignal.timeout(4000),
+            headers: { Authorization: `Bearer ${internalSecret}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orgId: params.orgId, submissionId: stableSubmissionId,
+              submissionStatus: 'submitted', deliveryState: 'queued', ...recovered }),
+          }).catch(() => null);
+          return { ok: true, status: 200, emailId: recovered.emailId, threadId: recovered.threadId,
+            submissionId: recovered.jmapSubmissionId, deliveryState: 'queued' };
+        }
         return {
           ok: false,
           status: 409,
@@ -747,7 +791,7 @@ export async function submitOutboundMail(params: {
             ...(references.length > 0 ? { references } : {}),
             ...(params.requestReadReceipt ? { 'header:Disposition-Notification-To': senderEmail } : {}),
             subject: finalSubject,
-            'header:X-Revlet-Submission': `${stableSubmissionId}.${crypto.createHmac('sha256', internalSecret).update(`ses:${params.orgId}:${stableSubmissionId}`).digest('hex')}`,
+            'header:X-Revlet-Submission': submissionMarker,
             bodyValues: {
               text: { value: finalText },
               html: { value: finalHtml },
@@ -777,7 +821,9 @@ export async function submitOutboundMail(params: {
       },
       's1',
     ],
-  ]);
+  ]).catch(() => null);
+  if (!submitResponses) return { ok: false, status: 409, retryable: true,
+    error: 'Delivery is awaiting confirmation. Retry this submission to check its status.' };
 
   const emailSetData = submitResponses.find((r: any) => r[0] === 'Email/set' && r[2] === 'c1')?.[1];
   const subSetData = submitResponses.find((r: any) => r[0] === 'EmailSubmission/set' && r[2] === 's1')?.[1];
@@ -794,7 +840,7 @@ export async function submitOutboundMail(params: {
     return { ok: false, status: 502, error: String(errDesc) };
   }
 
-  if (!createdSub?.id && senderEmail !== params.ownerEmail.toLowerCase()) {
+  if (!createdSub?.id && subSetData?.notCreated?.sub1 && senderEmail !== params.ownerEmail.toLowerCase()) {
     // Shared Mailbox fallback: submit with authenticated delegate envelope on the same domain
     const fbRes = await callStalwartJmap([
       [
@@ -814,10 +860,15 @@ export async function submitOutboundMail(params: {
         },
         'sFallback',
       ],
-    ]);
+    ]).catch(() => null);
+    if (!fbRes) return { ok: false, status: 409, retryable: true,
+      error: 'Delivery is awaiting confirmation. Retry this submission to check its status.' };
     createdSub = fbRes.find((r: any) => r[2] === 'sFallback')?.[1]?.created?.subFallback;
   }
 
+  if (!createdSub?.id && !subSetData?.notCreated?.sub1) {
+    return { ok: false, status: 409, retryable: true, error: 'The mail server has not confirmed delivery.' };
+  }
   if (!createdSub?.id) {
     // Submission itself was rejected before queueing — clean up the unsent Sent copy
     await callStalwartJmap([['Email/set', { accountId, destroy: [createdMsg.id] }, 'delUnsent']]).catch(() => {});
