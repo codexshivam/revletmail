@@ -8,7 +8,7 @@ export function buildOutboundMessageBody(input: {
 }) {
   const bodyText = input.bodyText.trimEnd();
   const quote = input.quotedText?.trim() || '';
-  const signature = sanitizeEmailHtml(input.signatureHtml || '', { preserveReadingStyles: true });
+  const signature = sanitizeEmailHtml(input.signatureHtml || '', { preserveReadingStyles: true, preserveInlineCid: true });
   const signatureText = typeof document !== 'undefined' && signature
     ? (() => {
         const template = document.createElement('template');
@@ -18,7 +18,7 @@ export function buildOutboundMessageBody(input: {
       })()
     : '';
   const html = input.bodyHtml?.trim()
-    ? sanitizeEmailHtml(input.bodyHtml, { preserveReadingStyles: true })
+    ? sanitizeEmailHtml(input.bodyHtml, { preserveReadingStyles: true, preserveInlineCid: true })
     : `<div style="white-space: pre-wrap">${escapeHtmlText(bodyText)}</div>`;
   return {
     bodyText: [bodyText, signatureText ? `--\n${signatureText}` : '', quote].filter(Boolean).join('\n\n'),
