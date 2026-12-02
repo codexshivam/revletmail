@@ -1,5 +1,6 @@
 "use client";
 
+import { useSecurityRequest } from './use-security-request';
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -127,6 +128,7 @@ export function JmapWebmailClient({
   initialEmails?: JmapEmail[];
   isOffline?: boolean;
 }) {
+  const security = useSecurityRequest();
   const {
     currentUser,
     logout,
@@ -294,7 +296,7 @@ export function JmapWebmailClient({
 
     setIsUpdatingProfilePass(true);
     try {
-      const res = await fetch('/api/auth/password', {
+      const res = await security.request('/api/auth/password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ currentPassword: profileCurrentPass, newPassword: profileNewPass }),
@@ -365,19 +367,14 @@ export function JmapWebmailClient({
   const [expandedThreadIds, setExpandedThreadIds] = useState<Set<string>>(new Set());
   const [showRecipientsDetails, setShowRecipientsDetails] = useState(false);
 
-  const [mdnHandledIds, setMdnHandledIds] = useState<Set<string>>(() => {
-    if (typeof window === 'undefined') return new Set();
+  const mdnKey = currentUser ? `revlet_mdn_handled_ids:${currentUser.orgId}:${currentUser.userId}` : '';
+  const [mdnHandledIds, setMdnHandledIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
     try {
-      const raw = localStorage.getItem('revlet_mdn_handled_ids');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return new Set(parsed.filter((x) => typeof x === 'string'));
-      }
-    } catch {
-      // ignore
-    }
-    return new Set();
-  });
+      const stored = JSON.parse(localStorage.getItem(mdnKey) || '[]');
+      setMdnHandledIds(new Set(Array.isArray(stored) ? stored.filter(id => typeof id === 'string') : []));
+    } catch { setMdnHandledIds(new Set()); }
+  }, [mdnKey]);
   const [mdnSendingId, setMdnSendingId] = useState<string | null>(null);
 
   const handleReadReceiptAction = async (msg: JmapEmail, send: boolean) => {
@@ -406,7 +403,7 @@ export function JmapWebmailClient({
         const next = new Set(prev);
         next.add(msg.id);
         try {
-          localStorage.setItem('revlet_mdn_handled_ids', JSON.stringify(Array.from(next)));
+          localStorage.setItem(mdnKey, JSON.stringify(Array.from(next)));
         } catch {
           // ignore
         }
@@ -496,6 +493,7 @@ export function JmapWebmailClient({
   };
 
   const handleSnoozeSelected = async (target: SnoozePreset | Date) => {
+    if (isReadOnlySharedView) return false;
     const date = resolveSnoozeTarget(target);
     const ids = Array.from(checkedIds);
     if (!date || !ids.length || !await batchSnoozeEmails(ids, date)) return false;
@@ -505,6 +503,7 @@ export function JmapWebmailClient({
   };
 
   const handleUnsnoozeSelected = async () => {
+    if (isReadOnlySharedView) return false;
     const ids = Array.from(checkedIds);
     if (!ids.length || !await unsnoozeEmails(ids)) return;
     setCheckedIds(new Set());
@@ -512,6 +511,7 @@ export function JmapWebmailClient({
   };
 
   const openSnoozeTime = (mode: 'selection' | 'thread') => {
+    if (isReadOnlySharedView) return false;
     setCustomSnoozeInput(getDefaultCustomSnoozeValue());
     setSnoozeDialog(mode);
   };
@@ -823,7 +823,15 @@ export function JmapWebmailClient({
 
   // Filtered emails based on active folder, alias selection, search query, and blocked senders
   const filteredEmails = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const cleanQuery = searchQuery.trim();
+    if (cleanQuery && searchPage?.query === cleanQuery) {
+      const byId = new Map(activeMailboxEmails.map(email => [email.id, email]));
+      return searchPage.ids.flatMap(id => {
+        const email = byId.get(id);
+        return email ? [email] : [];
+      });
+    }
+    const q = cleanQuery.toLowerCase();
     const tokens = q ? tokenizeSearchQuery(q) : [];
     const inToken = tokens.find((t) => t.startsWith('in:'));
     const rawScope = inToken ? stripQuotes(inToken.slice(3)) : null;
@@ -1001,7 +1009,7 @@ export function JmapWebmailClient({
       return true;
     });
 
-    if (userSettings?.conversationView === false) {
+    if (['drafts', 'trash', 'spam'].includes(activeFolder) || userSettings?.conversationView === false) {
       return matching;
     }
 
@@ -1012,7 +1020,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, settingsVersion, userSettings?.conversationView, userSettings?.blockedSenders, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, settingsVersion, userSettings?.conversationView, userSettings?.blockedSenders, currentUser?.email, activeMailbox?.primary_email]);
 
   // Resolve selected email strictly from explicit selection/route (never auto-select filteredEmails[0])
   // Look up in activeMailboxEmails so thread deep links work even outside the active folder or filter.
@@ -1099,11 +1107,7 @@ export function JmapWebmailClient({
       }
 
       // Check if user disabled keyboard shortcuts in settings
-      const shortcutsEnabled =
-        userSettings?.keyboardShortcuts !== false &&
-        (typeof window !== 'undefined'
-          ? localStorage.getItem('revlet_setting_shortcuts') !== 'false'
-          : true);
+      const shortcutsEnabled = userSettings?.keyboardShortcuts !== false;
       if (!shortcutsEnabled) return;
 
       // Do NOT trigger single-key shortcuts when modifier keys are held (preserves Cmd+C copy, etc.)
@@ -1301,12 +1305,6 @@ export function JmapWebmailClient({
 
   useEffect(() => {
     const syncFromSettings = () => {
-      if (typeof window !== 'undefined') {
-        const savedReply = localStorage.getItem('revlet_setting_default_reply');
-        if (savedReply === 'reply' || savedReply === 'reply_all') {
-          setDefaultReplyPref(savedReply);
-        }
-      }
       setSettingsVersion((v) => v + 1);
     };
 
@@ -1530,7 +1528,9 @@ export function JmapWebmailClient({
         !fetchedThreadsRef.current.has(key));
     if (needsFullThread) {
       fetchedThreadsRef.current.add(key);
-      void loadFullThread(selectedEmail.threadId, selectedEmail.id);
+      void loadFullThread(selectedEmail.threadId, selectedEmail.id).then(messages => {
+        if (!messages.length) fetchedThreadsRef.current.delete(key);
+      }).catch(() => fetchedThreadsRef.current.delete(key));
     }
   }, [selectedEmail, activeMailboxEmails, loadFullThread]);
 
@@ -1913,7 +1913,7 @@ export function JmapWebmailClient({
     if (!clean || !clean.includes('@')) return;
     const prevBlocked = userSettings?.blockedSenders || [];
     const nextBlocked = prevBlocked.includes(clean) ? prevBlocked : [...prevBlocked, clean];
-    await updateUserSettings({ blockedSenders: nextBlocked });
+    if (!await updateUserSettings({ blockedSenders: nextBlocked })) return;
 
     const idsToSpam = activeMailboxEmails
       .filter(
@@ -1939,9 +1939,9 @@ export function JmapWebmailClient({
           type="button"
           onClick={() => {
             void (async () => {
-              await updateUserSettings({
+              if (!await updateUserSettings({
                 blockedSenders: (userSettings?.blockedSenders || []).filter((s) => s !== clean),
-              });
+              })) return;
               if (idsToSpam.length > 0) {
                 await batchActionEmails(idsToSpam, 'inbox');
               }
@@ -1962,7 +1962,7 @@ export function JmapWebmailClient({
     const nextBlocked = (userSettings?.blockedSenders || []).filter(
       (s) => s.toLowerCase() !== clean
     );
-    await updateUserSettings({ blockedSenders: nextBlocked });
+    if (!await updateUserSettings({ blockedSenders: nextBlocked })) return;
     toast({
       title: `Unblocked ${clean}`,
       description: 'Future messages from this sender will arrive in your Inbox.',
@@ -2219,11 +2219,59 @@ export function JmapWebmailClient({
     rawHtml: string,
     scopeId: string
   ): { styles: string; bodyHtml: string } => {
-    const sanitizedBody = sanitizeEmailHtml(rawHtml, { resolveBlockedImages: true });
+    const sanitizedBody = sanitizeEmailHtml(rawHtml, { sandboxedDocument: true, blockRemoteImages: true });
     return {
       styles: '',
       bodyHtml: `<div id="${scopeId}"><div class="email-root">${sanitizedBody}</div></div>`,
     };
+  };
+
+  const embedExportImages = async (messages: JmapEmail[]) => {
+    let budget = 5 * 1024 * 1024;
+    const prepared: JmapEmail[] = [];
+    const normalizeCid = (cid: string) => {
+      try { cid = decodeURIComponent(cid); } catch {}
+      return cid.replace(/^<|>$/g, '').trim().toLowerCase();
+    };
+    for (const message of messages) {
+      const template = document.createElement('template');
+      template.innerHTML = message.bodyHtml || '';
+      const images = Array.from(template.content.querySelectorAll('img[src^="cid:" i]')).slice(0, 24);
+      for (const image of images) {
+        const cid = normalizeCid((image.getAttribute('src') || '').slice(4));
+        const attachment = message.attachments?.find(item => item.cid && normalizeCid(item.cid) === cid);
+        if (!attachment || budget <= 0) continue;
+        const query = new URLSearchParams({ blobId: attachment.blobId, name: attachment.name, type: attachment.type, inline: '1' });
+        try {
+          const response = await fetch(`/api/mail/attachments?${query}`, { signal: AbortSignal.timeout(5000) });
+          const type = response.headers.get('content-type') || '';
+          if (!response.ok || !/^image\/(png|jpeg|gif|webp)$/.test(type) || !response.body) continue;
+          const reader = response.body.getReader();
+          const chunks: Uint8Array<ArrayBuffer>[] = [];
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              budget -= value.byteLength;
+              if (budget < 0) break;
+              chunks.push(Uint8Array.from(value));
+            }
+          } finally { await reader.cancel().catch(() => {}); }
+          if (budget < 0) continue;
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const file = new FileReader();
+            file.onload = () => resolve(String(file.result));
+            file.onerror = reject;
+            file.readAsDataURL(new Blob(chunks, { type }));
+          });
+          image.setAttribute('src', dataUrl);
+        } catch {
+          // Export the remaining message when an inline attachment is unavailable.
+        }
+      }
+      prepared.push({ ...message, bodyHtml: template.innerHTML });
+    }
+    return prepared;
   };
 
   const buildExportHtmlDocument = (messages: JmapEmail[], title: string) => {
@@ -2279,6 +2327,8 @@ export function JmapWebmailClient({
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'none'">
   <meta charset="utf-8">
   <title>${escapeHtml(title)}</title>
   <style>
@@ -2425,14 +2475,14 @@ export function JmapWebmailClient({
       .replace(/\s+/g, '_')
       .slice(0, 80) || 'message';
 
-  const downloadMessageAsHtml = (email: JmapEmail) => {
+  const downloadMessageAsHtml = async (email: JmapEmail) => {
     const safeSubject = sanitizeFilename(email.subject);
     const threadMessages =
       activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
         ? activeThreadEmails
         : [email];
     const htmlContent = buildExportHtmlDocument(
-      threadMessages,
+      await embedExportImages(threadMessages),
       email.subject || '(No Subject)'
     );
     const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
@@ -2446,22 +2496,24 @@ export function JmapWebmailClient({
       const original = email.blobId ? email : (await loadFullThread('', email.id, { byMessageId: true })).find((item) => item.id === email.id);
       if (!original?.blobId) throw new Error('Email body could not be loaded');
       const query = new URLSearchParams({ blobId: original.blobId, download: '1', filename: `${safeSubject}.eml` });
-      const res = await fetch(`/api/mail/raw?${query}`);
-      if (!res.ok) throw new Error('Email body could not be downloaded');
-      triggerBlobDownload(await res.blob(), `${safeSubject}.eml`);
-      toast({ title: 'Original message downloaded' });
+      const link = document.createElement('a');
+      link.href = `/api/mail/raw?${query}`;
+      link.download = `${safeSubject}.eml`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
     } catch {
       toast({ title: 'Could not download the original message', variant: 'destructive' });
     }
   };
 
-  const saveMessageAsPdf = (email: JmapEmail) => {
+  const saveMessageAsPdf = async (email: JmapEmail) => {
     const threadMessages =
       activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
         ? activeThreadEmails
         : [email];
     const htmlContent = buildExportHtmlDocument(
-      threadMessages,
+      await embedExportImages(threadMessages),
       email.subject || '(No Subject)'
     );
 
@@ -2959,6 +3011,7 @@ export function JmapWebmailClient({
 
   return (
     <div onClickCapture={animateButtonIcon} className="flex h-screen h-[100dvh] w-full overflow-hidden bg-zinc-50 pt-[env(safe-area-inset-top)] text-zinc-950 antialiased">
+      {security.dialog}
       {/* Desktop folders */}
       <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50">
         {renderSidebarNav(false)}
@@ -3512,12 +3565,12 @@ export function JmapWebmailClient({
                   </div>
                 ) : activeFolder === 'snoozed' ? (
                   <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white divide-x divide-slate-200 shadow-2xs overflow-hidden">
-                    <button type="button" onClick={handleUnsnoozeSelected}
+                    <button type="button" disabled={isReadOnlySharedView} onClick={handleUnsnoozeSelected}
                       className="h-8 px-2.5 text-xs font-medium text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5">
                       <Inbox className="w-3.5 h-3.5 text-slate-600" />
                       <span>Move to Inbox</span>
                     </button>
-                    <button type="button" onClick={() => openSnoozeTime('selection')}
+                    <button type="button" disabled={isReadOnlySharedView} onClick={() => openSnoozeTime('selection')}
                       className="h-8 px-2.5 text-xs font-medium text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-slate-600" />
                       <span>Change time</span>
@@ -3568,6 +3621,7 @@ export function JmapWebmailClient({
                           <button
                             type="button"
                             className="h-8 w-8 grid place-items-center text-slate-600 hover:bg-slate-50 hover:text-slate-950 transition-colors"
+                            disabled={isReadOnlySharedView}
                             aria-label="Snooze selected"
                             title="Snooze selected"
                           >
@@ -3621,7 +3675,7 @@ export function JmapWebmailClient({
                           <DropdownMenuItem className="min-h-10" onSelect={() => void handleBatch('star')}>Add stars</DropdownMenuItem>
                           <DropdownMenuItem className="min-h-10" onSelect={() => void handleBatch('unstar')}>Remove stars</DropdownMenuItem>
                           <DropdownMenuSub>
-                            <DropdownMenuSubTrigger className="min-h-10">Snooze</DropdownMenuSubTrigger>
+                            <DropdownMenuSubTrigger disabled={isReadOnlySharedView} className="min-h-10">Snooze</DropdownMenuSubTrigger>
                             <DropdownMenuSubContent className="w-56">{renderSnoozeChoices('selection')}</DropdownMenuSubContent>
                           </DropdownMenuSub>
                           <DropdownMenuSeparator />
@@ -4174,7 +4228,7 @@ export function JmapWebmailClient({
                         <DropdownMenuContent align="end" className="w-52">
                           <DropdownMenuItem className="min-h-11" onSelect={handleThreadReadToggle}>{isThreadUnread ? 'Mark as read' : 'Mark as unread'}</DropdownMenuItem>
                           {!['drafts', 'spam', 'trash'].includes(selectedEmail.folder) && <>
-                            <DropdownMenuItem className="min-h-11" onSelect={() => openSnoozeTime('thread')}>
+                            <DropdownMenuItem className="min-h-11" disabled={isReadOnlySharedView} onSelect={() => openSnoozeTime('thread')}>
                               {selectedEmail.folder === 'snoozed' ? 'Change snooze time' : 'Snooze'}
                             </DropdownMenuItem>
                             <DropdownMenuItem className="min-h-11" onSelect={() => handleThreadMove('spam', 'Reported as spam')}>Report spam</DropdownMenuItem>
@@ -4288,7 +4342,7 @@ export function JmapWebmailClient({
                           {(selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed') && (
                             <button
                               type="button"
-                              onClick={handleThreadUnsnooze}
+                              disabled={isReadOnlySharedView} onClick={handleThreadUnsnooze}
                               className="h-8 px-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 flex items-center gap-1.5 text-xs font-semibold transition-colors shadow-2xs"
                               title="Unsnooze and move back to Inbox"
                             >
@@ -4365,6 +4419,7 @@ export function JmapWebmailClient({
                                       ? 'Reschedule snooze'
                                       : 'Snooze thread'
                                   }
+                                  disabled={isReadOnlySharedView}
                                   aria-label="Snooze thread"
                                 >
                                   <Clock className="w-3.5 h-3.5" />
@@ -4760,7 +4815,7 @@ export function JmapWebmailClient({
                     </div>
                     <button
                       type="button"
-                      onClick={handleThreadUnsnooze}
+                      disabled={isReadOnlySharedView} onClick={handleThreadUnsnooze}
                       className="px-2.5 py-1 rounded-md bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-semibold transition-colors"
                     >
                       Unsnooze
@@ -5205,6 +5260,8 @@ export function JmapWebmailClient({
                                 text={threadMsg.bodyText}
                                 compact={arr.length > 1}
                                 attachments={threadMsg.attachments}
+                                allowRemoteImages={userSettings?.trustedSenders?.some(sender => sender.toLowerCase() === threadMsg.from.email.toLowerCase())
+                                  && threadMsg.securityDetails?.dmarc === 'PASS'}
                               />
                             )}
                           </div>
@@ -5764,7 +5821,9 @@ export function JmapWebmailClient({
             )}
           </DialogHeader>
           <div className="flex-1 overflow-auto bg-slate-100 flex items-center justify-center p-4 min-h-[320px]">
-            {previewAttachment &&
+            {previewAttachment && (/svg/i.test(previewAttachment.type) || /\.svg$/i.test(previewAttachment.name)) ? (
+              <p className="p-4 text-sm">Download this SVG to view it.</p>
+            ) : previewAttachment &&
               (/^image\//i.test(previewAttachment.type) ||
                 /\.(png|jpe?g|gif|webp|svg)$/i.test(previewAttachment.name)) ? (
               <img
