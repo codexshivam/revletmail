@@ -70,7 +70,7 @@ async function runDispatch(req: NextRequest) {
     let failedCount = 0;
     let retriedCount = 0;
 
-    await Promise.all(jobs.map(async (job) => {
+    const outcomes = await Promise.allSettled(jobs.map(async (job) => {
       const result = await submitOutboundMail({
         orgId: String(job.orgId || ''),
         actorUid: String(job.actorUid || job.ownerEmail || ''),
@@ -123,13 +123,15 @@ async function runDispatch(req: NextRequest) {
     }));
 
     const snoozesChecked = await snoozeRun;
+    const transitionFailures = outcomes.filter(outcome => outcome.status === 'rejected').length;
     return NextResponse.json({
-      ok: snoozesChecked,
+      transitionFailures,
+      ok: snoozesChecked && transitionFailures === 0,
       claimed: jobs.length,
       sentCount,
       failedCount,
       retriedCount,
-    }, { status: snoozesChecked ? 200 : 502 });
+    }, { status: snoozesChecked && transitionFailures === 0 ? 200 : 502 });
   } catch (err: any) {
     await snoozeRun;
     return NextResponse.json(
