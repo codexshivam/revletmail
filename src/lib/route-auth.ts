@@ -79,8 +79,8 @@ export function requireStepUpMfa(req: NextRequest, session: MailUserSession): Ne
   const headerToken = req.headers.get('x-revlet-stepup') || '';
   const cookieToken = req.cookies.get(STEPUP_COOKIE_NAME)?.value || '';
   if (
-    verifyStepUpToken(headerToken, session.userId) ||
-    verifyStepUpToken(cookieToken, session.userId)
+    verifyStepUpToken(headerToken, session) ||
+    verifyStepUpToken(cookieToken, session)
   ) {
     return null;
   }
