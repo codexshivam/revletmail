@@ -13,8 +13,6 @@ export async function POST(req: NextRequest) {
     const auth = requireSession(req);
     if (!auth.ok) return auth.response;
     const { session } = auth;
-    const limited = await checkRateLimit(`password:${session.orgId}:${session.userId}`, 5);
-    if (!limited.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
     const controlPlaneUrl = (
       process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
     ).replace(/\/$/, '');
@@ -37,6 +35,8 @@ export async function POST(req: NextRequest) {
       if (challenge) return challenge;
     }
 
+    const limited = await checkRateLimit(`password:${session.orgId}:${session.userId}`, 5);
+    if (!limited.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
     const body = await req.json().catch(() => ({}));
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
