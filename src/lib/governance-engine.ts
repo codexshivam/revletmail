@@ -1,3 +1,6 @@
+import { escapeHtmlText } from '@/lib/html-sanitizer';
+import sanitizeHtml from 'sanitize-html';
+import { Worker } from 'node:worker_threads';
 import crypto from 'crypto';
 
 export interface GovernancePolicyBundle {
@@ -48,9 +51,9 @@ function getControlPlaneAuth() {
   return { controlPlaneUrl, internalSecret };
 }
 
-export async function fetchOrgGovernancePolicy(orgId: string): Promise<GovernancePolicyBundle | null> {
+export async function fetchOrgGovernancePolicy(orgId: string, options: { fresh?: boolean } = {}): Promise<GovernancePolicyBundle | null> {
   const cached = policyCache.get(orgId);
-  if (cached && Date.now() - cached.fetchedAt < POLICY_TTL_MS) {
+  if (!options.fresh && cached && Date.now() - cached.fetchedAt < POLICY_TTL_MS) {
     return cached;
   }
 
@@ -78,6 +81,7 @@ export async function fetchOrgGovernancePolicy(orgId: string): Promise<Governanc
       transportRules: data.transportRules,
       fetchedAt: Date.now(),
     };
+    if (policyCache.size >= 2048) policyCache.clear();
     policyCache.set(orgId, bundle);
     return bundle;
   } catch {
@@ -101,7 +105,7 @@ export async function emitSiemAuditEvent(params: Omit<SiemAuditEvent, 'id' | 'cr
   if (!internalSecret || !params.orgId) return;
 
   try {
-    await fetch(`${controlPlaneUrl}/api/mail/v1/governance`, {
+    const response = await fetch(`${controlPlaneUrl}/api/mail/v1/governance`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -112,9 +116,11 @@ export async function emitSiemAuditEvent(params: Omit<SiemAuditEvent, 'id' | 'cr
         ...params,
       }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
     });
+    if (!response.ok) console.warn('[Mail audit] Control plane rejected event.', response.status);
   } catch {
-    // non-fatal
+    console.warn('[Mail audit] Control plane unavailable.');
   }
 }
 
@@ -125,7 +131,7 @@ export function getRecentSiemEvents(orgId: string): SiemAuditEvent[] {
 export async function getPersistedSiemEvents(orgId: string): Promise<SiemAuditEvent[]> {
   const localEvents = getRecentSiemEvents(orgId);
   const { controlPlaneUrl, internalSecret } = getControlPlaneAuth();
-  if (!internalSecret || !orgId) return localEvents;
+  if (!internalSecret || !orgId) throw new Error('Audit storage unavailable.');
 
   try {
     const qs = new URLSearchParams({ orgId, auditLogs: '1' });
@@ -133,7 +139,7 @@ export async function getPersistedSiemEvents(orgId: string): Promise<SiemAuditEv
       headers: { Authorization: `Bearer ${internalSecret}` },
       cache: 'no-store',
     });
-    if (!res.ok) return localEvents;
+    if (!res.ok) throw new Error('Audit storage unavailable.');
     const data = await res.json();
     const remoteEvents: SiemAuditEvent[] = Array.isArray(data.auditLogs) ? data.auditLogs : [];
 
@@ -148,7 +154,7 @@ export async function getPersistedSiemEvents(orgId: string): Promise<SiemAuditEv
     merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     return merged;
   } catch {
-    return localEvents;
+    throw new Error('Audit storage unavailable.');
   }
 }
 
@@ -163,15 +169,15 @@ async function reportQuarantinedMessage(params: {
   snippet: string;
   bodyText?: string;
   bodyHtml?: string;
-  attachments?: Array<{ name: string }>;
+  attachments?: Array<{ name: string; filenameVerified?: boolean }>;
   reason: 'SPAM' | 'DLP' | 'PHISHING' | 'ATTACHMENT_POLICY';
   matchedRule: string;
   score?: number;
 }) {
   const { controlPlaneUrl, internalSecret } = getControlPlaneAuth();
-  if (!internalSecret || !params.orgId) return;
+  if (!internalSecret || !params.orgId) throw new Error('Quarantine storage unavailable.');
   try {
-    await fetch(`${controlPlaneUrl}/api/mail/v1/governance`, {
+    const response = await fetch(`${controlPlaneUrl}/api/mail/v1/governance`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -179,16 +185,18 @@ async function reportQuarantinedMessage(params: {
       },
       body: JSON.stringify({ type: 'quarantine', ...params }),
       cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
     });
+    if (!response.ok) throw new Error('Quarantine storage unavailable.');
   } catch {
-    // non-fatal
+    throw new Error('Quarantine storage unavailable.');
   }
 }
 
-function matchesDlpRule(
+async function matchesDlpRule(
   rule: GovernancePolicyBundle['dlpRules'][number],
   combinedText: string
-): boolean {
+): Promise<boolean> {
   if (rule.patternType === 'ssn') {
     return /\b\d{3}-\d{2}-\d{4}\b/.test(combinedText);
   }
@@ -202,12 +210,23 @@ function matchesDlpRule(
     return combinedText.toLowerCase().includes(rule.patternValue.toLowerCase());
   }
   if (rule.patternType === 'regex' && rule.patternValue) {
-    try {
-      const re = new RegExp(rule.patternValue, 'i');
-      return re.test(combinedText);
-    } catch {
-      return false;
-    }
+    return new Promise<boolean>(resolve => {
+      const worker = new Worker(
+        `const { parentPort, workerData } = require('node:worker_threads');
+         try { parentPort.postMessage(new RegExp(workerData.pattern, 'i').test(workerData.text)); }
+         catch { parentPort.postMessage(true); }`,
+        { eval: true, workerData: { pattern: rule.patternValue, text: combinedText }, resourceLimits: { maxOldGenerationSizeMb: 32 } }
+      );
+      const timer = setTimeout(() => finish(true), 250);
+      function finish(matched: boolean) {
+        clearTimeout(timer);
+        void worker.terminate();
+        resolve(matched);
+      }
+      worker.once('message', finish);
+      worker.once('error', () => finish(true));
+      worker.once('exit', () => finish(true));
+    });
   }
   return false;
 }
@@ -223,7 +242,7 @@ export async function evaluateOutboundGovernance(input: {
   subject: string;
   bodyText: string;
   bodyHtml: string;
-  attachments?: Array<{ name: string }>;
+  attachments?: Array<{ name: string; filenameVerified?: boolean }>;
 }): Promise<{
   allowed: boolean;
   quarantined?: boolean;
@@ -242,7 +261,22 @@ export async function evaluateOutboundGovernance(input: {
       bodyHtml: input.bodyHtml,
     };
   }
-  const combined = `${input.subject}\n${input.bodyText}\n${input.bodyHtml}`;
+  const normalizedHtml = sanitizeHtml(input.bodyHtml, { allowedTags: [], allowedAttributes: {} });
+  const decodedHtml = normalizedHtml.replace(/&(?:amp|lt|gt|quot|#(?:x[0-9a-f]+|\d+));/gi, entity => {
+    if (entity.startsWith('&#')) {
+      const value = entity.slice(2, -1);
+      const code = value[0].toLowerCase() === 'x' ? parseInt(value.slice(1), 16) : Number(value);
+      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+    }
+    return ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' })[entity.toLowerCase()] ?? entity;
+  });
+  const combined = `${input.subject}\n${input.bodyText}\n${decodedHtml}`;
+
+  const quarantineUnavailable = {
+    allowed: false, policyUnavailable: true,
+    blockReason: 'Quarantine storage is temporarily unavailable. Please try again.',
+    bodyText: input.bodyText, bodyHtml: input.bodyHtml,
+  };
 
   // 1. Transport: Attachment extension blocking & External recipient moderation
   const senderDomain = (input.senderEmail.split('@')[1] || '').toLowerCase().trim();
@@ -254,10 +288,10 @@ export async function evaluateOutboundGovernance(input: {
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
       const hit = input.attachments.find((att) =>
-        blockedExts.some((ext) => att.name.toLowerCase().endsWith(ext))
+        att.filenameVerified === false || blockedExts.some((ext) => att.name.normalize('NFKC').trim().replace(/[. ]+$/, '').toLowerCase().endsWith(ext))
       );
       if (hit) {
-        await reportQuarantinedMessage({
+        const stored = await reportQuarantinedMessage({
           orgId: input.orgId,
           sender: input.senderEmail,
           recipients: input.recipients,
@@ -272,7 +306,8 @@ export async function evaluateOutboundGovernance(input: {
           reason: 'ATTACHMENT_POLICY',
           matchedRule: `${tr.name} (${hit.name})`,
           score: 100,
-        });
+        }).then(() => true, () => false);
+        if (!stored) return quarantineUnavailable;
         return {
           allowed: false,
           quarantined: true,
@@ -293,7 +328,7 @@ export async function evaluateOutboundGovernance(input: {
         return rDom && rDom !== senderDomain && !allowedExternalDomains.includes(rDom);
       });
       if (externalRecipients.length > 0) {
-        await reportQuarantinedMessage({
+        const stored = await reportQuarantinedMessage({
           orgId: input.orgId,
           sender: input.senderEmail,
           recipients: input.recipients,
@@ -308,7 +343,8 @@ export async function evaluateOutboundGovernance(input: {
           reason: 'DLP',
           matchedRule: `${tr.name} (External Moderation)`,
           score: 90,
-        });
+        }).then(() => true, () => false);
+        if (!stored) return quarantineUnavailable;
         return {
           allowed: false,
           quarantined: true,
@@ -323,9 +359,9 @@ export async function evaluateOutboundGovernance(input: {
   // 2. DLP Inspection
   for (const dlp of policy.dlpRules) {
     if (!dlp.enabled) continue;
-    if (matchesDlpRule(dlp, combined)) {
+    if (await matchesDlpRule(dlp, combined)) {
       if (dlp.action === 'block' || dlp.action === 'quarantine') {
-        await reportQuarantinedMessage({
+        const stored = await reportQuarantinedMessage({
           orgId: input.orgId,
           sender: input.senderEmail,
           recipients: input.recipients,
@@ -340,7 +376,8 @@ export async function evaluateOutboundGovernance(input: {
           reason: 'DLP',
           matchedRule: dlp.name,
           score: 98,
-        });
+        }).then(() => true, () => false);
+        if (!stored) return quarantineUnavailable;
         return {
           allowed: false,
           quarantined: dlp.action === 'quarantine',
@@ -367,7 +404,7 @@ export async function evaluateOutboundGovernance(input: {
     if (!tr.enabled) continue;
     if (tr.ruleType === 'append_disclaimer' && tr.configValue) {
       nextText = `${nextText}\n\n---\n${tr.configValue}`;
-      nextHtml = `${nextHtml}<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;"/><p style="font-size:11px;color:#64748b;">${tr.configValue}</p>`;
+      nextHtml = `${nextHtml}<hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;"/><p style="font-size:11px;color:#64748b;">${escapeHtmlText(tr.configValue)}</p>`;
     } else if (tr.ruleType === 'sandbox_urls') {
       // Adds rel="noopener noreferrer" link hardening attributes to external anchors
       nextHtml = nextHtml.replace(
