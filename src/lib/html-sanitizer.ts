@@ -262,7 +262,7 @@ export function sanitizeEmailHtml(
           if (safe && options.blockRemoteImages && /^https?:/i.test(safe)) {
             el.removeAttribute(attr.name);
             blockedRemoteImage = true;
-          } else if (safe && (!options.preserveReadingStyles || !safe.startsWith('/') || safe.startsWith('/api/mail/attachments?'))) {
+          } else if (safe && (!safe.startsWith('/') || safe.startsWith('/api/mail/attachments?'))) {
             el.setAttribute('src', safe);
           } else {
             el.removeAttribute(attr.name);
