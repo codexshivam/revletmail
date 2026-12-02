@@ -1313,12 +1313,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             ...baseSettings,
             pageSize: normalizeMailPageSize(baseSettings.pageSize),
             trustedSenders: mergedTrusted,
-            desktopNotifications:
-              Boolean(baseSettings.desktopNotifications) ||
-              (cachedSettingsObj?.desktopNotifications === true &&
-                typeof window !== 'undefined' &&
-                'Notification' in window &&
-                Notification.permission === 'granted'),
+            readingPaneLayout: baseSettings.readingPaneLayout ?? cachedSettingsObj?.readingPaneLayout ?? DEFAULT_USER_SETTINGS.readingPaneLayout,
+            theme: baseSettings.theme ?? cachedSettingsObj?.theme ?? DEFAULT_USER_SETTINGS.theme,
+            desktopNotifications: Boolean(baseSettings.desktopNotifications),
           };
           userSettingsRef.current = nextSettings;
           setUserSettings(nextSettings);
@@ -2003,7 +2000,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       displayName: string;
       signatureHtml: string;
     }) => {
-      const mbId = activeMailbox?.id;
       const cleanName = input.displayName.trim();
       const matchedAlias = input.aliasId
         ? emailAliases.find((a) => a.id === input.aliasId)
@@ -2017,36 +2013,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       )
         .trim()
         .toLowerCase();
-
-      if (input.isPrimary || !input.aliasId) {
-        setMailboxes((prev) =>
-          prev.map((m) =>
-            m.id === mbId || (currentUser && m.primary_email === currentUser.email)
-              ? {
-                  ...m,
-                  display_name: cleanName || m.display_name,
-                  signature_html: input.signatureHtml,
-                }
-              : m
-          )
-        );
-        if (cleanName) {
-          setCurrentUser((prev) => (prev ? { ...prev, displayName: cleanName } : prev));
-        }
-      }
-      if (input.aliasId) {
-        setEmailAliases((prev) =>
-          prev.map((a) =>
-            a.id === input.aliasId
-              ? {
-                  ...a,
-                  display_name: cleanName || a.display_name,
-                  signature_html: input.signatureHtml,
-                }
-              : a
-          )
-        );
-      }
 
       if (targetEmail) {
         try {
@@ -2068,6 +2034,19 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           console.warn('[updateIdentityProfile] Server sync failed:', err);
           throw err;
         }
+      }
+
+      if (targetEmail === currentUser?.email.toLowerCase()) {
+        setMailboxes(previous => previous.map(mailbox =>
+          mailbox.primary_email.toLowerCase() === targetEmail
+            ? { ...mailbox, display_name: cleanName || mailbox.display_name, signature_html: input.signatureHtml }
+            : mailbox
+        ));
+      }
+      if (input.aliasId) {
+        setEmailAliases(previous => previous.map(alias => alias.id === input.aliasId
+          ? { ...alias, display_name: cleanName || alias.display_name, signature_html: input.signatureHtml }
+          : alias));
       }
 
       if (activeOrg && activeMailbox) {
