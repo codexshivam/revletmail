@@ -9,6 +9,7 @@ import { toast } from '@/hooks/use-toast';
 import {
   broadcastAuthClear,
   clearAllPrivateClientStorage,
+  clearCachedEmails,
   purgeLegacyLocalStorageSnapshot,
   readCachedEmails,
   subscribeAuthClear,
@@ -49,6 +50,8 @@ import { EphemeralPurgeEngine } from '@/services/ephemeral-purge';
 import { MailUserSession } from '@/lib/session';
 
 interface ComposePrefill {
+  composeId?: string;
+  retrySubmissionId?: string;
   isOpen: boolean;
   draftId?: string | null;
   fromIdentityId?: string;
@@ -187,9 +190,9 @@ interface RevletMailContextValue {
   ) => Promise<JmapEmail[]>;
   loadMoreEmails: () => Promise<boolean>;
   serverSearchEmails: (query: string, append?: boolean) => Promise<boolean>;
-  searchPage: { query: string; hasMore: boolean } | null;
+  searchPage: { query: string; hasMore: boolean; ids: string[] } | null;
   userSettings: UserMailSettings;
-  updateUserSettings: (updates: Partial<UserMailSettings>, persistServer?: boolean) => Promise<void>;
+  updateUserSettings: (updates: Partial<UserMailSettings>, persistServer?: boolean) => Promise<boolean>;
   refreshMailbox: () => Promise<void>;
   isUnifiedInbox: boolean;
   setIsUnifiedInbox: (val: boolean) => void;
@@ -269,6 +272,20 @@ interface RevletMailContextValue {
 
 const RevletMailContext = createContext<RevletMailContextValue | null>(null);
 
+const DEFAULT_USER_SETTINGS: UserMailSettings = {
+    pageSize: DEFAULT_MAIL_PAGE_SIZE,
+    undoSendSeconds: 5,
+    defaultReplyMode: 'reply',
+    keyboardShortcuts: true,
+    conversationView: true,
+    newestOnTop: false,
+    readingPaneLayout: 'right',
+    theme: 'light',
+    desktopNotifications: false,
+    trustedSenders: [],
+    blockedSenders: [],
+  };
+
 export function RevletMailProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<MailUserSession | null>(null);
   const currentUserRef = React.useRef<MailUserSession | null>(currentUser);
@@ -297,7 +314,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   }>());
   const loadingMoreRef = React.useRef(false);
   const searchCursorRef = React.useRef<{ query: string; nextPosition: number; hasMore: boolean } | null>(null);
-  const [searchPage, setSearchPage] = useState<{ query: string; hasMore: boolean } | null>(null);
+  const [searchPage, setSearchPage] = useState<{ query: string; hasMore: boolean; ids: string[] } | null>(null);
   const [serverFolderCounts, setServerFolderCounts] = useState<
     Record<JmapFolderRole, { total: number; unread: number }>
   >({
@@ -316,19 +333,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [emailTotal, setEmailTotal] = useState(0);
   const [hasMoreEmails, setHasMoreEmails] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [userSettings, setUserSettings] = useState<UserMailSettings>({
-    pageSize: DEFAULT_MAIL_PAGE_SIZE,
-    undoSendSeconds: 5,
-    defaultReplyMode: 'reply',
-    keyboardShortcuts: true,
-    conversationView: true,
-    newestOnTop: false,
-    readingPaneLayout: 'right',
-    theme: 'light',
-    desktopNotifications: false,
-    trustedSenders: [],
-    blockedSenders: [],
-  });
+  const [userSettings, setUserSettings] = useState<UserMailSettings>(DEFAULT_USER_SETTINGS);
   const knownEmailIdsRef = React.useRef<Set<string>>(new Set());
   const hasInitializedEmailsRef = React.useRef(false);
   const userSettingsRef = React.useRef<UserMailSettings>(userSettings);
@@ -468,6 +473,28 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
+  // A response for an older account must never clear the current account.
+  const fetchMailbox = useCallback(async (url: string, init?: RequestInit) => {
+    const generation = authGenerationRef.current;
+    const res = await fetch(url, init);
+    if (res.status !== 401 && res.status !== 403) return res;
+    if (generation !== authGenerationRef.current) return res;
+    if (res.status === 403) {
+      const me = await fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null);
+      if (me?.status !== 401 && me?.status !== 403) return res;
+    }
+    if (generation !== authGenerationRef.current) return res;
+    authGenerationRef.current++;
+    verifiedAccountKeyRef.current = '';
+    setCurrentUser(null);
+    setEmails([]);
+    folderPageCursorRef.current.clear();
+    loadedFoldersRef.current.clear();
+    await clearAllPrivateClientStorage();
+    broadcastAuthClear('revoked');
+    return res;
+  }, []);
+
   const loadFolderEmails = useCallback(
     async (
       folder: JmapFolderRole | 'starred' | 'all' = activeFolderRef.current,
@@ -524,14 +551,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           mode: 'summary',
           collapseThreads: collapseThreads ? 'true' : 'false',
         });
-        const res = await fetch(`/api/mail/emails?${qs.toString()}`, {
+        const res = await fetchMailbox(`/api/mail/emails?${qs.toString()}`, {
           cache: 'no-store',
           signal: abortController.signal,
         });
         if (abortController.signal.aborted || authGenerationRef.current !== reqGen || activeFolderRef.current !== folder) return;
-        if (res.status === 401 || res.status === 403) {
-          return;
-        }
+        if (res.status === 401 || res.status === 403) return;
         if (!res.ok) {
           setMailSyncError('Could not load mail. Try again.');
           return;
@@ -546,22 +571,25 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           if (data.folderCounts && typeof data.folderCounts === 'object') {
             setServerFolderCounts(data.folderCounts);
           }
+          if (folder === 'all' || folder === 'starred') {
+            loadedFoldersRef.current.clear();
+            folderPageCursorRef.current.clear();
+          } else {
+            loadedFoldersRef.current.delete('all');
+            loadedFoldersRef.current.delete('starred');
+          }
           loadedFoldersRef.current.add(folder);
 
           setEmails((prev) => {
             const byId = new Map<string, JmapEmail>();
             // Preserve emails from other folders and any full bodies already loaded
             for (const existing of prev) {
-              if (folder === 'all' || folder === 'starred') {
-                byId.set(existing.id, existing);
-              } else if (existing.folder !== folder) {
-                byId.set(existing.id, existing);
-              } else if (!existing.isSummaryOnly) {
-                byId.set(existing.id, existing);
-              }
+              const inFolder = folder === 'all' || (folder === 'starred' ? existing.isFlagged : existing.folder === folder);
+              if (!inFolder) byId.set(existing.id, existing);
             }
+            const existingById = new Map(prev.map(item => [item.id, item]));
             for (const next of mergedLive) {
-              const prevItem = byId.get(next.id);
+              const prevItem = existingById.get(next.id);
               if (prevItem && !prevItem.isSummaryOnly && next.isSummaryOnly) {
                 // Keep hydrated full body while updating mutable metadata (unread, starred, folder, threadCount)
                 byId.set(next.id, {
@@ -623,8 +651,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         }
       }
     },
-    [applyPendingMutations, notifyNewUnread]
+    [fetchMailbox, applyPendingMutations, notifyNewUnread]
   );
+
+  React.useEffect(() => {
+    folderPageCursorRef.current.clear();
+    loadedFoldersRef.current.clear();
+  }, [userSettings.pageSize, userSettings.conversationView]);
 
   const fetchLiveEmails = useCallback(async () => {
     await loadFolderEmails(activeFolderRef.current, { force: true });
@@ -642,7 +675,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
     const reqGen = authGenerationRef.current;
     try {
-      const res = await fetch(
+      const res = await fetchMailbox(
         `/api/mail/emails?sinceState=${encodeURIComponent(sinceState)}`,
         { cache: 'no-store' }
       );
@@ -674,6 +707,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         return;
       }
 
+      void clearCachedEmails();
+      folderPageCursorRef.current.clear();
+      loadedFoldersRef.current.clear();
       const destroyedSet = new Set(destroyed);
       setEmails((prev) => {
         const byId = new Map<string, JmapEmail>();
@@ -700,20 +736,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         const nextList = Array.from(byId.values()).sort(
           (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
         );
-        const curFolder = activeFolderRef.current;
-        const folderSlice =
-          curFolder === 'all' || curFolder === 'starred'
-            ? nextList.slice(0, 50)
-            : nextList.filter((e) => e.folder === curFolder).slice(0, 50);
-        void writeCachedEmails(
-          user.orgId,
-          user.userId,
-          user.email,
-          folderSlice,
-          folderSlice.length,
-          curFolder,
-          jmapStateRef.current
-        );
         return nextList;
       });
 
@@ -730,7 +752,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     } catch {
       // Non-fatal; next reconnect or manual refresh reconciles
     }
-  }, [applyPendingMutations, loadFolderEmails, notifyNewUnread]);
+  }, [fetchMailbox, applyPendingMutations, loadFolderEmails, notifyNewUnread]);
 
   // Fetch full message/thread bodies on demand when a user opens a conversation or direct draft
   const loadFullThread = useCallback(
@@ -750,7 +772,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         const qs = useMessageId
           ? `id=${encodeURIComponent(emailId || '')}`
           : `threadId=${encodeURIComponent(threadId)}`;
-        const res = await fetch(`/api/mail/emails?${qs}`, {
+        const res = await fetchMailbox(`/api/mail/emails?${qs}`, {
           cache: 'no-store',
           signal: options?.signal,
         });
@@ -793,7 +815,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         setLoadingThreadId((curr) => (curr === key ? null : curr));
       }
     },
-    [applyPendingMutations]
+    [fetchMailbox, applyPendingMutations]
   );
 
   const loadMoreEmails = useCallback(async () => {
@@ -821,7 +843,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         mode: 'summary',
         collapseThreads: String(cursor.collapseThreads),
       });
-      const res = await fetch(`/api/mail/emails?${qs.toString()}`, { cache: 'no-store' });
+      const res = await fetchMailbox(`/api/mail/emails?${qs.toString()}`, { cache: 'no-store' });
       if (!isCurrent()) return false;
       const data = await res.json();
       if (!isCurrent()) return false;
@@ -851,7 +873,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       loadingMoreRef.current = false;
       setIsLoadingMore(false);
     }
-  }, [applyPendingMutations]);
+  }, [fetchMailbox, applyPendingMutations]);
 
   const serverSearchEmails = useCallback(async (query: string, append = false) => {
     const clean = query.trim();
@@ -878,14 +900,22 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     });
     setMailSyncError(null);
     try {
-      const res = await fetch(`/api/mail/emails?${params.toString()}`, {
-        cache: 'no-store',
-        signal: abortController.signal,
-      });
-      if (!isCurrent()) return false;
-      const data = await res.json();
-      if (!isCurrent()) return false;
-      if (!res.ok || !data.ok || !Array.isArray(data.emails)) throw new Error('Could not load search results');
+      let scanPosition = position;
+      let data;
+      for (let page = 0; page < 10; page++) {
+        params.set('position', String(scanPosition));
+        const res = await fetchMailbox(`/api/mail/emails?${params.toString()}`, {
+          cache: 'no-store', signal: abortController.signal,
+        });
+        if (!isCurrent()) return false;
+        data = await res.json();
+        if (!isCurrent()) return false;
+        if (!res.ok || !data.ok || !Array.isArray(data.emails)) throw new Error('Could not load search results');
+        const pageCursor = readMailPageCursor(data, scanPosition);
+        if (data.emails.length || !pageCursor.hasMore || pageCursor.nextPosition <= scanPosition || page === 9) break;
+        scanPosition = pageCursor.nextPosition;
+      }
+      if (!data) return false;
 
       setEmails((prev) => {
         const byId = new Map(prev.map((item) => [item.id, item]));
@@ -896,15 +926,19 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
         );
       });
-      const { nextPosition, hasMore } = readMailPageCursor(data, position);
+      const { nextPosition, hasMore } = readMailPageCursor(data, scanPosition);
       searchCursorRef.current = { query: clean, nextPosition, hasMore };
-      setSearchPage({ query: clean, hasMore });
+      const ids = (data.emails as JmapEmail[]).map(item => item.id);
+      setSearchPage(previous => ({
+        query: clean, hasMore,
+        ids: append && previous?.query === clean ? [...new Set([...previous.ids, ...ids])] : ids,
+      }));
       return nextPosition > position || data.emails.length > 0;
     } catch {
       if (isCurrent()) setMailSyncError(append ? 'Could not load the next page. Try again.' : 'Could not load search results. Try again.');
       return false;
     }
-  }, []);
+  }, [fetchMailbox]);
 
   const updateUserSettings = useCallback(
     async (updates: Partial<UserMailSettings>, persistServer = true) => {
@@ -932,6 +966,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             )
           : prev.blockedSenders,
       };
+      if (persistServer && currentUser) {
+        const response = await fetchMailbox('/api/mail/settings', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ settings: updates }),
+        }).catch(() => null);
+        if (!response?.ok) {
+          toast({ title: 'Mail settings could not be saved', description: 'Your changes can be retried.', variant: 'destructive' });
+          return false;
+        }
+      }
       userSettingsRef.current = next;
       setUserSettings(next);
 
@@ -939,31 +983,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         try {
           if (currentUser?.email) {
             localStorage.setItem(
-              `revletmail_user_settings_${currentUser.email.toLowerCase()}`,
+              `revletmail_user_settings_${currentUser.orgId}:${currentUser.userId}:${currentUser.email.toLowerCase()}`,
               JSON.stringify(next)
             );
           }
-          localStorage.setItem('revlet_setting_pagesize', String(next.pageSize));
-          localStorage.setItem('revlet_setting_undosend', String(next.undoSendSeconds ?? 5));
-          localStorage.setItem('revlet_setting_default_reply', next.defaultReplyMode || 'reply');
-          localStorage.setItem('revlet_setting_shortcuts', String(next.keyboardShortcuts !== false));
-          localStorage.setItem('revlet_blocked_senders', JSON.stringify(next.blockedSenders || []));
-          localStorage.setItem('revlet_trusted_senders', JSON.stringify(next.trustedSenders || []));
           window.dispatchEvent(new Event('revlet_settings_updated'));
         } catch {}
       }
 
-      if (persistServer && currentUser) {
-        try {
-          await fetch('/api/mail/settings', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ settings: next }),
-          });
-        } catch {}
-      }
+
+      return true;
     },
-    [currentUser]
+    [fetchMailbox, currentUser]
   );
 
   const syncAuthAndDirectory = useCallback(async () => {
@@ -1000,7 +1031,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             return;
           }
           const nextAccountKey = `${user.orgId}::${user.userId}::${user.email.toLowerCase()}`;
-          if (verifiedAccountKeyRef.current && verifiedAccountKeyRef.current !== nextAccountKey) {
+          const previousAccount = verifiedAccountKeyRef.current || localStorage.getItem('revletmail_cache_owner');
+          if (previousAccount !== nextAccountKey) {
             // Account switched: reset in-memory state before hydrating new account
             authGenerationRef.current += 1;
             jmapStateRef.current = null;
@@ -1014,6 +1046,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             knownEmailIdsRef.current.clear();
             hasInitializedEmailsRef.current = false;
           }
+          if (previousAccount !== nextAccountKey) {
+            if (previousAccount) broadcastAuthClear('account_switch');
+            setUserSettings(DEFAULT_USER_SETTINGS);
+            userSettingsRef.current = DEFAULT_USER_SETTINGS;
+            await clearAllPrivateClientStorage();
+          }
+          localStorage.setItem('revletmail_cache_owner', nextAccountKey);
           verifiedAccountKeyRef.current = nextAccountKey;
           setCurrentUser((prev) =>
             prev && JSON.stringify(prev) === JSON.stringify(user) ? prev : user
@@ -1162,7 +1201,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const loadDeferredDirectory = useCallback(async (user: MailUserSession) => {
     const reqGen = authGenerationRef.current;
     try {
-      const res = await fetch('/api/mail/directory', { cache: 'no-store' });
+      const res = await fetchMailbox('/api/mail/directory', { cache: 'no-store' });
       if (authGenerationRef.current !== reqGen || !res.ok) return;
       const data = await res.json();
       if (authGenerationRef.current !== reqGen || !data.ok) return;
@@ -1183,7 +1222,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     } catch {
       // Non-fatal
     }
-  }, []);
+  }, [fetchMailbox]);
 
   // Verified-account hydration + single shared cross-tab SSE + JMAP delta sync
   useEffect(() => {
@@ -1201,8 +1240,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }, 1500);
 
     // 3. Hydrate cached settings immediately, then load authoritative server-synced settings
-    const settingsStorageKey = `revletmail_user_settings_${currentUser.email.toLowerCase()}`;
-    const trustedStorageKey = `revlet_trusted_senders_${currentUser.email.toLowerCase()}`;
+    const settingsStorageKey = `revletmail_user_settings_${currentUser.orgId}:${currentUser.userId}:${currentUser.email.toLowerCase()}`;
+    const trustedStorageKey = `revlet_trusted_senders_${currentUser.orgId}:${currentUser.userId}:${currentUser.email.toLowerCase()}`;
     const normalizeEmailToken = (raw: unknown) => {
       const s = String(raw || '').toLowerCase().trim();
       return (s.match(/<([^>]+)>/)?.[1] || s).trim();
@@ -1234,7 +1273,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       }
     } catch {}
 
-    fetch('/api/mail/settings', { cache: 'no-store' })
+    fetchMailbox('/api/mail/settings', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (authGenerationRef.current !== reqGen) return;
@@ -1263,7 +1302,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               : data.settings;
 
           if (data.persisted === false && cachedSettingsObj) {
-            void fetch('/api/mail/settings', {
+            void fetchMailbox('/api/mail/settings', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ settings: { ...baseSettings, trustedSenders: mergedTrusted } }),
@@ -1286,11 +1325,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           try {
             localStorage.setItem(settingsStorageKey, JSON.stringify(nextSettings));
             localStorage.setItem(trustedStorageKey, JSON.stringify(mergedTrusted));
-            localStorage.setItem('revlet_trusted_senders', JSON.stringify(mergedTrusted));
-            localStorage.setItem('revlet_setting_pagesize', String(nextSettings.pageSize));
-            localStorage.setItem('revlet_setting_undosend', String(nextSettings.undoSendSeconds ?? 5));
-            localStorage.setItem('revlet_setting_default_reply', nextSettings.defaultReplyMode || 'reply');
-            localStorage.setItem('revlet_setting_shortcuts', String(nextSettings.keyboardShortcuts !== false));
           } catch {}
         }
 
@@ -1436,7 +1470,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [currentUser, loadFolderEmails, loadDeferredDirectory, syncEmailDeltas, syncAuthAndDirectory]);
+  }, [fetchMailbox, currentUser, loadFolderEmails, loadDeferredDirectory, syncEmailDeltas, syncAuthAndDirectory]);
 
   // Initial O(1) authentication check from /api/auth/me (emails hydrate immediately after verified auth)
   useEffect(() => {
@@ -2016,7 +2050,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
       if (targetEmail) {
         try {
-          const res = await fetch('/api/mail/settings', {
+          const res = await fetchMailbox('/api/mail/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2067,7 +2101,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         });
       }
     },
-    [activeMailbox, activeOrg, currentUser, emailAliases, appendStalwartLog]
+    [fetchMailbox, activeMailbox, activeOrg, currentUser, emailAliases, appendStalwartLog]
   );
 
   // 1-to-Many Group Aliases (Distribution Lists)
@@ -2187,7 +2221,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       });
 
       try {
-        const res = await fetch('/api/mail/emails', {
+        const res = await fetchMailbox('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ emailId, action: targetUnread ? 'unread' : 'read' }),
@@ -2210,7 +2244,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         fetchLiveEmails();
       }
     },
-    [emails, fetchLiveEmails]
+    [fetchMailbox, emails, fetchLiveEmails]
   );
 
   const applyMailboxUpdate = useCallback(async (
@@ -2229,7 +2263,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     try {
       for (let i = 0; i < ids.length; i += 250) {
         if (!matchesUser()) return false;
-        const res = await fetch('/api/mail/emails', {
+        const res = await fetchMailbox('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ emailIds: ids.slice(i, i + 250), action, folder, until }),
@@ -2266,6 +2300,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           ...(action === 'read' || action === 'unread' ? { isUnread: action === 'unread' } : {}),
         }];
       }));
+      void clearCachedEmails();
+      folderPageCursorRef.current.clear();
       loadedFoldersRef.current.clear();
     }
     if (updated.size || uncertain) void fetchLiveEmails();
@@ -2277,7 +2313,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       description: 'Try again.',
     });
     return false;
-  }, [fetchLiveEmails, toast]);
+  }, [fetchMailbox, fetchLiveEmails, toast]);
 
   const permanentlyDeleteEmails = useCallback(
     (emailIds: string[]) => applyMailboxUpdate(emailIds, 'destroy'),
@@ -2355,7 +2391,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const relayResult = OutboundQuotaProxyService.verifyAndRelayOutbound({
         org: activeOrg,
         mailbox: activeMailbox,
-        aliases: activeMailboxAliases,
+        aliases: [
+          ...activeMailboxAliases,
+          ...sharedMailboxes.filter(mailbox => mailbox.accessLevel === 'SEND_AS' || mailbox.accessLevel === 'FULL_ACCESS')
+            .map(mailbox => ({
+              id: mailbox.id, org_id: activeOrg.id, domain_id: activeMailbox.domain_id,
+              mailbox_id: activeMailbox.id, alias_email: mailbox.email,
+              display_name: mailbox.displayName, can_send_as: true, created_at: '',
+            })),
+        ],
         fromEmail: selectedIdentity.email,
         fromDisplayName: selectedIdentity.name,
         toEmails: input.to,
@@ -2390,7 +2434,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       // Transmit message through Stalwart JMAP Submission when authenticated
       if (currentUser) {
         try {
-          const res = await fetch('/api/mail/emails', {
+          const res = await fetchMailbox('/api/mail/emails', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -2508,6 +2552,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       });
 
       if (currentUser) {
+        void clearCachedEmails();
+        folderPageCursorRef.current.clear();
+        loadedFoldersRef.current.clear();
         fetchLiveEmails();
       }
 
@@ -2551,6 +2598,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       };
     },
     [
+      fetchMailbox,
+      composeState.draftId,
+      sharedMailboxes,
       sortedJmapIdentities,
       currentUser,
       activeOrg,
@@ -2795,6 +2845,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         primaryIdentity;
 
       setComposeState({
+        composeId: crypto.randomUUID(),
         isOpen: true,
         draftId: null,
         fromIdentityId: chosenIdentity?.id,
@@ -2846,9 +2897,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const reSubject = /^re:/i.test(cleanSubj) ? cleanSubj : `Re: ${cleanSubj}`;
 
       // Respect explicit mode or Default reply behavior (Reply vs Reply all) from user preferences
-      const defaultReplyPref = typeof window !== 'undefined'
-        ? localStorage.getItem('revlet_setting_default_reply')
-        : 'reply';
+      const defaultReplyPref = userSettingsRef.current.defaultReplyMode;
       const isReplyAll = mode ? mode === 'reply_all' : defaultReplyPref === 'reply_all';
 
       const replyCc: string[] = [];
@@ -2882,6 +2931,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         : prevRefs;
 
       setComposeState({
+        composeId: crypto.randomUUID(),
         isOpen: true,
         draftId: null,
         fromIdentityId: matchedIdentity.id,
@@ -2978,6 +3028,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         : email.attachments ? [...email.attachments] : [];
 
       setComposeState({
+        composeId: crypto.randomUUID(),
         isOpen: true,
         draftId: null,
         fromIdentityId: matchedIdentity.id,
@@ -3053,6 +3104,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
         : [];
 
       setComposeState({
+        composeId: crypto.randomUUID(),
         isOpen: true,
         draftId: draftEmail.id,
         fromIdentityId: matchedIdentity?.id,
@@ -3094,7 +3146,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
         sortedJmapIdentities[0];
 
       try {
-        const res = await fetch('/api/mail/drafts', {
+        const res = await fetchMailbox('/api/mail/drafts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3107,6 +3159,8 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             subject: draft.subject,
             bodyText: draft.bodyText,
             bodyHtml: draft.bodyHtml,
+            inReplyTo: composeState.replyInReplyTo,
+            references: composeState.replyReferences,
             attachments: draft.attachments || [],
           }),
         });
@@ -3160,6 +3214,9 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             return [updatedDraftEmail, ...prev];
           });
 
+          void clearCachedEmails();
+          folderPageCursorRef.current.clear();
+          loadedFoldersRef.current.clear();
           return { ok: true, draftId: newDraftId };
         }
         return { ok: false };
@@ -3168,13 +3225,13 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
         return { ok: false };
       }
     },
-    [sortedJmapIdentities, activeMailbox, activeOrg.id, currentUser]
+    [fetchMailbox, sortedJmapIdentities, activeMailbox, activeOrg.id, currentUser, composeState.replyInReplyTo, composeState.replyReferences]
   );
 
   const discardDraft = useCallback(
     async (draftId: string): Promise<{ ok: boolean }> => {
       try {
-        const res = await fetch('/api/mail/drafts', {
+        const res = await fetchMailbox('/api/mail/drafts', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ draftId }),
@@ -3183,6 +3240,9 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
         if (!res.ok || !data.ok) {
           return { ok: false };
         }
+        void clearCachedEmails();
+        folderPageCursorRef.current.clear();
+        loadedFoldersRef.current.clear();
         setEmails((prev) => prev.filter((e) => e.id !== draftId));
         fetchLiveEmails();
         return { ok: true };
@@ -3190,11 +3250,11 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
         return { ok: false };
       }
     },
-    [fetchLiveEmails]
+    [fetchMailbox, fetchLiveEmails]
   );
 
   const closeCompose = useCallback(() => {
-    setComposeState((prev) => ({ ...prev, isOpen: false }));
+    setComposeState((prev) => ({ ...prev, isOpen: false, retrySubmissionId: undefined }));
   }, []);
 
   const updateComposeState = useCallback((updates: Partial<ComposePrefill>) => {
