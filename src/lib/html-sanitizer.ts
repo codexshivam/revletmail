@@ -90,11 +90,9 @@ const GLOBAL_ALLOWED_ATTRS = new Set([
   'border',
   'cellpadding',
   'cellspacing',
-  'class',
   'colspan',
   'dir',
   'height',
-  'id',
   'lang',
   'rowspan',
   'title',
@@ -159,7 +157,7 @@ const READING_STYLE_PROPERTIES = new Set([
 
 export function sanitizeEmailHtml(
   rawHtml: string,
-  options: { resolveBlockedImages?: boolean; preserveReadingStyles?: boolean; blockRemoteImages?: boolean } = {}
+  options: { resolveBlockedImages?: boolean; preserveReadingStyles?: boolean; sandboxedDocument?: boolean; preserveInlineCid?: boolean; blockRemoteImages?: boolean } = {}
 ): string {
   if (!rawHtml) return '';
   if (typeof document === 'undefined') {
@@ -220,6 +218,8 @@ export function sanitizeEmailHtml(
         const name = attr.name.toLowerCase();
         const val = attr.value;
 
+        if (name === 'data-cid' && tag === 'img' && options.preserveInlineCid && /^[a-zA-Z0-9._@+-]{1,256}$/.test(val)) return;
+
         if (name === 'style' && options.preserveReadingStyles) {
           const style = (el as HTMLElement).style;
           const declarations = Array.from(style).flatMap((property) => {
@@ -234,7 +234,7 @@ export function sanitizeEmailHtml(
         }
 
         if (name === 'href' && tag === 'a') {
-          const safe = sanitizeUrl(val, false);
+          const safe = options.sandboxedDocument && val.startsWith('#') ? val : sanitizeUrl(val, false);
           if (safe) {
             el.setAttribute('href', safe);
           } else {
@@ -282,7 +282,7 @@ export function sanitizeEmailHtml(
           return;
         }
 
-        if (!GLOBAL_ALLOWED_ATTRS.has(name)) {
+        if (!GLOBAL_ALLOWED_ATTRS.has(name) && !(options.sandboxedDocument && (name === 'class' || name === 'id'))) {
           el.removeAttribute(attr.name);
         }
       });
