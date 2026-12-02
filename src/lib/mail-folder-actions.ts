@@ -133,7 +133,7 @@ export async function restoreDueSnoozes() {
   const res = await fetchSnoozeQueue();
   if (!res.ok) throw new Error('Could not load due snoozes');
   const data = await res.json();
-  type SnoozeJob = { id: string; accountId: string; emailId: string; until: number };
+  type SnoozeJob = { id: string; claimId: string; accountId: string; emailId: string; until: number };
   const batches = new Map<string, SnoozeJob[]>();
   for (const job of data.jobs as SnoozeJob[]) {
     const group = batches.get(job.accountId) || [];
@@ -141,6 +141,7 @@ export async function restoreDueSnoozes() {
     batches.set(job.accountId, group);
   }
   const restore = async (job: SnoozeJob) => {
+    if (!job.claimId) throw new Error('Snooze job has no claim.');
     let complete = false;
     try {
       const { updated, targeted } = await moveMailMessages({ accountId: job.accountId, ids: [job.emailId], folder: 'inbox', expectedSnooze: job.until });
@@ -148,7 +149,7 @@ export async function restoreDueSnoozes() {
     } catch (error) {
       console.error('[restore snoozed message]', error);
     }
-    const saved = await fetchSnoozeQueue({ method: 'PATCH', body: JSON.stringify({ id: job.id, complete }) });
+    const saved = await fetchSnoozeQueue({ method: 'PATCH', body: JSON.stringify({ id: job.id, claimId: job.claimId, complete }) });
     if (!saved.ok) throw new Error('Could not update snooze queue');
   };
   await Promise.all([...batches.values()].map(async (jobs) => {
