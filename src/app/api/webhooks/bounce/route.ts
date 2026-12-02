@@ -1,12 +1,9 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { AwsSesDnsService } from '@/services/mail-dns-service';
-import { INITIAL_ORGANIZATIONS } from '@/lib/seed-data';
 
 function verifyWebhookSecret(req: NextRequest): boolean {
   const expected = (
     process.env.BOUNCE_WEBHOOK_SECRET ||
-    process.env.REVLET_MAIL_INTERNAL_SECRET ||
     ''
   ).trim();
   if (!expected) return false;
@@ -24,45 +21,36 @@ function verifyWebhookSecret(req: NextRequest): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-/**
- * POST /api/webhooks/ses-sns
- * AWS SNS Bounce & Complaint Webhook Receiver (PRD Section 2.1, 3.1 & Phase 2).
- * Evaluates rolling `ses_bounce_rate` and automatically pauses outbound delivery
- * (`status = 'OUTBOUND_PAUSED'`) if `ses_bounce_rate > 5.0%`.
- */
 export async function POST(req: NextRequest) {
-  if (!verifyWebhookSecret(req)) {
-    return NextResponse.json(
-      { ok: false, error: 'Unauthorized webhook caller.' },
-      { status: 401 },
-    );
-  }
+  if (!verifyWebhookSecret(req)) return NextResponse.json({ ok: false, error: 'Unauthorized webhook caller.' }, { status: 401 });
+  const controlPlane = process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me';
+  const limit = 512 * 1024;
+  if (Number(req.headers.get('content-length')) > limit) return NextResponse.json({ ok: false }, { status: 413 });
+  if (!req.body) return NextResponse.json({ ok: false }, { status: 400 });
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
   try {
-    const payload = await req.json();
-    const orgId = payload.org_id || 'org-apex-01';
-    const simulatedBounceRate =
-      typeof payload.ses_bounce_rate === 'number' ? payload.ses_bounce_rate : 5.42;
-
-    const org =
-      INITIAL_ORGANIZATIONS.find((o) => o.id === orgId) || INITIAL_ORGANIZATIONS[0];
-
-    const evaluation = AwsSesDnsService.evaluateBounceProtection(
-      org,
-      simulatedBounceRate,
-      payload.ses_complaint_rate
-    );
-
-    return NextResponse.json({
-      ok: true,
-      webhookType: payload.notificationType || 'Bounce',
-      organization: evaluation.updatedOrg,
-      autoPaused: evaluation.autoPaused,
-      reason:
-        evaluation.reason ||
-        `Bounce rate (${evaluation.updatedOrg.ses_bounce_rate}%) is within the 5.0% AWS SES safety threshold.`,
-    });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Invalid SNS webhook payload';
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > limit) {
+        await reader.cancel().catch(() => {});
+        return NextResponse.json({ ok: false }, { status: 413 });
+      }
+      chunks.push(chunk.value);
+    }
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Invalid webhook body.' }, { status: 400 });
+  } finally {
+    reader.releaseLock();
   }
+  const body = Buffer.concat(chunks, bytes);
+  const response = await fetch(new URL('/api/mail/v1/sns-bounce', controlPlane), {
+    method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(10_000),
+    headers: { 'Content-Type': req.headers.get('content-type') || 'text/plain' },
+  }).catch(() => null);
+  if (!response) return NextResponse.json({ ok: false, error: 'Bounce processing unavailable.' }, { status: 502 });
+  return new NextResponse(response.body, { status: response.status, headers: { 'Content-Type': 'application/json' } });
 }
