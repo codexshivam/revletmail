@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { useRevletMail } from '@/context/revlet-mail-context';
 import { VisualSieveRule, JmapFolderRole } from '@/types/schema';
 import { Sliders, Plus, Trash2, ArrowRight, X, Filter, ChevronLeft, Edit3, Play } from 'lucide-react';
 
@@ -37,6 +38,8 @@ export function SieveRuleBuilderModal({
   onClose,
   initialCriteria,
 }: SieveRuleBuilderModalProps) {
+  const { currentUser } = useRevletMail();
+  const rulesKey = currentUser ? `revletmail_sieve_rules:${currentUser.orgId}:${currentUser.userId}` : '';
   const { toast } = useToast();
   const [rules, setRules] = useState<VisualSieveRule[]>([]);
   const [isCreating, setIsCreating] = useState(false);
@@ -53,7 +56,7 @@ export function SieveRuleBuilderModal({
 
   const loadRulesFromStorage = () => {
     try {
-      const stored = localStorage.getItem('revletmail_sieve_rules');
+      const stored = localStorage.getItem(rulesKey);
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
@@ -67,21 +70,24 @@ export function SieveRuleBuilderModal({
 
   // Load real rules from server & localStorage on mount and when opened
   useEffect(() => {
-    if (isOpen) {
+    let active = true;
+    if (isOpen && rulesKey) {
+      setRules([]);
       loadRulesFromStorage();
       fetch('/api/mail/settings', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
-          if (data?.ok && Array.isArray(data.sieveRules) && (data.persisted !== false || data.sieveRules.length > 0)) {
+          if (active && data?.ok && Array.isArray(data.sieveRules) && (data.persisted !== false || data.sieveRules.length > 0)) {
             setRules(data.sieveRules);
             try {
-              localStorage.setItem('revletmail_sieve_rules', JSON.stringify(data.sieveRules));
+              localStorage.setItem(rulesKey, JSON.stringify(data.sieveRules));
             } catch {}
           }
         })
         .catch(() => {});
     }
-  }, [isOpen]);
+    return () => { active = false; };
+  }, [isOpen, rulesKey]);
 
   // When opened with initialCriteria (e.g. from search filter "Create filter" button)
   useEffect(() => {
@@ -97,7 +103,7 @@ export function SieveRuleBuilderModal({
   const saveRules = async (newRules: VisualSieveRule[], triggerApply = false) => {
     setRules(newRules);
     try {
-      localStorage.setItem('revletmail_sieve_rules', JSON.stringify(newRules));
+      localStorage.setItem(rulesKey, JSON.stringify(newRules));
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('revlet_settings_updated'));
         if (triggerApply) {
