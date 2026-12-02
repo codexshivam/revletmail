@@ -39,9 +39,9 @@ export async function GET(req: NextRequest) {
   }
 
   if (format === 'cef') {
-    const escapeCef = (value: string) => value.replace(/\\/g, '\\\\').replace(/[\r\n]/g, ' ');
-    const header = (value: string) => escapeCef(value).replace(/\|/g, '\\|');
-    const extension = (value: string) => escapeCef(value).replace(/=/g, '\\=');
+    const escapeCef = (value: unknown) => String(value ?? '').replace(/\\/g, '\\\\').replace(/[\r\n]/g, ' ');
+    const header = (value: unknown) => escapeCef(value).replace(/\|/g, '\\|');
+    const extension = (value: unknown) => escapeCef(value).replace(/=/g, '\\=');
     const cef = events
       .map(
         (e) =>
