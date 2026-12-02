@@ -143,7 +143,9 @@ export function FloatingComposeModal() {
     Array<{ id: string; name: string; size: number; status: 'uploading' | 'failed'; error?: string; rawFile: File; percent?: number; reduce?: boolean }>
   >([]);
   const [recipientErrors, setRecipientErrors] = useState<{ to?: string; cc?: string; bcc?: string }>({});
-  const submissionIdRef = useRef<string | null>(null);
+  const scheduledSubmissionIdRef = useRef<string | null>(null);
+  const composeOpenRef = useRef(composeState.isOpen);
+  composeOpenRef.current = composeState.isOpen;
   const [showDirectorySuggestions, setShowDirectorySuggestions] = useState<'to' | 'cc' | 'bcc' | null>(null);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
   const [isSending, setIsSending] = useState(false);
@@ -164,14 +166,17 @@ export function FloatingComposeModal() {
     const justOpened = composeState.isOpen && !prevIsOpenRef.current;
     prevIsOpenRef.current = composeState.isOpen;
     if (!composeState.isOpen) return;
+    scheduledSubmissionIdRef.current = null;
     // Hydrate quotedText & attachments only when opening a compose session or switching
     // reply target — NEVER wipe live attachments when autosave updates composeState.draftId!
-    if (justOpened || composeState.replyToMessageId) {
+    if (justOpened || composeState.composeId) {
       setQuotedText(composeState.quotedText || '');
       setShowQuotedText(false);
       setAttachments(composeState.attachments ? [...composeState.attachments] : []);
     }
-  }, [composeState.isOpen, composeState.replyToMessageId, composeState.quotedText, composeState.attachments]);
+  // A compose ID changes only when opening a different composition.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [composeState.isOpen, composeState.composeId]);
 
   const snippetAccountKey = (currentUser?.userId || currentUser?.email || '').trim().toLowerCase();
   const snippetStorageKey = snippetAccountKey ? `revlet_user_snippets:${snippetAccountKey}` : null;
@@ -323,13 +328,13 @@ export function FloatingComposeModal() {
     }
     // A save can replace the backing draft ID while the user is typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [composeState.isOpen, composeState.replyToMessageId]);
+  }, [composeState.isOpen, composeState.composeId, composeState.replyToMessageId]);
 
   useEffect(() => {
     const editor = editorRef.current;
     if (!composeState.isOpen || isMinimized || !editor) return;
     if (composeState.bodyHtml?.trim()) {
-      editor.innerHTML = sanitizeEmailHtml(composeState.bodyHtml, { preserveReadingStyles: true });
+      editor.innerHTML = sanitizeEmailHtml(composeState.bodyHtml, { preserveReadingStyles: true, preserveInlineCid: true });
     } else {
       editor.innerText = composeState.bodyText;
     }
@@ -715,7 +720,7 @@ export function FloatingComposeModal() {
       editorRef.current.innerHTML = '';
     }
     lastSavedSigRef.current = '';
-    submissionIdRef.current = null;
+    scheduledSubmissionIdRef.current = null;
     setRecipientInput('');
     setCcInput('');
     setBccInput('');
@@ -776,7 +781,7 @@ export function FloatingComposeModal() {
         : snippetHtml;
       editorRef.current.innerHTML = combinedHtml;
       updateComposeState({
-        bodyHtml: sanitizeEmailHtml(editorRef.current.innerHTML, { preserveReadingStyles: true }),
+        bodyHtml: sanitizeEmailHtml(editorRef.current.innerHTML, { preserveReadingStyles: true, preserveInlineCid: true }),
         bodyText: editorRef.current.innerText || '',
       });
     } else {
@@ -865,7 +870,7 @@ export function FloatingComposeModal() {
     if (!el) return;
     el.focus();
     document.execCommand(command, false, value);
-    const html = sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true });
+    const html = sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true, preserveInlineCid: true });
     updateComposeState({
       bodyHtml: html,
       bodyText: el.innerText || '',
@@ -902,7 +907,7 @@ export function FloatingComposeModal() {
       }
       document.execCommand('createLink', false, url);
       updateComposeState({
-        bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
+        bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true, preserveInlineCid: true }),
         bodyText: el.innerText || '',
       });
     }
@@ -942,7 +947,7 @@ export function FloatingComposeModal() {
             `<img src="${previewUrl}" data-cid="${att.cid}" alt="${att.name.replace(/"/g, '&quot;')}" style="max-width:100%;height:auto;border-radius:6px;margin:6px 0;" />`
           );
           updateComposeState({
-            bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
+            bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true, preserveInlineCid: true }),
             bodyText: el.innerText || '',
           });
         }
@@ -1052,8 +1057,8 @@ export function FloatingComposeModal() {
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'schedule', label: presetLabel, date: scheduleDate }, confirmed)) return;
 
-    if (!submissionIdRef.current) {
-      submissionIdRef.current = crypto.randomUUID();
+    if (!scheduledSubmissionIdRef.current) {
+      scheduledSubmissionIdRef.current = crypto.randomUUID();
     }
     const timeZone =
       typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC';
@@ -1096,7 +1101,7 @@ export function FloatingComposeModal() {
           })),
           sendAt: scheduleDate.toISOString(),
           timeZone,
-          submissionId: submissionIdRef.current,
+          submissionId: scheduledSubmissionIdRef.current,
           draftId: latestDraftRef.current.draftId,
         }),
       });
@@ -1117,7 +1122,7 @@ export function FloatingComposeModal() {
       });
       window.dispatchEvent(new Event('revlet-scheduled-changed'));
 
-      submissionIdRef.current = null;
+      scheduledSubmissionIdRef.current = null;
       setRecipientInput('');
       setCcInput('');
       setBccInput('');
@@ -1164,10 +1169,7 @@ export function FloatingComposeModal() {
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'send' }, confirmed)) return;
 
-    if (!submissionIdRef.current) {
-      submissionIdRef.current = crypto.randomUUID();
-    }
-    const stableSubmissionId = submissionIdRef.current;
+    const stableSubmissionId = composeState.retrySubmissionId || crypto.randomUUID();
 
     isSubmittingRef.current = true;
     if (debounceTimerRef.current) {
@@ -1188,24 +1190,28 @@ export function FloatingComposeModal() {
     const stashedSubject = composeState.subject.trim() || '(No Subject)';
     const stashedBodyHtml = sanitizeEmailHtml(
       editorRef.current?.innerHTML ?? composeState.bodyHtml ?? '',
-      { preserveReadingStyles: true },
+      { preserveReadingStyles: true, preserveInlineCid: true },
     );
     const stashedBody = (
       editorRef.current?.innerText ?? composeState.bodyText ?? ''
     ).replace(/\u00A0/g, ' ');
     const stashedQuotedText = quotedText.trim();
-    const stashedDraftId = composeState.draftId || latestDraftRef.current.draftId;
+    let stashedDraftId = composeState.draftId || latestDraftRef.current.draftId;
     const stashedInReplyTo = composeState.replyInReplyTo || [];
     const stashedReferences = composeState.replyReferences || [];
     const stashedThreadId = composeState.replyThreadId || null;
     const stashedAttachments = [...attachments];
     const stashedAutoMatchedAlias = composeState.autoMatchedAlias || null;
 
-    const restoreStashedCompose = () => {
+    const restoreStashedCompose = (retrySubmissionId?: string) => {
+      if (composeOpenRef.current) return false;
+      composeOpenRef.current = true;
       draftSaveAbortedRef.current = false;
       updateComposeState({
         isOpen: true,
-        draftId: latestDraftRef.current.draftId || stashedDraftId,
+        composeId: composeState.composeId,
+        retrySubmissionId,
+        draftId: stashedDraftId,
         fromIdentityId: stashedIdentity.id,
         to: finalTo,
         cc: finalCc,
@@ -1221,9 +1227,11 @@ export function FloatingComposeModal() {
         autoMatchedAlias: stashedAutoMatchedAlias,
       });
       setAttachments(stashedAttachments);
+      return true;
     };
 
     // Close compose immediately to provide seamless Gmail-style instant UX
+    composeOpenRef.current = false;
     closeCompose();
     setRecipientInput('');
     setCcInput('');
@@ -1231,7 +1239,10 @@ export function FloatingComposeModal() {
     setAttachments([]);
     isSubmittingRef.current = false;
 
+    let dispatchInProgress = false;
     const dispatchMessage = async () => {
+      if (dispatchInProgress) return;
+      dispatchInProgress = true;
       setIsSending(true);
       try {
         // Wait for any in-flight auto-save to finish so we destroy the final Stalwart draft ID
@@ -1263,14 +1274,15 @@ export function FloatingComposeModal() {
         });
 
         if (!result.ok) {
-          restoreStashedCompose();
+          stashedDraftId = finalDraftId ?? null;
+          const restored = restoreStashedCompose(stableSubmissionId);
           toast({
             title: 'Message could not be sent',
-            description: result.smtpMessage?.includes('awaiting confirmation') ? 'Check Sent before trying again.' : 'Your message is still open.',
+            description: restored ? 'Your message is open. Send again to check or retry delivery.' : 'Your current draft is still open.',
+            action: restored ? undefined : <Button onClick={() => void dispatchMessage()}>Retry earlier send</Button>,
             variant: 'destructive',
           });
         } else {
-          submissionIdRef.current = null;
           // If JMAP created a new draft ID mid-flight while an older draft ID was also known, ensure both are gone
           if (stashedDraftId && resolvedInFlightDraftId && stashedDraftId !== resolvedInFlightDraftId) {
             void discardDraft(stashedDraftId).catch(() => {});
@@ -1295,24 +1307,17 @@ export function FloatingComposeModal() {
           }
         }
       } catch {
-        restoreStashedCompose();
-        toast({ title: 'Could not confirm send', description: 'Check Sent before trying again.', variant: 'destructive' });
+        const restored = restoreStashedCompose(stableSubmissionId);
+        toast({ title: 'Could not confirm send', description: 'Check Sent before trying again.', variant: 'destructive',
+          action: restored ? undefined : <Button onClick={() => void dispatchMessage()}>Retry earlier send</Button> });
       } finally {
+        dispatchInProgress = false;
         setIsSending(false);
       }
     };
 
     // User-configured cancellable Undo Send queue window (default 5s)
-    const rawUndo = typeof window !== 'undefined'
-      ? localStorage.getItem('revlet_setting_undosend')
-      : null;
-    const parsedUndo = rawUndo !== null ? parseInt(rawUndo, 10) : NaN;
-    const undoSeconds =
-      typeof userSettings?.undoSendSeconds === 'number' && userSettings.undoSendSeconds >= 0
-        ? userSettings.undoSendSeconds
-        : Number.isFinite(parsedUndo) && parsedUndo >= 0
-        ? parsedUndo
-        : 5;
+    const undoSeconds = userSettings?.undoSendSeconds ?? 5;
     const undoDelayMs = undoSeconds * 1000;
 
     if (undoDelayMs === 0) {
@@ -1967,7 +1972,7 @@ export function FloatingComposeModal() {
               onInput={(e) => {
                 const el = e.currentTarget;
                 updateComposeState({
-                  bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
+                  bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true, preserveInlineCid: true }),
                   bodyText: el.innerText || '',
                 });
                 syncActiveFormats();
@@ -1976,11 +1981,11 @@ export function FloatingComposeModal() {
                 const htmlPaste = e.clipboardData?.getData('text/html');
                 if (htmlPaste) {
                   e.preventDefault();
-                  const cleanHtml = sanitizeEmailHtml(htmlPaste, { preserveReadingStyles: true });
+                  const cleanHtml = sanitizeEmailHtml(htmlPaste, { preserveReadingStyles: true, preserveInlineCid: true });
                   document.execCommand('insertHTML', false, cleanHtml);
                   const el = e.currentTarget;
                   updateComposeState({
-                    bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true }),
+                    bodyHtml: sanitizeEmailHtml(el.innerHTML, { preserveReadingStyles: true, preserveInlineCid: true }),
                     bodyText: el.innerText || '',
                   });
                 } else {
@@ -2060,7 +2065,19 @@ export function FloatingComposeModal() {
                           const nextAttachments = attachments.filter((x) => x.blobId !== att.blobId);
                           latestDraftRef.current.attachments = nextAttachments;
                           setAttachments(nextAttachments);
-                          updateComposeState({ attachments: nextAttachments });
+                          const editor = editorRef.current;
+                          if (att.cid && editor) {
+                            for (const image of editor.querySelectorAll('img[data-cid]')) {
+                              if (image.getAttribute('data-cid') === att.cid) image.remove();
+                            }
+                          }
+                          updateComposeState({
+                            attachments: nextAttachments,
+                            ...(editor ? {
+                              bodyHtml: sanitizeEmailHtml(editor.innerHTML, { preserveReadingStyles: true, preserveInlineCid: true }),
+                              bodyText: editor.innerText || '',
+                            } : {}),
+                          });
                         }}
                         className="text-zinc-400 hover:text-red-600"
                       >
@@ -2123,7 +2140,10 @@ export function FloatingComposeModal() {
                   ref={inlineImageInputRef}
                   accept="image/png,image/jpeg,image/gif,image/webp"
                   className="hidden"
-                  onChange={(e) => handleInsertInlineImage(e.target.files)}
+                  onChange={(e) => {
+                    void handleInsertInlineImage(e.currentTarget.files);
+                    e.currentTarget.value = '';
+                  }}
                 />
 
           {/* Docked Gmail-Style Formatting Toolbar & Inline Link Popover */}
