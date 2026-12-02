@@ -8,6 +8,8 @@ export interface MailSettings {
   conversationView: boolean;
   newestOnTop: boolean;
   desktopNotifications: boolean;
+  readingPaneLayout?: 'right' | 'bottom' | 'off';
+  theme?: 'light' | 'dark';
   blockedSenders: string[];
   trustedSenders: string[];
 }
