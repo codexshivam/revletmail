@@ -1,5 +1,6 @@
 "use client";
 
+import { useSecurityRequest } from './use-security-request';
 import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -65,6 +66,7 @@ export function GmailSettingsModal({
   onOpenRules,
   initialTab,
 }: GmailSettingsModalProps) {
+  const security = useSecurityRequest();
   const {
     currentUser,
     sortedJmapIdentities,
@@ -102,7 +104,6 @@ export function GmailSettingsModal({
   const [mfaBackupRemaining, setMfaBackupRemaining] = useState(0);
   const [mfaBackupCodes, setMfaBackupCodes] = useState<string[] | null>(null);
   const [mfaTotpDisableMode, setMfaTotpDisableMode] = useState(false);
-  const [mfaTotpDisableCode, setMfaTotpDisableCode] = useState('');
   const [isStepUpOpen, setIsStepUpOpen] = useState(false);
   const [isExportingSiem, setIsExportingSiem] = useState(false);
 
@@ -401,7 +402,8 @@ export function GmailSettingsModal({
 
   // Sync identities selection when modal opens or identities load
   useEffect(() => {
-    if (!isOpen || sortedJmapIdentities.length === 0) return;
+    if (!isOpen) { setIdentityDrafts({}); setSelectedIdentityId(''); return; }
+    if (!sortedJmapIdentities.length || sortedJmapIdentities.some(i => i.id === selectedIdentityId)) return;
     const active =
       sortedJmapIdentities.find((i) => i.id === selectedIdentityId) ||
       sortedJmapIdentities[0];
@@ -418,7 +420,7 @@ export function GmailSettingsModal({
     setSignatureName(savedName);
     setSignatureHtml(savedSig);
     setIdentityDrafts({});
-  }, [isOpen, sortedJmapIdentities]);
+  }, [isOpen, selectedIdentityId, sortedJmapIdentities]);
 
   // Load persisted user preferences from userSettings & localStorage when modal opens
   useEffect(() => {
@@ -438,35 +440,6 @@ export function GmailSettingsModal({
       setNewestOnTop(userSettings.newestOnTop ?? false);
       setDesktopNotifications(userSettings.desktopNotifications ?? false);
       setBlockedSenders(userSettings.blockedSenders || []);
-    }
-    try {
-      const savedPageSize = localStorage.getItem('revlet_setting_pagesize');
-      if (savedPageSize && !userSettings) setPageSize(normalizeMailPageSize(Number(savedPageSize)));
-
-      const savedUndo = localStorage.getItem('revlet_setting_undosend');
-      if (savedUndo && !userSettings) setUndoSendSeconds(savedUndo);
-
-      const savedReply = localStorage.getItem('revlet_setting_default_reply');
-      if ((savedReply === 'reply' || savedReply === 'reply_all') && !userSettings) {
-        setDefaultReplyBehavior(savedReply);
-      }
-
-      const savedShortcuts = localStorage.getItem('revlet_setting_shortcuts');
-      if (savedShortcuts !== null && !userSettings) {
-        setKeyboardShortcuts(savedShortcuts === 'true');
-      }
-
-      const savedBlocked = localStorage.getItem('revlet_blocked_senders');
-      if (savedBlocked && (!userSettings || userSettings.blockedSenders.length === 0)) {
-        try {
-          const parsed = JSON.parse(savedBlocked);
-          if (Array.isArray(parsed)) setBlockedSenders(parsed);
-        } catch {
-          // ignore
-        }
-      }
-    } catch {
-      // ignore
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -510,12 +483,8 @@ export function GmailSettingsModal({
     setIsSaving(true);
     try {
       // 1. Save general preferences to localStorage and server
-      localStorage.setItem('revlet_setting_undosend', undoSendSeconds);
-      localStorage.setItem('revlet_setting_default_reply', defaultReplyBehavior);
-      localStorage.setItem('revlet_setting_shortcuts', String(keyboardShortcuts));
-      localStorage.setItem('revlet_blocked_senders', JSON.stringify(blockedSenders));
 
-      await updateUserSettings(
+      const saved = await updateUserSettings(
         {
           pageSize,
           undoSendSeconds: Number.isFinite(Number(undoSendSeconds)) ? Number(undoSendSeconds) : 5,
@@ -529,7 +498,9 @@ export function GmailSettingsModal({
         true
       );
 
-      // 2. Save only modified identity signatures/display names in parallel
+      if (!saved) return;
+
+      // 2. Save only modified identity signatures and display names
       const allDrafts = {
         ...identityDrafts,
         ...(selectedIdentityId
@@ -537,7 +508,7 @@ export function GmailSettingsModal({
           : {}),
       };
 
-      const identityUpdates: Array<void | Promise<void>> = [];
+
       for (const [idKey, draft] of Object.entries(allDrafts)) {
         const found = sortedJmapIdentities.find((i) => i.id === idKey);
         if (!found) continue;
@@ -561,23 +532,18 @@ export function GmailSettingsModal({
 
         if (nextName === prevName && nextSig === prevSig) continue;
 
+        await updateIdentityProfile({
+          identityId: found.id,
+          email: found.email,
+          isPrimary: found.isPrimary ?? false,
+          aliasId: found.aliasId,
+          displayName: nextName,
+          signatureHtml: nextSig,
+        });
         if (typeof window !== 'undefined') {
           localStorage.setItem(`revlet_signature_${emailLower}`, draft.signatureHtml);
           localStorage.setItem(`revlet_display_name_${emailLower}`, draft.displayName);
         }
-        identityUpdates.push(
-          updateIdentityProfile({
-            identityId: found.id,
-            email: found.email,
-            isPrimary: found.isPrimary ?? false,
-            aliasId: found.aliasId,
-            displayName: nextName,
-            signatureHtml: nextSig,
-          })
-        );
-      }
-      if (identityUpdates.length > 0) {
-        await Promise.all(identityUpdates);
       }
 
       // Notify the app so thread list pagination, shortcuts, and senders update instantly
@@ -633,7 +599,7 @@ export function GmailSettingsModal({
 
     setIsUpdatingPassword(true);
     try {
-      const res = await fetch('/api/auth/password', {
+      const res = await security.request('/api/auth/password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ currentPassword, newPassword }),
@@ -660,7 +626,7 @@ export function GmailSettingsModal({
     }
   };
 
-  const handleAddBlockedSender = (e: React.FormEvent) => {
+  const handleAddBlockedSender = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newBlockedSender.trim().toLowerCase();
     if (!clean || !clean.includes('@')) {
@@ -673,9 +639,8 @@ export function GmailSettingsModal({
     }
     if (!blockedSenders.includes(clean)) {
       const updated = [...blockedSenders, clean];
+      if (!await updateUserSettings({ blockedSenders: updated })) return;
       setBlockedSenders(updated);
-      localStorage.setItem('revlet_blocked_senders', JSON.stringify(updated));
-      void updateUserSettings({ blockedSenders: updated });
       setNewBlockedSender('');
       toast({ title: `Blocked ${clean}` });
     } else {
@@ -684,11 +649,10 @@ export function GmailSettingsModal({
     }
   };
 
-  const handleUnblock = (email: string) => {
+  const handleUnblock = async (email: string) => {
     const updated = blockedSenders.filter((s) => s !== email);
+    if (!await updateUserSettings({ blockedSenders: updated })) return;
     setBlockedSenders(updated);
-    localStorage.setItem('revlet_blocked_senders', JSON.stringify(updated));
-    void updateUserSettings({ blockedSenders: updated });
     toast({ title: `Unblocked ${email}` });
   };
 
@@ -707,7 +671,7 @@ export function GmailSettingsModal({
     {
       id: 'accounts',
       label: 'Addresses and signatures',
-      description: 'Sending addresses and automatic replies',
+      description: 'Sending addresses and signatures',
       icon: User,
     },
     {
@@ -937,7 +901,6 @@ export function GmailSettingsModal({
                         onChange={() => {
                           setKeyboardShortcuts(true);
                           try {
-                            localStorage.setItem('revlet_setting_shortcuts', 'true');
                           } catch {}
                           void updateUserSettings({ keyboardShortcuts: true });
                         }}
@@ -953,7 +916,6 @@ export function GmailSettingsModal({
                         onChange={() => {
                           setKeyboardShortcuts(false);
                           try {
-                            localStorage.setItem('revlet_setting_shortcuts', 'false');
                           } catch {}
                           void updateUserSettings({ keyboardShortcuts: false });
                         }}
@@ -1261,6 +1223,10 @@ export function GmailSettingsModal({
                       ref={snippetEditorRef}
                       contentEditable
                       suppressContentEditableWarning
+                      onPaste={(event) => {
+                        event.preventDefault();
+                        document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+                      }}
                       onInput={syncSnippetEditor}
                       onBlur={syncSnippetEditor}
                       data-placeholder="Hi {{first_name}}, thank you for reaching out..."
@@ -1458,22 +1424,6 @@ export function GmailSettingsModal({
                   </div>
                 </div>
 
-                <div className="pt-2">
-                  <Button
-                    type="submit"
-                    disabled={isUpdatingPassword}
-                    className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium gap-1.5 shadow-2xs"
-                  >
-                    {isUpdatingPassword ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Updating Password...</span>
-                      </>
-                    ) : (
-                      'Update Password'
-                    )}
-                  </Button>
-                </div>
               </form>
             </div>
           )}
@@ -1638,7 +1588,6 @@ export function GmailSettingsModal({
                       size="sm"
                       variant="outline"
                       onClick={() => {
-                        setMfaTotpDisableCode('');
                         setMfaTotpDisableMode(true);
                       }}
                       className="h-7 px-2.5 text-[11px] text-rose-600 border-rose-200 hover:bg-rose-50"
@@ -1649,27 +1598,19 @@ export function GmailSettingsModal({
                 )}
                 {mfaTotpEnabled && mfaTotpDisableMode && (
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                    <Input
-                      value={mfaTotpDisableCode}
-                      onChange={(e) => setMfaTotpDisableCode(e.target.value)}
-                      placeholder="Enter 6-digit code to confirm"
-                      maxLength={6}
-                      className="h-8 w-48 font-mono text-xs"
-                    />
                     <Button
                       type="button"
                       size="sm"
                       variant="destructive"
                       onClick={async () => {
-                        const res = await fetch('/api/auth/mfa', {
+                        const res = await security.request('/api/auth/mfa', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ action: 'totp_disable', code: mfaTotpDisableCode }),
+                          body: JSON.stringify({ action: 'totp_disable' }),
                         });
                         const d = await res.json();
                         if (d.ok) {
                           setMfaTotpDisableMode(false);
-                          setMfaTotpDisableCode('');
                           toast({ title: 'Authenticator App disabled' });
                           loadMfa();
                         } else {
@@ -1686,7 +1627,6 @@ export function GmailSettingsModal({
                       variant="ghost"
                       onClick={() => {
                         setMfaTotpDisableMode(false);
-                        setMfaTotpDisableCode('');
                       }}
                       className="h-8 text-xs"
                     >
@@ -1700,7 +1640,7 @@ export function GmailSettingsModal({
                     size="sm"
                     variant="outline"
                     onClick={async () => {
-                      const res = await fetch('/api/auth/mfa', {
+                      const res = await security.request('/api/auth/mfa', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ action: 'totp_setup' }),
@@ -1745,7 +1685,7 @@ export function GmailSettingsModal({
                         type="button"
                         size="sm"
                         onClick={async () => {
-                          const res = await fetch('/api/auth/mfa', {
+                          const res = await security.request('/api/auth/mfa', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ action: 'totp_enable', code: mfaTotpCode }),
@@ -1798,7 +1738,7 @@ export function GmailSettingsModal({
                           size="sm"
                           variant="ghost"
                           onClick={async () => {
-                            const res = await fetch('/api/auth/mfa', {
+                            const res = await security.request('/api/auth/mfa', {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ action: 'passkey_remove', credentialId: pk.id }),
@@ -1863,7 +1803,7 @@ export function GmailSettingsModal({
                             return;
                           }
                           try {
-                            const optRes = await fetch('/api/auth/mfa', {
+                            const optRes = await security.request('/api/auth/mfa', {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({ action: 'passkey_register_options' }),
@@ -1887,28 +1827,22 @@ export function GmailSettingsModal({
                                 challenge: toBuf(opt.challenge),
                                 rp: opt.rp,
                                 user: { id: toBuf(opt.user.id), name: opt.user.name, displayName: opt.user.displayName },
+                                authenticatorSelection: { userVerification: 'required' },
+                                excludeCredentials: (opt.excludeCredentials || []).map(({ id }: { id: string }) => ({ id: toBuf(id), type: 'public-key' as const })),
                                 pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
                                 timeout: 60000,
                               },
                             })) as PublicKeyCredential | null;
                             if (!cred) return;
                             const resp = cred.response as AuthenticatorAttestationResponse;
-                            const rawPubKey = typeof resp.getPublicKey === 'function' ? resp.getPublicKey() : null;
-                            const pubKeyAlg = typeof resp.getPublicKeyAlgorithm === 'function' ? resp.getPublicKeyAlgorithm() : -7;
-                            const rawAuthData = typeof resp.getAuthenticatorData === 'function' ? resp.getAuthenticatorData() : null;
-                            if (!rawPubKey) {
-                              throw new Error('Could not create a passkey on this device.');
-                            }
-                            const ver = await fetch('/api/auth/mfa', {
+                            const ver = await security.request('/api/auth/mfa', {
                               method: 'POST',
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify({
                                 action: 'passkey_register_verify',
                                 credentialId: toB64u(cred.rawId),
+                                attestationObject: toB64u(resp.attestationObject),
                                 clientDataJSON: toB64u(resp.clientDataJSON),
-                                publicKey: toB64u(rawPubKey),
-                                publicKeyAlgorithm: pubKeyAlg,
-                                authenticatorData: rawAuthData ? toB64u(rawAuthData) : undefined,
                                 label: mfaPasskeyLabel.trim() || 'Passkey',
                               }),
                             });
@@ -1947,7 +1881,7 @@ export function GmailSettingsModal({
                         size="sm"
                         variant="ghost"
                         onClick={async () => {
-                          const res = await fetch('/api/auth/mfa', {
+                          const res = await security.request('/api/auth/mfa', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ action: 'secondary_email_remove' }),
@@ -1983,7 +1917,7 @@ export function GmailSettingsModal({
                     size="sm"
                     variant="outline"
                     onClick={async () => {
-                      const res = await fetch('/api/auth/mfa', {
+                      const res = await security.request('/api/auth/mfa', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ action: 'secondary_email_send', secondaryEmail: mfaSecondaryEmail }),
@@ -2013,7 +1947,7 @@ export function GmailSettingsModal({
                       type="button"
                       size="sm"
                       onClick={async () => {
-                        const res = await fetch('/api/auth/mfa', {
+                        const res = await security.request('/api/auth/mfa', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
                           body: JSON.stringify({ action: 'secondary_email_verify', code: mfaEmailCode }),
@@ -2056,7 +1990,7 @@ export function GmailSettingsModal({
                     variant="outline"
                     disabled={!mfaTotpEnabled && mfaPasskeys.length === 0 && !mfaSecondaryVerified}
                     onClick={async () => {
-                      const res = await fetch('/api/auth/mfa', {
+                      const res = await security.request('/api/auth/mfa', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ action: 'backup_codes_generate' }),
@@ -2152,6 +2086,7 @@ export function GmailSettingsModal({
           </div>
         </div>
 
+        {security.dialog}
         <StepUpMfaModal
           isOpen={isStepUpOpen}
           onClose={() => setIsStepUpOpen(false)}
