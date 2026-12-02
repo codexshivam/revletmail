@@ -20,6 +20,7 @@ const SAFE_INLINE_IMAGE_TYPES = new Set([
   'image/jpg',
   'image/gif',
   'image/webp',
+  'application/pdf',
 ]);
 
 function safeFilename(name: string): string {
@@ -31,6 +32,7 @@ function inlineImageType(bytes: Uint8Array): string | undefined {
   if (bytes[0] === 137 && ascii(1, 8) === 'PNG\r\n\x1a\n') return 'image/png';
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
   if (['GIF87a', 'GIF89a'].includes(ascii(0, 6))) return 'image/gif';
+  if (/^%PDF-[12]\.\d/.test(ascii(0, 8))) return 'application/pdf';
   if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
 }
 
@@ -225,6 +227,9 @@ export async function GET(req: NextRequest) {
         'Content-Type': allowInline ? preview.type! : 'application/octet-stream',
         'Content-Disposition': `${allowInline ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`,
         'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': allowInline && preview.type === 'application/pdf'
+          ? "default-src 'none'; frame-ancestors 'self'"
+          : "default-src 'none'; sandbox",
         'Cache-Control': 'private, no-store',
       },
     });
