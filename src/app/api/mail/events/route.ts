@@ -1,3 +1,4 @@
+import { mailSecurityState } from '@/lib/mail-security-state';
 import { NextRequest } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
 import {
@@ -31,11 +32,25 @@ export async function GET(req: NextRequest) {
 
   const encoder = new TextEncoder();
 
+  let cancelStream = () => {};
   const stream = new ReadableStream({
-    async start(controller) {
+    start(controller) {
       let closed = false;
       let lastStateKey = '';
       let lastEmailState = '';
+      let polling = false;
+      let nextSessionCheck = 0;
+      let interval: ReturnType<typeof setInterval> | undefined;
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(interval);
+        clearInterval(heartbeat);
+        req.signal.removeEventListener('abort', close);
+        try { controller.close(); } catch {}
+      };
+      cancelStream = close;
 
       const sendEvent = (event: string, data: unknown) => {
         if (closed) return;
@@ -44,12 +59,19 @@ export async function GET(req: NextRequest) {
             encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
           );
         } catch {
-          closed = true;
+          close();
         }
       };
 
       const pollState = async () => {
-        if (closed) return;
+        if (closed || polling) return;
+        if (Date.now() >= session.exp) return close();
+        polling = true;
+        if (Date.now() >= nextSessionCheck) {
+          const live = await mailSecurityState({ action: 'check', orgId: session.orgId, userId: session.userId, jti: session.jti, iat: session.iat }).catch(() => null);
+          if (!live?.active || (live.enforceMfa && !session.factorVerified)) return close();
+          nextSessionCheck = Date.now() + 15_000;
+        }
         try {
           const data = await callStalwartJmap([
             ['Email/get', { accountId, ids: [], properties: ['id'] }, 'es'],
@@ -75,44 +97,39 @@ export async function GET(req: NextRequest) {
           if (emailState) lastEmailState = emailState;
         } catch {
           // Keep SSE alive on transient Stalwart hiccups
+        } finally {
+          polling = false;
         }
       };
 
       sendEvent('connected', { ok: true, accountId });
-      await pollState();
+      void pollState();
 
       // Gentle 8s state check (single shared tab connection via BroadcastChannel/leader lock on client)
-      const interval = setInterval(() => {
+      interval = setInterval(() => {
         void pollState();
       }, 8000);
 
-      const heartbeat = setInterval(() => {
+      heartbeat = setInterval(() => {
         if (!closed) {
           try {
             controller.enqueue(encoder.encode(': ping\n\n'));
           } catch {
-            closed = true;
+            close();
           }
         }
       }, 25000);
 
-      req.signal.addEventListener('abort', () => {
-        closed = true;
-        clearInterval(interval);
-        clearInterval(heartbeat);
-        try {
-          controller.close();
-        } catch {
-          // already closed
-        }
-      });
+      req.signal.addEventListener('abort', close, { once: true });
+      if (req.signal.aborted) close();
     },
+    cancel() { cancelStream(); },
   });
 
   return new Response(stream, {
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
+      'Cache-Control': 'private, no-store, no-transform',
       Connection: 'keep-alive',
     },
   });
