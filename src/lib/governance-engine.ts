@@ -138,6 +138,7 @@ export async function getPersistedSiemEvents(orgId: string): Promise<SiemAuditEv
     const res = await fetch(`${controlPlaneUrl}/api/mail/v1/governance?${qs.toString()}`, {
       headers: { Authorization: `Bearer ${internalSecret}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error('Audit storage unavailable.');
     const data = await res.json();
@@ -196,7 +197,7 @@ async function reportQuarantinedMessage(params: {
 async function matchesDlpRule(
   rule: GovernancePolicyBundle['dlpRules'][number],
   combinedText: string
-): Promise<boolean> {
+): Promise<boolean | null> {
   if (rule.patternType === 'ssn') {
     return /\b\d{3}-\d{2}-\d{4}\b/.test(combinedText);
   }
@@ -210,22 +211,22 @@ async function matchesDlpRule(
     return combinedText.toLowerCase().includes(rule.patternValue.toLowerCase());
   }
   if (rule.patternType === 'regex' && rule.patternValue) {
-    return new Promise<boolean>(resolve => {
+    return new Promise<boolean | null>(resolve => {
       const worker = new Worker(
         `const { parentPort, workerData } = require('node:worker_threads');
          try { parentPort.postMessage(new RegExp(workerData.pattern, 'i').test(workerData.text)); }
-         catch { parentPort.postMessage(true); }`,
+         catch { parentPort.postMessage(null); }`,
         { eval: true, workerData: { pattern: rule.patternValue, text: combinedText }, resourceLimits: { maxOldGenerationSizeMb: 32 } }
       );
-      const timer = setTimeout(() => finish(true), 250);
-      function finish(matched: boolean) {
+      const timer = setTimeout(() => finish(null), 1500);
+      function finish(matched: boolean | null) {
         clearTimeout(timer);
         void worker.terminate();
         resolve(matched);
       }
       worker.once('message', finish);
-      worker.once('error', () => finish(true));
-      worker.once('exit', () => finish(true));
+      worker.once('error', () => finish(null));
+      worker.once('exit', () => finish(null));
     });
   }
   return false;
@@ -359,7 +360,9 @@ export async function evaluateOutboundGovernance(input: {
   // 2. DLP Inspection
   for (const dlp of policy.dlpRules) {
     if (!dlp.enabled) continue;
-    if (await matchesDlpRule(dlp, combined)) {
+    const matched = await matchesDlpRule(dlp, combined).catch(() => null);
+    if (matched === null) return { ...quarantineUnavailable, blockReason: 'DLP verification unavailable. Try again.' };
+    if (matched) {
       if (dlp.action === 'block' || dlp.action === 'quarantine') {
         const stored = await reportQuarantinedMessage({
           orgId: input.orgId,
