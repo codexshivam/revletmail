@@ -100,38 +100,27 @@ export function SieveRuleBuilderModal({
     }
   }, [isOpen, initialCriteria]);
 
+  const savingRef = React.useRef(false);
   const saveRules = async (newRules: VisualSieveRule[], triggerApply = false) => {
-    setRules(newRules);
-    try {
-      localStorage.setItem(rulesKey, JSON.stringify(newRules));
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new Event('revlet_settings_updated'));
-        if (triggerApply) {
-          window.dispatchEvent(new Event('revlet_sieve_run_now'));
-        }
-      }
-    } catch {
-      // ignore
-    }
+    if (savingRef.current || !rulesKey) return false;
+    savingRef.current = true;
     try {
       const res = await fetch('/api/mail/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sieveRules: newRules }),
       });
-      if (!res.ok) {
-        toast({
-          title: 'Filter isn’t active yet',
-          description: 'Try saving it again.',
-          variant: 'destructive',
-        });
-      }
+      if (!res.ok) throw new Error('Could not save filter.');
+      setRules(newRules);
+      try { localStorage.setItem(rulesKey, JSON.stringify(newRules)); } catch {}
+      window.dispatchEvent(new Event('revlet_settings_updated'));
+      if (triggerApply) window.dispatchEvent(new Event('revlet_sieve_run_now'));
+      return true;
     } catch {
-      toast({
-        title: 'Could not save filter',
-        description: 'Try again.',
-        variant: 'destructive',
-      });
+      toast({ title: 'Could not save filter', description: 'Try again.', variant: 'destructive' });
+      return false;
+    } finally {
+      savingRef.current = false;
     }
   };
 
@@ -147,9 +136,9 @@ export function SieveRuleBuilderModal({
     setApplyToExisting(true);
   };
 
-  const handleToggleRule = (id: string, active: boolean) => {
+  const handleToggleRule = async (id: string, active: boolean) => {
     const updated = rules.map((r) => (r.id === id ? { ...r, is_active: active } : r));
-    saveRules(updated, active);
+    await saveRules(updated, active);
   };
 
   const handleEditRule = (rule: VisualSieveRule) => {
@@ -164,16 +153,16 @@ export function SieveRuleBuilderModal({
     setIsCreating(true);
   };
 
-  const handleDeleteRule = (id: string) => {
+  const handleDeleteRule = async (id: string) => {
     const updated = rules.filter((r) => r.id !== id);
-    saveRules(updated);
+    if (!await saveRules(updated)) return;
     if (editingRuleId === id) {
       resetForm();
     }
     toast({ title: 'Rule deleted' });
   };
 
-  const handleCreateRule = (e: React.FormEvent) => {
+  const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !conditionValue.trim()) {
       toast({
@@ -198,7 +187,7 @@ export function SieveRuleBuilderModal({
             }
           : r
       );
-      saveRules(updated, applyToExisting);
+      if (!await saveRules(updated, applyToExisting)) return;
       toast({
         title: 'Filter rule updated',
         description: `Rule "${name.trim()}" saved${applyToExisting ? ' and applied to matching Inbox mail' : ''}.`,
@@ -219,7 +208,7 @@ export function SieveRuleBuilderModal({
     };
 
     const updated = [...rules, newRule];
-    saveRules(updated, applyToExisting);
+    if (!await saveRules(updated, applyToExisting)) return;
     resetForm();
     toast({
       title: 'Filter rule created',
