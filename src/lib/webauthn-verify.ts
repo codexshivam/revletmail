@@ -1,3 +1,4 @@
+import { verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import crypto from 'crypto';
 import type { NextRequest } from 'next/server';
 
@@ -5,6 +6,7 @@ export interface StoredPasskey {
   id: string;
   label: string;
   createdAt: string;
+  coseKey?: string;
   publicKeySpki?: string;
   publicKeyAlgorithm?: number;
   signCount?: number;
@@ -66,7 +68,7 @@ function verifyRpIdHashAndFlags(
   }
   const flags = authData[32];
   const userPresent = (flags & 0x01) !== 0;
-  if (!userPresent) {
+  if (!userPresent || (flags & 0x04) === 0) {
     return { ok: false, error: 'Passkey user presence check failed.' };
   }
   if (requireAttestedData && (flags & 0x40) === 0) {
@@ -76,69 +78,45 @@ function verifyRpIdHashAndFlags(
   return { ok: true, signCount };
 }
 
-export function verifyPasskeyRegistration(params: {
-  req: NextRequest;
-  expectedChallenge: string;
-  credentialId: string;
-  clientDataJSON: string;
-  publicKeySpki: string;
-  publicKeyAlgorithm: number;
-  authenticatorData?: string;
-}): { ok: true; signCount: number } | { ok: false; error: string } {
-  if (!params.credentialId.trim()) {
-    return { ok: false, error: 'Missing passkey credential ID.' };
-  }
-  const cd = parseClientData(params.clientDataJSON);
-  if (!cd) {
-    return { ok: false, error: 'Invalid passkey clientDataJSON.' };
-  }
-  if (cd.parsed.type !== 'webauthn.create' || cd.parsed.challenge !== params.expectedChallenge) {
-    return { ok: false, error: 'Passkey challenge mismatch.' };
-  }
-  const allowedOrigins = resolveAllowedOrigins(params.req);
-  if (typeof cd.parsed.origin !== 'string' || !allowedOrigins.includes(cd.parsed.origin)) {
-    return { ok: false, error: 'Passkey origin mismatch.' };
-  }
-
-  // Validate supported COSE algorithms: -7 (ES256) and -257 (RS256)
-  if (params.publicKeyAlgorithm !== -7 && params.publicKeyAlgorithm !== -257) {
-    return { ok: false, error: 'Unsupported passkey public key algorithm.' };
-  }
-  if (!params.publicKeySpki.trim()) {
-    return { ok: false, error: 'Missing passkey public key.' };
-  }
+export async function verifyPasskeyRegistration(params: {
+  req: NextRequest; expectedChallenge: string; credentialId: string; clientDataJSON: string; attestationObject: string;
+}) {
   try {
-    const spkiBuf = Buffer.from(params.publicKeySpki, 'base64url');
-    const keyObj = crypto.createPublicKey({ key: spkiBuf, format: 'der', type: 'spki' });
-    if (params.publicKeyAlgorithm === -7 && keyObj.asymmetricKeyType !== 'ec') {
-      return { ok: false, error: 'Passkey key type does not match ES256.' };
+    const { verified, registrationInfo } = await verifyRegistrationResponse({
+      response: { id: params.credentialId, rawId: params.credentialId, type: 'public-key', clientExtensionResults: {},
+        response: { clientDataJSON: params.clientDataJSON, attestationObject: params.attestationObject } },
+      expectedChallenge: params.expectedChallenge, expectedRPID: resolveExpectedRpId(params.req),
+      expectedOrigin: resolveAllowedOrigins(params.req), requireUserVerification: true, supportedAlgorithmIDs: [-7, -257],
+    });
+    if (verified && registrationInfo?.credential.id === params.credentialId) {
+      const { publicKey, counter } = registrationInfo.credential;
+      return { ok: true as const, coseKey: Buffer.from(publicKey).toString('base64url'), signCount: counter };
     }
-    if (params.publicKeyAlgorithm === -257 && keyObj.asymmetricKeyType !== 'rsa') {
-      return { ok: false, error: 'Passkey key type does not match RS256.' };
-    }
-  } catch {
-    return { ok: false, error: 'Invalid passkey public key format.' };
-  }
-
-  let signCount = 0;
-  if (params.authenticatorData) {
-    const authBuf = Buffer.from(params.authenticatorData, 'base64url');
-    const check = verifyRpIdHashAndFlags(authBuf, resolveExpectedRpId(params.req), true);
-    if (!check.ok) return check;
-    signCount = check.signCount;
-  }
-
-  return { ok: true, signCount };
+  } catch {}
+  return { ok: false as const, error: 'Invalid passkey registration.' };
 }
 
-export function verifyPasskeyAssertion(params: {
+export async function verifyPasskeyAssertion(params: {
   req: NextRequest;
   expectedChallenge: string;
   passkey: StoredPasskey;
   clientDataJSON: string;
   authenticatorData: string;
   signature: string;
-}): { ok: true; nextSignCount: number } | { ok: false; error: string } {
+ }): Promise<{ ok: true; nextSignCount: number } | { ok: false; error: string }> {
+  if (params.passkey.coseKey) {
+    try {
+      const { verified, authenticationInfo } = await verifyAuthenticationResponse({
+        response: { id: params.passkey.id, rawId: params.passkey.id, type: 'public-key', clientExtensionResults: {},
+          response: { clientDataJSON: params.clientDataJSON, authenticatorData: params.authenticatorData, signature: params.signature } },
+        credential: { id: params.passkey.id, publicKey: Uint8Array.from(Buffer.from(params.passkey.coseKey, 'base64url')), counter: params.passkey.signCount ?? 0 },
+        expectedChallenge: params.expectedChallenge, expectedRPID: resolveExpectedRpId(params.req), expectedOrigin: resolveAllowedOrigins(params.req),
+        requireUserVerification: true,
+      });
+      if (verified) return { ok: true, nextSignCount: authenticationInfo.newCounter };
+    } catch {}
+    return { ok: false, error: 'Invalid passkey assertion.' };
+  }
   if (!params.passkey.publicKeySpki) {
     return {
       ok: false,
@@ -169,7 +147,7 @@ export function verifyPasskeyAssertion(params: {
 
   // Enforce monotonic signCount when authenticator uses a non-zero counter
   const prevCount = typeof params.passkey.signCount === 'number' ? params.passkey.signCount : 0;
-  if (prevCount > 0 && rpCheck.signCount > 0 && rpCheck.signCount <= prevCount) {
+  if (prevCount > 0 && rpCheck.signCount <= prevCount) {
     return { ok: false, error: 'Passkey signature counter regression detected.' };
   }
 
