@@ -201,7 +201,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, draftId: created.id });
   } catch (err: any) {
     console.error('[POST /api/mail/drafts] Error:', err);
-    return NextResponse.json({ ok: false, error: err?.message || 'Failed to save draft' }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'Failed to save draft' }, { status: 500 });
   }
 }
 
@@ -263,6 +263,6 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ ok: true });
   } catch (err: any) {
     console.error('[DELETE /api/mail/drafts] Error:', err);
-    return NextResponse.json({ ok: false, error: err?.message || 'Failed to delete draft' }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'Failed to delete draft' }, { status: 500 });
   }
 }
