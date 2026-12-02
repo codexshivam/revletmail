@@ -18,15 +18,14 @@ export default function robots(): MetadataRoute.Robots {
           'PerplexityBot',
         ],
         allow: '/',
-        disallow: ['/mail/', '/api/'],
+        disallow: ['/mail', '/api'],
       },
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/mail/', '/api/'],
+        disallow: ['/mail', '/api'],
       },
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,
-    host: SITE_URL,
   };
 }

@@ -27,10 +27,10 @@ export default function NotFound() {
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3 pt-2">
-          <Link href="/" className="flex-1">
+          <Link href="/login" className="flex-1">
             <Button className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs h-10 gap-2 rounded-lg">
               <Mail className="w-4 h-4" />
-              Return to Mailbox
+              Sign In to Webmail
             </Button>
           </Link>
           <a

@@ -102,7 +102,9 @@ export default function MailLoginPage() {
   };
 
   React.useEffect(() => {
-    loadMfaChallenge();
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mfa') === '1') {
+      loadMfaChallenge();
+    }
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -634,7 +636,7 @@ export default function MailLoginPage() {
               <a
                 href="https://app.revlet.me/services/email"
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener noreferrer nofollow"
                 className="font-medium text-slate-900 underline underline-offset-2 hover:text-slate-700"
               >
                 Revlet Admin Center

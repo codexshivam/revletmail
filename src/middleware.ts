@@ -31,7 +31,6 @@ const PUBLIC_PATHS = [
   '/api/auth/mfa',
   '/api/webhooks',
   '/api/cron',
-  '/api/health',
 ];
 
 function hexToBytes(hex: string): Uint8Array | null {
@@ -174,6 +173,12 @@ export async function middleware(request: NextRequest) {
 
   const sessionCookie = request.cookies.get('revlet_mail_session')?.value;
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const isProtected =
+    !isPublic &&
+    (pathname === '/' ||
+      pathname === '/mail' ||
+      pathname.startsWith('/mail/') ||
+      pathname.startsWith('/api/'));
 
   const verified = sessionCookie ? await verifySessionTokenEdge(sessionCookie) : null;
 
@@ -195,7 +200,7 @@ export async function middleware(request: NextRequest) {
   }
 
   // Enforce MFA verification before accessing any protected page or mail API
-  if (!isPublic && mfaIncomplete) {
+  if (isProtected && mfaIncomplete) {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json(
         {
@@ -203,39 +208,46 @@ export async function middleware(request: NextRequest) {
           code: 'MFA_REQUIRED',
           error: 'Multi-factor authentication verification is required.',
         },
-        { status: 403 }
+        { status: 403, headers: { 'X-Robots-Tag': 'noindex, nofollow' } }
       );
     }
     const nextPath = sanitizeReturnPath(`${pathname}${request.nextUrl.search}`);
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('mfa', '1');
     loginUrl.searchParams.set('next', nextPath);
-    return NextResponse.redirect(loginUrl);
+    const res = NextResponse.redirect(loginUrl);
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return res;
   }
 
   // If on a protected route without a valid session, deny API calls with 401 or redirect pages to /login preserving return path
-  if (!isPublic && !verified?.valid) {
+  // Unknown paths fall through to Next.js so src/app/not-found.tsx returns a real HTTP 404.
+  if (isProtected && !verified?.valid) {
     if (pathname.startsWith('/api/')) {
       const res = NextResponse.json(
         { ok: false, error: 'Unauthorized: Valid session required.' },
-        { status: 401 }
+        { status: 401, headers: { 'X-Robots-Tag': 'noindex, nofollow' } }
       );
       if (sessionCookie) res.cookies.delete('revlet_mail_session');
       return res;
     }
     const nextPath = sanitizeReturnPath(`${pathname}${request.nextUrl.search}`);
     const loginUrl = new URL('/login', request.url);
-    if (nextPath !== '/mail/inbox') {
+    if (pathname !== '/' && nextPath !== '/mail/inbox') {
       loginUrl.searchParams.set('next', nextPath);
     }
     const res = NextResponse.redirect(loginUrl);
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow');
     if (sessionCookie) res.cookies.delete('revlet_mail_session');
     return res;
   }
 
   const response = NextResponse.next();
-  if (!isPublic) {
+  if (isProtected || pathname.startsWith('/api/')) {
     response.headers.set('Cache-Control', 'private, no-store, max-age=0');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  } else if (pathname === '/login' && request.nextUrl.search) {
+    response.headers.set('X-Robots-Tag', 'noindex, follow');
   }
   return response;
 }
