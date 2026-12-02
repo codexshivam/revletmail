@@ -265,13 +265,16 @@ export function GmailSettingsModal({
 
   const persistSnippetsToServer = async (next: SnippetItem[]) => {
     try {
-      await fetch('/api/mail/settings', {
+      const response = await fetch('/api/mail/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ snippets: next }),
       });
+      if (!response.ok) throw new Error('Could not save snippets.');
+      return true;
     } catch {
-      // Best-effort server sync; localStorage already updated
+      toast({ title: 'Could not save snippets', variant: 'destructive' });
+      return false;
     }
   };
 
@@ -341,7 +344,7 @@ export function GmailSettingsModal({
     return () => window.removeEventListener('revlet_open_settings_tab', handleOpenTab);
   }, []);
 
-  const handleSaveSnippet = () => {
+  const handleSaveSnippet = async () => {
     const cleanedBody = sanitizeEmailHtml(snippetBody).trim();
     if (!snippetTitle.trim() || !cleanedBody) {
       toast({
@@ -368,12 +371,12 @@ export function GmailSettingsModal({
       next = [newItem, ...snippets];
     }
 
+    if (!await persistSnippetsToServer(next)) return;
     setSnippets(next);
     if (snippetStorageKey) {
       localStorage.setItem(snippetStorageKey, JSON.stringify(next));
     }
     window.dispatchEvent(new Event('revlet_snippets_updated'));
-    void persistSnippetsToServer(next);
 
     setEditingSnippetId(null);
     setSnippetTitle('');
@@ -384,14 +387,14 @@ export function GmailSettingsModal({
     });
   };
 
-  const handleDeleteSnippet = (id: string) => {
+  const handleDeleteSnippet = async (id: string) => {
     const next = snippets.filter((s) => s.id !== id);
+    if (!await persistSnippetsToServer(next)) return;
     setSnippets(next);
     if (snippetStorageKey) {
       localStorage.setItem(snippetStorageKey, JSON.stringify(next));
     }
     window.dispatchEvent(new Event('revlet_snippets_updated'));
-    void persistSnippetsToServer(next);
     if (editingSnippetId === id) {
       setEditingSnippetId(null);
       setSnippetTitle('');
