@@ -1,3 +1,5 @@
+import type { MailUserSession } from '@/lib/session';
+import sanitizeHtml from 'sanitize-html';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
 import { MAIL_PAGE_SIZES } from '@/lib/mail-pagination';
@@ -6,12 +8,13 @@ import {
   callStalwartJmap,
   getJmapSessionMetadata,
   getStalwartConfig,
-  resolveStalwartAccountId,
+  resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
 import {
   fetchPersistedUserState,
   savePersistedUserState,
+  settingsWriter,
   type MailSettings,
   type PersistedUserState,
 } from '@/lib/user-settings-store';
@@ -19,10 +22,10 @@ import {
 export type { MailSettings };
 
 async function jmapRequest(
-  userEmail: string,
+  session: MailUserSession,
   methodCalls: [string, Record<string, unknown>, string][]
 ): Promise<{ methodResponses: [string, any, string][] }> {
-  const accountId = await resolveStalwartAccountId(userEmail);
+  const accountId = await resolveStalwartAccountIdForSession(session);
   if (!accountId) return { methodResponses: [] };
   const resolvedCalls = methodCalls.map(([name, args, tag]) => [
     name,
@@ -40,7 +43,7 @@ async function jmapRequest(
 }
 
 function escapeSieveString(val: string): string {
-  return String(val || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return String(val || '').replace(/[\r\n\0]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
 function compileSieveScript(
@@ -73,9 +76,12 @@ function compileSieveScript(
 
     const condExprs: string[] = [];
     for (const cond of rule.conditions) {
-      const val = escapeSieveString(cond.value.trim());
-      if (!val) continue;
-      const matchOp = cond.operator === 'equals' ? ':is' : ':contains';
+      const value = cond.value.trim();
+      if (!value) continue;
+      const val = cond.operator === 'starts_with'
+        ? escapeSieveString(value.replace(/[\\*?]/g, '\\$&') + '*')
+        : escapeSieveString(value);
+      const matchOp = cond.operator === 'equals' ? ':is' : cond.operator === 'starts_with' ? ':matches' : ':contains';
       if (cond.field === 'from') {
         condExprs.push(`header ${matchOp} "From" "${val}"`);
       } else if (cond.field === 'to') {
@@ -113,7 +119,7 @@ function compileSieveScript(
           spam: 'Junk',
           inbox: 'INBOX',
         };
-        const folderName = folderMap[act.targetMailboxRole] || act.targetMailboxRole;
+        const folderName = Object.hasOwn(folderMap, act.targetMailboxRole) ? folderMap[act.targetMailboxRole] : act.targetMailboxRole;
         lines.push(`  fileinto "${escapeSieveString(folderName)}";`);
         if (folderName === 'Trash' || folderName === 'Junk') {
           lines.push('  stop;');
@@ -128,27 +134,33 @@ function compileSieveScript(
 }
 
 async function syncFilterRulesToStalwart(
-  userEmail: string,
+  session: MailUserSession,
   rules: PersistedUserState['rules'],
-  blockedSenders: string[]
+  blockedSenders: string[],
+  rulesKnown: boolean
 ): Promise<void> {
   const scriptContent = compileSieveScript(rules, blockedSenders);
 
-  const getRes = await jmapRequest(userEmail, [
+  const getRes = await jmapRequest(session, [
     ['SieveScript/get', { accountId: undefined }, 's0'],
   ]);
 
+  if (!getRes.methodResponses.some(([name, payload]) => name === 'SieveScript/get' && Array.isArray(payload.list)))
+    throw new Error('Could not read existing filter scripts.');
   let existingId: string | null = null;
   for (const [name, payload] of getRes.methodResponses) {
     if (name === 'SieveScript/get' && Array.isArray(payload.list)) {
       const found = payload.list.find(
         (s: { id: string; name?: string }) => s.name === 'revlet-filters'
       );
+      if (!rulesKnown && payload.list.some((script: { isActive?: boolean }) => script.isActive)) {
+        throw new Error('Save existing filter rules before changing blocked senders.');
+      }
       if (found) existingId = found.id;
     }
   }
 
-  const accountId = await resolveStalwartAccountId(userEmail);
+  const accountId = await resolveStalwartAccountIdForSession(session);
   if (!accountId) throw new Error('Mailbox could not be resolved for filter activation.');
 
   const { authHeader } = getStalwartConfig();
@@ -171,7 +183,7 @@ async function syncFilterRulesToStalwart(
   if (!blobId) throw new Error('The mail server did not return a filter script blob.');
 
   const setResult = existingId
-    ? await jmapRequest(userEmail, [
+    ? await jmapRequest(session, [
       [
         'SieveScript/set',
         {
@@ -184,7 +196,7 @@ async function syncFilterRulesToStalwart(
         's1',
       ],
     ])
-    : await jmapRequest(userEmail, [
+    : await jmapRequest(session, [
       [
         'SieveScript/set',
         {
@@ -205,7 +217,7 @@ async function syncFilterRulesToStalwart(
   if (!scriptId || (existingId && !Object.hasOwn(result?.updated || {}, existingId))) {
     throw new Error('The mail server did not save the filter script.');
   }
-  const activeResult = await jmapRequest(userEmail, [
+  const activeResult = await jmapRequest(session, [
     ['SieveScript/get', { ids: [scriptId], properties: ['id', 'isActive'] }, 'verifyActive'],
   ]);
   const scripts = activeResult.methodResponses.find(([name, , tag]) => name === 'SieveScript/get' && tag === 'verifyActive')?.[1]?.list;
@@ -235,7 +247,7 @@ export async function GET(req: NextRequest) {
         id: r.id,
         name: r.name,
         conditionField: cond.field,
-        conditionOperator: cond.operator === 'equals' ? 'is' : 'contains',
+        conditionOperator: cond.operator === 'equals' ? 'is' : cond.operator,
         conditionValue: cond.value,
         action:
           act.type === 'mark_read'
@@ -262,10 +274,16 @@ export async function PUT(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const { session } = auth;
-  const state = await fetchPersistedUserState(session.orgId, session.email);
+  const writer = crypto.randomUUID();
+  let locked = false;
 
   try {
-    const body = await req.json();
+    const raw = await req.text();
+    if (Buffer.byteLength(raw) > 262144) return NextResponse.json({ ok: false, error: 'Settings payload too large.' }, { status: 413 });
+    const body = JSON.parse(raw);
+    locked = await settingsWriter('acquire', session.orgId, session.email, writer, body);
+    if (!locked) return NextResponse.json({ ok: false, error: 'Settings are being updated. Retry shortly.' }, { status: 409 });
+    const state = await fetchPersistedUserState(session.orgId, session.email);
 
     const prevBlockedKey = [...state.settings.blockedSenders].sort().join(',');
 
@@ -308,13 +326,15 @@ export async function PUT(req: NextRequest) {
       const { email, name, htmlSignature } = body.identityOverride;
       if (typeof email === 'string' && email.trim()) {
         const normEmail = email.trim().toLowerCase();
+        if (![session.email, ...session.aliases].some(e => e.toLowerCase() === normEmail))
+          return NextResponse.json({ ok: false, error: 'Unknown sending identity.' }, { status: 403 });
         state.identityOverrides[normEmail] = {
           name: typeof name === 'string' ? name.trim() : '',
-          htmlSignature: typeof htmlSignature === 'string' ? htmlSignature : '',
+          htmlSignature: typeof htmlSignature === 'string' ? sanitizeHtml(htmlSignature) : '',
         };
 
         try {
-          const idRes = await jmapRequest(session.email, [
+          const idRes = await jmapRequest(session, [
             ['Identity/get', { accountId: undefined }, 'i0'],
           ]);
           for (const [mName, payload] of idRes.methodResponses) {
@@ -324,7 +344,7 @@ export async function PUT(req: NextRequest) {
                   (i.email || '').toLowerCase() === normEmail
               );
               if (matching?.id) {
-                await jmapRequest(session.email, [
+                await jmapRequest(session, [
                   [
                     'Identity/set',
                     {
@@ -354,8 +374,8 @@ export async function PUT(req: NextRequest) {
         .map((sn: { id?: string; title?: string; body?: string; shortcut?: string }, idx: number) => ({
           id: sn.id || `snip-${Date.now()}-${idx}`,
           title: String(sn.title || 'Untitled Snippet').trim(),
-          body: String(sn.body || ''),
-          shortcut: sn.shortcut ? String(sn.shortcut).trim() : undefined,
+          body: sanitizeHtml(String(sn.body || '')),
+          ...(sn.shortcut ? { shortcut: String(sn.shortcut).trim() } : {}),
         }));
     }
 
@@ -374,7 +394,7 @@ export async function PUT(req: NextRequest) {
               field: (['from', 'to', 'subject', 'body'].includes(r.conditionField)
                 ? r.conditionField
                 : 'from') as 'from' | 'to' | 'subject' | 'body',
-              operator: (r.conditionOperator === 'is' ? 'equals' : 'contains') as 'contains' | 'equals',
+              operator: (r.conditionOperator === 'is' ? 'equals' : r.conditionOperator === 'starts_with' ? 'starts_with' : 'contains'),
               value: String(r.conditionValue || '').trim(),
             },
           ],
@@ -400,17 +420,14 @@ export async function PUT(req: NextRequest) {
       Array.isArray(body.settings?.blockedSenders) && prevBlockedKey !== nextBlockedKey;
     let sieveSynced = false;
     if (Array.isArray(body.rules) || Array.isArray(body.sieveRules) || blockedChanged) {
+      state.rulesKnown ||= Array.isArray(body.rules) || Array.isArray(body.sieveRules);
       await syncFilterRulesToStalwart(
-        session.email,
+        session,
         state.rules,
-        state.settings.blockedSenders
-      )
-        .then(() => {
-          sieveSynced = true;
-        })
-        .catch((err) => {
-          console.warn('[Sieve Sync] Non-fatal error syncing rules to Stalwart:', err);
-        });
+        state.settings.blockedSenders,
+        Boolean(state.rulesKnown)
+      );
+      sieveSynced = true;
     }
 
     if (Array.isArray(body.customLabels)) {
@@ -421,7 +438,8 @@ export async function PUT(req: NextRequest) {
       state.snoozedUntilMap = body.snoozedUntilMap;
     }
 
-    await savePersistedUserState(session.orgId, session.email, state);
+    await savePersistedUserState(session.orgId, session.email, state, writer);
+    locked = false;
 
     return NextResponse.json({
       ok: true,
@@ -440,5 +458,7 @@ export async function PUT(req: NextRequest) {
       { ok: false, error: 'Unable to save settings. Please try again.' },
       { status: 500 }
     );
+  } finally {
+    if (locked) await settingsWriter('release', session.orgId, session.email, writer).catch(() => {});
   }
 }
