@@ -118,6 +118,57 @@ Revlet Mail is engineered with **Defense-in-Depth** across authentication, messa
 
 ---
 
+## Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Framework** | Next.js 15 (App Router, React 19, Turbopack) |
+| **Language** | TypeScript 5 (strict mode) |
+| **Styling** | Tailwind CSS 3.4 (HSL design tokens, dark-mode ready) |
+| **UI Components** | shadcn/ui + Radix UI primitives + Lucide icons |
+| **State Management** | React Context + Server-Sent Events (SSE) |
+| **Forms & Validation** | Zod + React Hook Form |
+| **Mail Protocol** | RFC 8620/8621 JMAP (Stalwart) + Amazon SES v2 |
+| **Auth** | HMAC-SHA256 HttpOnly cookies + TOTP / WebAuthn / Email OTP |
+| **Real-time** | Server-Sent Events (`/api/mail/events`) |
+| **Testing** | Vitest + React Testing Library + Playwright (E2E) |
+| **Lint/Format** | ESLint (Airbnb + TypeScript) + Prettier |
+| **CI/CD** | GitHub Actions + Vercel |
+
+---
+
+## Architecture Overview
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                           REVLETMAIL ARCHITECTURE                            │
+├──────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌──────────────┐     ┌─────────────────┐     ┌──────────────────────────┐  │
+│  │   Browser    │◄───►│  Next.js 15     │◄───►│  Revlet Control Plane    │  │
+│  │  (React 19)  │     │  (App Router)   │     │  (app.revlet.me)         │  │
+│  └──────┬───────┘     └────────┬────────┘     └───────────┬──────────────┘  │
+│         │                      │                          │                  │
+│         │              ┌───────▼───────┐                   │                  │
+│         │              │  RevletMail   │                   │                  │
+│         │              │  (Webmail)    │                   │                  │
+│         │              └───────┬───────┘                   │                  │
+│         │                     │                             │                  │
+│         │         ┌───────────▼───────────┐                │                  │
+│         │         │   JMAP over HTTPS     │                │                  │
+│         │         │   (Stalwart)          │                │                  │
+│         │         └───────────┬───────────┘                │                  │
+│         │                     │                             │                  │
+│         │         ┌───────────▼───────────┐                │                  │
+│         └────────►│   Amazon SES v2       │                │                  │
+│                   │   (Outbound Relay)    │                │                  │
+│                   └───────────────────────┘                │                  │
+│                                                            │                  │
+└────────────────────────────────────────────────────────────┘
+```
+
+---
+
 ## Getting Started (Self-Hosting & Local Development)
 
 ### Prerequisites
@@ -137,13 +188,13 @@ npm install
 ```bash
 cp .env.example .env.local
 ```
-Review [`.env.example`](.env.example) and populate `.env.local` with your credentials for `STALWART_BASE_URL`, `STALWART_ADMIN_USER`, `STALWART_ADMIN_TOKEN`, `REVLET_CONTROL_PLANE_URL`, `REVLET_MAIL_INTERNAL_SECRET`, `TOKEN_ENCRYPTION_SECRET`, `CRON_SECRET`, and Amazon SES v2. Ensure `REVLET_MAIL_INTERNAL_SECRET` and `TOKEN_ENCRYPTION_SECRET` match your `app.revlet.me` configuration. Never commit `.env.local` or any private keys.
+Review [`.env.example`](.env.example) and populate `.env.local` with your credentials for `STALWART_BASE_URL`, `STALWART_ADMIN_USER`, `STALWART_ADMIN_TOKEN`, `REVLET_CONTROL_PLANE_URL`, `REVLET_MAIL_INTERNAL_SECRET`, `TOKEN_ENCRYPTION_SECRET`, `CRON_SECRET`, and Amazon SES v2. Ensure `REVLET_MAIL_INTERNAL_SECRET` and `TOKEN_ENCRYPTION_SECRET` match your `app.revlet.me` configuration. **Never commit `.env.local` or any private keys.**
 
 ### 3. Launch Development Server
 ```bash
 npm run dev
 ```
-Open [http://localhost:9003](http://localhost:9003) in your browser.
+Open [http://localhost:9003](http://http://localhost:9003) in your browser.
 
 ### 4. Verify & Build for Production
 ```bash
@@ -151,6 +202,25 @@ npm run typecheck
 npm run lint
 npm run build
 ```
+
+---
+
+## Environment Variables
+
+| Variable | Description | Required |
+| :--- | :--- | :--- |
+| `STALWART_BASE_URL` | Stalwart JMAP/SMTP server base URL | ✅ |
+| `STALWART_ADMIN_USER` | Stalwart admin username | ✅ |
+| `STALWART_ADMIN_TOKEN` | Stalwart admin API token | ✅ |
+| `REVLET_CONTROL_PLANE_URL` | Revlet Control Plane base URL | ✅ |
+| `REVLET_MAIL_INTERNAL_SECRET` | Shared secret with Control Plane | ✅ |
+| `TOKEN_ENCRYPTION_SECRET` | AES-256-GCM key for token encryption | ✅ |
+| `CRON_SECRET` | Secret for cron job authentication | ✅ |
+| `AWS_REGION` | AWS region for SES v2 | ✅ |
+| `AWS_ACCESS_KEY_ID` | AWS SES access key | ✅ |
+| `AWS_SECRET_ACCESS_KEY` | AWS SES secret key | ✅ |
+| `SES_FROM_EMAIL` | Verified SES sender identity | ✅ |
+| `NEXT_PUBLIC_APP_URL` | Public webmail URL (e.g., `https://mail.revlet.me`) | ✅ |
 
 ---
 
@@ -163,6 +233,135 @@ npm run build
 | **Cloud-Init Bootstrap** | Ubuntu 24.04 LTS Docker + Stalwart bootstrap script | [infrastructure/stalwart-cloud-init.sh](infrastructure/stalwart-cloud-init.sh) |
 | **AWS Provisioning Script** | Lightsail + Static IP + AWS SES v2 identity provisioning script | [infrastructure/aws-provision.sh](infrastructure/aws-provision.sh) |
 | **License** | Apache License, Version 2.0 legal text | [LICENSE](LICENSE) |
+
+---
+
+## Development Workflow
+
+### Available Scripts
+```bash
+npm run dev              # Start dev server with Turbopack (port 9003)
+npm run build            # Production build
+npm run start            # Start production server
+npm run typecheck        # TypeScript strict type checking
+npm run lint             # ESLint + Prettier checks
+npm run test             # Unit tests (Vitest)
+npm run test:e2e         # End-to-end tests (Playwright)
+npm run test:watch       # Watch mode for unit tests
+```
+
+### Code Quality Standards
+- **TypeScript**: Strict mode enabled, no `any` without justification
+- **ESLint**: Airbnb + TypeScript rules + React hooks exhaustive-deps
+- **Prettier**: Single quotes, trailing commas, 100 char line width
+- **Git Hooks**: Husky pre-commit runs `typecheck` + `lint`
+
+---
+
+## Testing
+
+```bash
+# Unit & integration tests
+npm run test
+
+# Watch mode
+npm run test:watch
+
+# E2E tests (requires running dev server)
+npm run test:e2e
+
+# Coverage report
+npm run test:coverage
+```
+
+---
+
+## Deployment
+
+### Vercel (Recommended)
+```bash
+# Connect repo to Vercel, configure env vars, deploy
+# Automatic preview deployments on PRs
+```
+
+### Docker
+```dockerfile
+# Multi-stage build for production
+# See Dockerfile for details
+```
+
+### Manual Server
+```bash
+npm run build
+npm run start
+# Run behind reverse proxy (nginx/Caddy) with TLS
+```
+
+---
+
+## API Endpoints
+
+| Endpoint | Method | Description |
+| :--- | :--- | :--- |
+| `/api/mail/events` | GET | SSE stream for real-time mailbox updates |
+| `/api/mail/emails` | GET/POST | JMAP email operations (query, get, set, submit) |
+| `/api/mail/v1/auth` | POST | Mailbox authentication |
+| `/api/mail/v1/directory` | GET | Live directory sync (aliases, groups, shared) |
+| `/api/mail/v1/governance` | POST | DLP policy evaluation |
+| `/api/mail/v1/quota` | POST | SES quota verification |
+| `/api/auth/mfa` | POST | Step-Up MFA verification |
+| `/api/auth/mfa` | GET | MFA status & enrollment |
+| `/api/cron/ephemeral-purge` | POST | Nightly retention cleanup |
+
+---
+
+## Project Structure
+
+```
+revletmail/
+├── .github/workflows/       # CI/CD pipelines
+├── infrastructure/          # Provisioning scripts & configs
+│   ├── stalwart.toml        # Stalwart reference config
+│   ├── stalwart-cloud-init.sh
+│   └── aws-provision.sh
+├── public/                  # Static assets
+├── src/
+│   ├── app/                 # Next.js App Router pages
+│   │   ├── api/             # API routes
+│   │   ├── mail/            # Webmail pages
+│   │   └── login/           # Authentication pages
+│   ├── components/
+│   │   ├── ui/              # shadcn/ui + custom components
+│   │   ├── webmail/         # Webmail-specific components
+│   │   ├── layout/          # Layout components
+│   │   └── security/        # MFA, Turnstile components
+│   ├── context/             # React Context providers
+│   ├── hooks/               # Custom React hooks
+│   ├── lib/                 # Core utilities & clients
+│   │   ├── governance-engine.ts
+│   │   ├── mail-parsers.ts
+│   │   ├── session.ts
+│   │   └── utils.ts
+│   ├── hooks/               # Custom React hooks
+│   └── middleware.ts        # Auth & security middleware
+├── tests/                   # Vitest + Playwright tests
+├── .env.example             # Environment template
+├── tailwind.config.ts       # Tailwind + HSL design tokens
+├── tsconfig.json            # TypeScript strict config
+└── package.json
+```
+
+---
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feat/your-feature`
+3. Make changes with tests
+4. Run quality checks: `npm run typecheck && npm run lint && npm run test`
+4. Submit a Pull Request with a clear description
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
 
 ---
 
