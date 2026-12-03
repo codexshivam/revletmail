@@ -1,5 +1,6 @@
 "use client";
 
+import { DevicePasswords } from './device-passwords';
 import { useSecurityRequest } from './use-security-request';
 import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
@@ -1517,6 +1518,7 @@ export function GmailSettingsModal({
           {/* 6. SECURITY & MFA TAB */}
           {activeTab === 'mfa' && (
             <div className="space-y-5 max-w-2xl">
+              {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
               {mfaLoading ? (
                 <div className="space-y-4">
                   {Array.from({ length: 3 }).map((_, idx) => (
