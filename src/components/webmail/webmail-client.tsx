@@ -211,7 +211,7 @@ export function JmapWebmailClient({
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'mfa'>('general');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security'>('general');
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
@@ -1310,8 +1310,8 @@ export function JmapWebmailClient({
 
     const handleOpenSettingsTab = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
-      if (detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'mfa'].includes(detail)) {
-        setSettingsInitialTab(detail as 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'mfa');
+      if (detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'app-passwords', 'signin-security'].includes(detail)) {
+        setSettingsInitialTab(detail as 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security');
       }
       setIsSettingsModalOpen(true);
     };

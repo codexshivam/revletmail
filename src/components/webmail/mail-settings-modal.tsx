@@ -59,7 +59,7 @@ interface GmailSettingsModalProps {
   initialTab?: SettingsTab;
 }
 
-type SettingsTab = 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'mfa';
+type SettingsTab = 'general' | 'accounts' | 'snippets' | 'filters' | 'app-passwords' | 'signin-security' | 'password';
 
 export function GmailSettingsModal({
   isOpen,
@@ -336,7 +336,7 @@ export function GmailSettingsModal({
   useEffect(() => {
     void loadSnippets();
     const handleOpenTab = (e: any) => {
-      if (e.detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'mfa'].includes(e.detail)) {
+      if (e.detail && ['general', 'accounts', 'snippets', 'filters', 'app-passwords', 'signin-security', 'password'].includes(e.detail)) {
         setActiveTab(e.detail as SettingsTab);
         setMobileView('detail');
       }
@@ -665,42 +665,56 @@ export function GmailSettingsModal({
     label: string;
     description: string;
     icon: React.ComponentType<{ className?: string }>;
+    group: 'preferences' | 'security';
   }> = [
     {
       id: 'general',
       label: 'General',
       description: 'Reading, sending and notifications',
       icon: Sliders,
+      group: 'preferences',
     },
     {
       id: 'accounts',
-      label: 'Addresses and signatures',
+      label: 'Accounts & Signatures',
       description: 'Sending addresses and signatures',
       icon: User,
+      group: 'preferences',
     },
     {
       id: 'snippets',
-      label: 'Saved text',
+      label: 'Saved Text',
       description: 'Text you can insert while writing',
       icon: FileText,
+      group: 'preferences',
     },
     {
       id: 'filters',
-      label: 'Filters and blocked senders',
+      label: 'Filters & Blocked Senders',
       description: 'Organize incoming mail',
       icon: Shield,
+      group: 'preferences',
     },
     {
-      id: 'mfa',
-      label: 'Sign-in security',
+      id: 'app-passwords',
+      label: 'App Passwords',
+      description: 'Device passwords for IMAP, POP3 and SMTP',
+      icon: Smartphone,
+      group: 'security',
+    },
+    {
+      id: 'signin-security',
+      label: 'Sign-in Security',
       description: 'Passkeys, verification codes and account activity',
       icon: KeyRound,
+      group: 'security',
     },
     {
       id: 'password',
       label: 'Password',
       description: 'Update your RevletMail account password',
       icon: Lock,
+      group: 'security',
     },
   ];
 
@@ -735,17 +749,33 @@ export function GmailSettingsModal({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
           {mobileView === 'menu' && (
             <nav aria-label="Settings sections" className="flex-1 overflow-y-auto overscroll-contain bg-slate-50 px-3 py-2 sm:hidden">
-              {settingsSections.map((section) => (
-                <button key={section.id} type="button"
-                  onClick={() => { setActiveTab(section.id); setMobileView('detail'); }}
-                  className="flex min-h-14 w-full items-center gap-3 border-b border-slate-200/80 px-2 py-2.5 text-left transition-colors active:bg-slate-100">
-                  <section.icon className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-slate-950">{section.label}</span>
-                    <span className="mt-0.5 block text-xs text-slate-500">{section.description}</span>
-                  </span>
-                  <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" aria-hidden="true" />
-                </button>
+              {settingsSections.reduce((groups: Array<{ group: 'preferences' | 'security'; sections: typeof settingsSections }>, section) => {
+                if (!groups.some((g) => g.group === section.group)) {
+                  groups.push({ group: section.group, sections: [section] });
+                } else {
+                  const g = groups.find((g) => g.group === section.group)!;
+                  g.sections.push(section);
+                }
+                return groups;
+              }, []).map(({ group, sections }) => (
+                <div key={group}>
+                  <div className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    {group === 'preferences' ? 'Preferences' : 'Security'}
+                  </div>
+                  {sections.map((section) => (
+                    <button key={section.id} type="button"
+                      onClick={() => { setActiveTab(section.id); setMobileView('detail'); }}
+                      className="flex min-h-14 w-full items-center gap-3 border-b border-slate-200/80 px-2 py-2.5 text-left transition-colors active:bg-slate-100">
+                      <section.icon className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold text-slate-950">{section.label}</span>
+                        <span className="mt-0.5 block text-xs text-slate-500">{section.description}</span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" aria-hidden="true" />
+                    </button>
+                  ))}
+                  <div className="h-[1px] bg-slate-200 mb-1 mt-2" />
+                </div>
               ))}
             </nav>
           )}
@@ -755,28 +785,41 @@ export function GmailSettingsModal({
             aria-label="Settings sections"
             className="hidden sm:flex sm:w-60 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50 p-3 space-y-0.5 overflow-y-auto custom-scrollbar select-none"
           >
-            <div className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Preferences
-            </div>
-            {settingsSections.map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id as SettingsTab)}
-                  className={cn(
-                    'group w-full h-[34px] px-2.5 rounded-lg text-left text-xs transition-all duration-150 active:scale-[0.98] flex items-center gap-2.5',
-                    isActive
-                      ? 'bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs'
-                      : 'text-slate-700 font-medium hover:text-slate-950 hover:bg-slate-100 border border-transparent'
-                  )}
-                >
-                  <tab.icon className={cn('w-4 h-4 shrink-0 transition-all duration-150 group-hover:scale-110', isActive ? 'text-slate-950 stroke-[2]' : 'text-slate-500 group-hover:text-slate-700')} />
-                  <span className="truncate">{tab.label}</span>
-                </button>
-              );
-            })}
+            {settingsSections.reduce((groups: Array<{ group: 'preferences' | 'security'; sections: typeof settingsSections }>, section) => {
+              if (!groups.some((g) => g.group === section.group)) {
+                groups.push({ group: section.group, sections: [section] });
+              } else {
+                const g = groups.find((g) => g.group === section.group)!;
+                g.sections.push(section);
+              }
+              return groups;
+            }, []).map(({ group, sections }) => (
+              <div key={group}>
+                <div className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  {group === 'preferences' ? 'Preferences' : 'Security'}
+                </div>
+                {sections.map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id as SettingsTab)}
+                      className={cn(
+                        'group w-full h-[34px] px-2.5 rounded-lg text-left text-xs transition-all duration-150 active:scale-[0.98] flex items-center gap-2.5',
+                        isActive
+                          ? 'bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs'
+                          : 'text-slate-700 font-medium hover:text-slate-950 hover:bg-slate-100 border border-transparent'
+                      )}
+                    >
+                      <tab.icon className={cn('w-4 h-4 shrink-0 transition-all duration-150 group-hover:scale-110', isActive ? 'text-slate-950 stroke-[2]' : 'text-slate-500 group-hover:text-slate-700')} />
+                      <span className="truncate">{tab.label}</span>
+                    </button>
+                  );
+                })}
+                <div className="h-[1px] bg-slate-200 mb-1 mt-2" />
+              </div>
+            ))}
           </nav>
 
           {/* Main Tab Content */}
@@ -975,7 +1018,8 @@ export function GmailSettingsModal({
           {/* 2. ACCOUNTS & SIGNATURES TAB */}
           {activeTab === 'accounts' && (
             <div className="space-y-6 max-w-3xl">
-              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80 space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-6 divide-y divide-slate-100">
+                <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-bold text-slate-900 text-sm">Send Mail As</h3>
@@ -1057,8 +1101,9 @@ export function GmailSettingsModal({
                         }}
                       />
                     </div>
-                  )}
-                </div>
+                )}
+              </div>
+              </div>
               </div>
             </div>
           )}
@@ -1066,7 +1111,8 @@ export function GmailSettingsModal({
           {/* 3. SNIPPETS & TEMPLATES TAB */}
           {activeTab === 'snippets' && (
             <div className="space-y-6 max-w-3xl">
-              <div className="flex items-center justify-between">
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-6 divide-y divide-slate-100">
+                <div className="flex items-center justify-between">
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm">Custom Snippets &amp; Templates</h3>
                   <p className="text-[11px] text-slate-500">
@@ -1328,12 +1374,14 @@ export function GmailSettingsModal({
                 )}
               </div>
             </div>
+          </div>
           )}
 
-          {/* 3. PASSWORD TAB */}
+          {/* 7. PASSWORD TAB */}
           {activeTab === 'password' && (
-            <div className="space-y-5 max-w-xl">
-              <div className="space-y-1">
+            <div className="space-y-6 max-w-xl">
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-5 divide-y divide-slate-100">
+                <div className="space-y-1">
                 <h3 className="font-bold text-slate-900 text-sm">Change Mailbox Password</h3>
                 <p className="text-[11px] text-slate-500">
                   Update the password you use to sign in to RevletMail. New password must be at least 8 characters long.
@@ -1429,13 +1477,15 @@ export function GmailSettingsModal({
                 </div>
 
               </form>
+              </div>
             </div>
           )}
 
           {/* 4. FILTERS & BLOCKED SENDERS TAB */}
           {activeTab === 'filters' && (
             <div className="space-y-6 max-w-3xl">
-              {/* Blocked Senders Section */}
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-6 divide-y divide-slate-100">
+                {/* Blocked Senders Section */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
@@ -1513,12 +1563,27 @@ export function GmailSettingsModal({
                 )}
               </div>
             </div>
+          </div>
           )}
 
-          {/* 6. SECURITY & MFA TAB */}
-          {activeTab === 'mfa' && (
+          {/* 5. APP PASSWORDS TAB */}
+          {activeTab === 'app-passwords' && (
+            <div className="space-y-6 max-w-2xl">
+              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+                <div className="space-y-1">
+                  <h3 className="font-bold text-slate-900 text-sm">App Passwords</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Create device passwords to sign in to IMAP, POP3 and SMTP clients (e.g. Apple Mail, Outlook, Thunderbird).
+                  </p>
+                </div>
+                {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
+              </div>
+            </div>
+          )}
+
+          {/* 6. SIGN-IN SECURITY TAB */}
+          {activeTab === 'signin-security' && (
             <div className="space-y-5 max-w-2xl">
-              {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
               {mfaLoading ? (
                 <div className="space-y-4">
                   {Array.from({ length: 3 }).map((_, idx) => (
