@@ -16,6 +16,7 @@ const BLOCKED_PATTERNS = [
 
 const PUBLIC_PATHS = [
   '/login',
+  '/.well-known/autoconfig/mail/config-v1.1.xml',
   '/robots.txt',
   '/sitemap.xml',
   '/opengraph-image',
