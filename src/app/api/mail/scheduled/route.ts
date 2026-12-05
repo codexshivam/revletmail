@@ -220,7 +220,7 @@ export async function POST(req: NextRequest) {
         actorUid: session.userId || session.email,
         ownerEmail: session.email.toLowerCase(),
         fromEmail,
-        fromName: String(body.fromName || liveAuth.displayName || session.displayName || fromEmail),
+        fromName: String(body.fromName || liveAuth.displayName || session.email.split('@')[0] || fromEmail),
         to,
         cc,
         bcc,

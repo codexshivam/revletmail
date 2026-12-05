@@ -2169,47 +2169,89 @@ export function GmailSettingsModal({
         {/* Footer */}
         <div
           className={cn(
-            'px-4 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 bg-slate-50 items-center justify-between shrink-0',
+            'px-4 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 bg-slate-50 shrink-0',
             mobileView === 'menu' ? 'hidden sm:flex' : 'flex'
           )}
         >
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onClose}
-            className="h-8 px-3.5 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-950 rounded-lg shadow-2xs"
-          >
-            Cancel
-          </Button>
-          {activeTab === 'password' ? (
+          <div className="flex-1 text-xs text-slate-500 space-y-1">
+            <a
+              href="https://revlet.me/privacy/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-600 hover:text-slate-900 underline"
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="https://revlet.me/terms/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-600 hover:text-slate-900 underline"
+            >
+              Terms of Service
+            </a>
+            <a
+              href="https://revlet.me/cookies/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-600 hover:text-slate-900 underline"
+            >
+              Cookie Policy
+            </a>
+            <a
+              href="https://app.revlet.me/management/settings#privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-slate-600 hover:text-slate-900 underline"
+            >
+              Data Subject Rights (DSAR)
+            </a>
+            <a
+              href="mailto:revlet@shivm.co"
+              className="text-slate-600 hover:text-slate-900 underline"
+            >
+              Privacy Contact
+            </a>
+          </div>
+          <div className="flex items-center gap-2">
             <Button
               type="button"
+              variant="outline"
               size="sm"
-              onClick={() => handleUpdatePassword()}
-              disabled={isUpdatingPassword}
-              className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs flex items-center gap-1.5"
+              onClick={onClose}
+              className="h-8 px-3.5 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-950 rounded-lg shadow-2xs"
             >
-              {isUpdatingPassword ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Updating Password...</span>
-                </>
-              ) : (
-                'Update Password'
-              )}
+              Cancel
             </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleSaveAll}
-              disabled={isSaving}
-              className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs"
-            >
-              {isSaving ? 'Saving...' : 'Save Changes'}
-            </Button>
-          )}
+            {activeTab === 'password' ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => handleUpdatePassword()}
+                disabled={isUpdatingPassword}
+                className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs flex items-center gap-1.5"
+              >
+                {isUpdatingPassword ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Updating Password...</span>
+                  </>
+                ) : (
+                  'Update Password'
+                )}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSaveAll}
+                disabled={isSaving}
+                className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs"
+              >
+                {isSaving ? 'Saving...' : 'Save Changes'}
+              </Button>
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

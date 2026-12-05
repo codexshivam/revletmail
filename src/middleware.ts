@@ -72,7 +72,16 @@ async function getEdgeMasterKey(): Promise<CryptoKey | null> {
   );
 }
 
+async function computeUaHashEdge(userAgent: string | null | undefined): Promise<string | undefined> {
+  if (!userAgent || typeof userAgent !== 'string') return undefined;
+  const normalized = userAgent.trim().replace(/\s+/g, ' ').toLowerCase();
+  const buf = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized));
+  const hex = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return hex.slice(0, 16);
+}
+
 async function verifySessionTokenEdge(
+  req: NextRequest,
   token: string | undefined
 ): Promise<{ valid: boolean; role?: string; mfaPending?: boolean; mfaVerified?: boolean; factorVerified?: boolean; orgId: string; userId: string; jti: string; iat: number } | null> {
   if (!token || typeof token !== 'string') return null;
@@ -103,14 +112,15 @@ async function verifySessionTokenEdge(
     );
     const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as {
       orgId: string; userId: string; jti: string; iat: number; factorVerified?: boolean; purpose?: string;
-      exp?: number;
-      role?: string;
-      mfaPending?: boolean;
-      mfaVerified?: boolean;
+      exp?: number; role?: string; mfaPending?: boolean; mfaVerified?: boolean; uaHash?: string;
     };
     if (!parsed || parsed.purpose !== 'session' || typeof parsed.exp !== 'number' || Date.now() >= parsed.exp) {
       return null;
     }
+    // Client-context binding: reject if session was bound to a different UA.
+    const expectedUaHash = await computeUaHashEdge(req.headers.get('user-agent'));
+    if (parsed.uaHash && expectedUaHash && parsed.uaHash !== expectedUaHash) return null;
+
     return {
       ...parsed,
       valid: true,
@@ -188,7 +198,7 @@ async function handleRequest(request: NextRequest) {
       pathname.startsWith('/mail/') ||
       pathname.startsWith('/api/'));
 
-  let verified = sessionCookie ? await verifySessionTokenEdge(sessionCookie) : null;
+  let verified = sessionCookie ? await verifySessionTokenEdge(request, sessionCookie) : null;
 
   if (verified && (isProtected || ['/login', '/api/auth/me', '/api/auth/mfa'].includes(pathname))) {
     try {

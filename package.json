@@ -50,6 +50,7 @@
     "@radix-ui/react-toast": "^1.2.6",
     "@radix-ui/react-tooltip": "^1.4.1",
     "@simplewebauthn/server": "^14.1.0",
+    "@upstash/redis": "^1.41.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.0.0",

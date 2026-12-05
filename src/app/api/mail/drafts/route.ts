@@ -80,12 +80,6 @@ export async function POST(req: NextRequest) {
 
     const allowedSenders = new Set([
       session.email.toLowerCase(),
-      ...(Array.isArray(session.aliases) ? session.aliases.map((a) => a.toLowerCase()) : []),
-      ...(Array.isArray(session.sharedMailboxes)
-        ? session.sharedMailboxes
-            .filter((sm) => sm.accessLevel === 'FULL_ACCESS' || sm.accessLevel === 'SEND_AS')
-            .map((sm) => sm.email.toLowerCase())
-        : []),
     ]);
     const requestedFrom =
       typeof body.fromEmail === 'string' && body.fromEmail.trim()
@@ -98,7 +92,7 @@ export async function POST(req: NextRequest) {
       );
     }
     const senderEmail = requestedFrom;
-    const senderName = (typeof body.fromName === 'string' && body.fromName.trim()) || session.displayName || senderEmail.split('@')[0];
+    const senderName = (typeof body.fromName === 'string' && body.fromName.trim()) || session.email.split('@')[0];
     const bodyText = typeof body.bodyText === 'string' ? body.bodyText : '';
     const bodyHtml =
       typeof body.bodyHtml === 'string' && body.bodyHtml.trim()

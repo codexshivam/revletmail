@@ -36,16 +36,48 @@ function inlineImageType(bytes: Uint8Array): string | undefined {
   if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
 }
 
-async function inspectImageStream(body: ReadableStream<Uint8Array>) {
+// Magic-byte based file type detection for server-side validation.
+const MAGIC_BYTE_RULES: Array<{ mime: string; check: (b: Uint8Array) => boolean }> = [
+  { mime: 'image/png', check: (b) => b.length >= 8 && b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71 && b[4] === 13 && b[5] === 10 && b[6] === 26 && b[7] === 10 },
+  { mime: 'image/jpeg', check: (b) => b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  { mime: 'image/gif', check: (b) => b.length >= 6 && ['GIF87a', 'GIF89a'].includes(String.fromCharCode(...b.slice(0, 6))) },
+  { mime: 'image/webp', check: (b) => b.length >= 12 && String.fromCharCode(...b.slice(0, 4)) === 'RIFF' && String.fromCharCode(...b.slice(8, 12)) === 'WEBP' },
+  { mime: 'application/pdf', check: (b) => b.length >= 5 && String.fromCharCode(...b.slice(0, 5)) === '%PDF-' },
+  { mime: 'application/zip', check: (b) => b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04 },
+  { mime: 'application/msword', check: (b) => b.length >= 8 && b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0 },
+  { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', check: (b) => b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04 },
+];
+
+const DANGEROUS_MAGIC_BYTES: Array<{ name: string; check: (b: Uint8Array) => boolean }> = [
+  { name: 'PE/Windows executable (MZ)', check: (b) => b.length >= 2 && b[0] === 0x4d && b[1] === 0x5a },
+  { name: 'ELF executable', check: (b) => b.length >= 4 && b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46 },
+  { name: 'Mach-O executable', check: (b) => b.length >= 4 && ((b[0] === 0xca && b[1] === 0xfe && b[2] === 0xba && b[3] === 0xbe) || (b[0] === 0xcf && b[1] === 0xfa && b[2] === 0xed && b[3] === 0xfe)) },
+  { name: 'HTML document', check: (b) => b.length >= 15 && (String.fromCharCode(...b.slice(0, 15)).toLowerCase().startsWith('<!doctype html') || String.fromCharCode(...b.slice(0, 6)).toLowerCase() === '<html>') },
+  { name: 'SVG document', check: (b) => b.length >= 4 && String.fromCharCode(...b.slice(0, 4)).toLowerCase() === '<svg' },
+  { name: 'JavaScript source', check: (b) => b.length >= 11 && (String.fromCharCode(...b.slice(0, 11)).toLowerCase() === '<script>' || String.fromCharCode(...b.slice(0, 9)).toLowerCase() === '<?php ') },
+];
+
+function detectMimeFromMagicBytes(prefix: Uint8Array): string | undefined {
+  for (const rule of MAGIC_BYTE_RULES) {
+    if (rule.check(prefix)) return rule.mime;
+  }
+  return undefined;
+}
+
+function isDangerousFileType(prefix: Uint8Array): boolean {
+  return DANGEROUS_MAGIC_BYTES.some((rule) => rule.check(prefix));
+}
+
+async function readStreamPrefix(body: ReadableStream<Uint8Array>, length: number): Promise<{ prefix: Uint8Array; body: ReadableStream<Uint8Array> }> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
-  const prefix = new Uint8Array(12);
+  const prefix = new Uint8Array(length);
   let written = 0;
-  while (written < prefix.length) {
+  while (written < length) {
     const next = await reader.read();
     if (next.done) break;
     chunks.push(next.value);
-    const head = next.value.subarray(0, prefix.length - written);
+    const head = next.value.subarray(0, length - written);
     prefix.set(head, written);
     written += head.length;
   }
@@ -61,7 +93,12 @@ async function inspectImageStream(body: ReadableStream<Uint8Array>) {
     },
     cancel(reason) { return reader.cancel(reason); },
   });
-  return { type: inlineImageType(prefix.subarray(0, written)), body: stream };
+  return { prefix: prefix.subarray(0, written), body: stream };
+}
+
+async function inspectImageStream(body: ReadableStream<Uint8Array>) {
+  const { prefix, body: rest } = await readStreamPrefix(body, 12);
+  return { type: inlineImageType(prefix), body: rest };
 }
 
 export async function PUT(req: NextRequest) {
@@ -127,12 +164,27 @@ export async function POST(req: NextRequest) {
     }
     if (!/^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/i.test(type)) type = 'application/octet-stream';
 
+    // Server-side magic-byte validation: inspect leading bytes of the upload stream.
+    const { prefix, body: prefixedBody } = await readStreamPrefix(fileBody!, 16);
+    if (isDangerousFileType(prefix)) {
+      return NextResponse.json({ ok: false, error: 'Dangerous file type detected. Upload rejected.' }, { status: 415 });
+    }
+    const detectedMime = detectMimeFromMagicBytes(prefix);
+    if (detectedMime && type !== 'application/octet-stream' && detectedMime !== type) {
+      return NextResponse.json(
+        { ok: false, error: `File content (${detectedMime}) does not match declared type (${type}).` },
+        { status: 400 },
+      );
+    }
+    // Use detected MIME when client did not declare a specific type.
+    if (type === 'application/octet-stream' && detectedMime) type = detectedMime;
+
     const accountId = await resolveStalwartAccountIdForSession(session);
     const { authHeader } = getStalwartConfig();
     const jmap = await getJmapSessionMetadata().catch(() => null);
     const uploadUrl = buildJmapBlobUrl(jmap?.uploadUrl, `/jmap/upload/${encodeURIComponent(accountId)}/`, { accountId });
     let bytes = 0;
-    const boundedBody = fileBody.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    const boundedBody = prefixedBody.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         bytes += chunk.byteLength;
         if (bytes > declaredBytes) throw new Error('Upload length exceeded the declared size.');
@@ -227,6 +279,7 @@ export async function GET(req: NextRequest) {
         'Content-Type': allowInline ? preview.type! : 'application/octet-stream',
         'Content-Disposition': `${allowInline ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`,
         'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
         'Content-Security-Policy': allowInline && preview.type === 'application/pdf'
           ? "default-src 'none'; frame-ancestors 'self'"
           : "default-src 'none'; sandbox",

@@ -335,7 +335,7 @@ export async function PUT(req: NextRequest) {
       const { email, name, htmlSignature } = body.identityOverride;
       if (typeof email === 'string' && email.trim()) {
         const normEmail = email.trim().toLowerCase();
-        if (![session.email, ...session.aliases].some(e => e.toLowerCase() === normEmail))
+        if (![session.email].some(e => e.toLowerCase() === normEmail))
           return NextResponse.json({ ok: false, error: 'Unknown sending identity.' }, { status: 403 });
         state.identityOverrides[normEmail] = {
           name: typeof name === 'string' ? name.trim() : '',

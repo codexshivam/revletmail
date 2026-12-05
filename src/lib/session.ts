@@ -11,33 +11,24 @@ export interface MailUserSession {
   purpose?: 'session' | 'trusted-device';
   userId: string;
   email: string;
-  displayName: string;
-  firstName?: string;
-  lastName?: string;
-  role?: 'ORG_ADMIN' | 'SECURITY_ADMIN' | 'COMPLIANCE_ADMIN' | 'HELP_DESK_ADMIN' | 'MEMBER' | string;
   orgId: string;
-  orgDomain: string;
-  orgName: string;
-  aliases: string[];
-  sharedMailboxes?: SharedMailboxAccess[];
-  orgUnitPath: string;
-  isCatchAllTarget: boolean;
-  mfaPending?: boolean;
-  mfaVerified?: boolean;
-  factorVerified?: boolean;
-  enforceMfa?: boolean;
-  enrolledMethods?: string[];
-  stalwartAccountId?: string;
-  identities: Array<{
-    id: string;
-    name: string;
-    email: string;
-    isPrimary: boolean;
-    mayDelete: boolean;
-  }>;
+  role?: 'ORG_ADMIN' | 'SECURITY_ADMIN' | 'COMPLIANCE_ADMIN' | 'HELP_DESK_ADMIN' | 'MEMBER' | string;
   jti?: string;
+  uaHash?: string;
   iat?: number;
   exp: number;
+  mfaPending?: boolean;
+  mfaVerified?: boolean;
+}
+
+/**
+ * Computes a hashed fingerprint of the User-Agent string for client-context binding.
+ * Normalizes whitespace and truncates to 16 hex chars to avoid over-fitting.
+ */
+export function computeUaHash(userAgent: string | null | undefined): string | undefined {
+  if (!userAgent || typeof userAgent !== 'string') return undefined;
+  const normalized = userAgent.trim().replace(/\s+/g, ' ').toLowerCase();
+  return crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
 export const STEPUP_COOKIE_NAME = 'revlet_mail_stepup';
@@ -72,7 +63,7 @@ export function verifyStepUpToken(token: string | undefined | null, session: Mai
 }
 
 export const SESSION_COOKIE_NAME = 'revlet_mail_session';
-export const SESSION_COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 days in seconds
+export const SESSION_COOKIE_MAX_AGE = 24 * 60 * 60; // 24 hours in seconds
 
 function getMasterKey(): Buffer {
   const secret = (process.env.TOKEN_ENCRYPTION_SECRET || '').trim();
@@ -100,12 +91,20 @@ export function createSessionToken(
 
   const now = Date.now();
   const exp = payload.mfaPending ? Math.min(payload.exp ?? Infinity, now + 600_000) : payload.exp ?? now + SESSION_COOKIE_MAX_AGE * 1000;
+  // Data minimization: only include essential auth claims in the session cookie.
+  // Aliases, shared mailboxes, identities, and org metadata are fetched on demand
+  // from /api/auth/me or JMAP instead of being stored in every cookie.
   const sessionData: MailUserSession = {
-    ...payload,
     purpose: payload.purpose ?? 'session',
+    userId: payload.userId,
+    email: payload.email,
+    orgId: payload.orgId,
+    role: payload.role,
     jti: payload.jti || crypto.randomUUID(),
     iat: payload.iat || now,
     exp,
+    mfaPending: payload.mfaPending,
+    mfaVerified: payload.mfaVerified,
   };
 
   const plaintext = Buffer.from(JSON.stringify(sessionData), 'utf8');
@@ -119,7 +118,7 @@ export function createSessionToken(
  * Decrypts and validates an encrypted session token.
  * Returns null if token is malformed, tampered with, expired, or issued for another purpose.
  */
-export function verifySessionToken(token: string, purpose: MailUserSession['purpose'] = 'session'): MailUserSession | null {
+export function verifySessionToken(token: string, purpose: MailUserSession['purpose'] = 'session', expectedUaHash?: string): MailUserSession | null {
   if (!token || typeof token !== 'string') return null;
 
   const parts = token.split('.');
@@ -145,6 +144,8 @@ export function verifySessionToken(token: string, purpose: MailUserSession['purp
     if (!session || typeof session.exp !== 'number') return null;
     if (Date.now() >= session.exp) return null;
     if (session.purpose !== purpose) return null;
+    // Client-context binding: reject if session was bound to a different UA.
+    if (session.uaHash && expectedUaHash && session.uaHash !== expectedUaHash) return null;
 
     return session;
   } catch {

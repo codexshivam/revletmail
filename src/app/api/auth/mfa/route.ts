@@ -1,11 +1,17 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  enforceRateLimit,
+  hashKey,
+  isUpstashConfigured,
+} from '@/lib/cache/upstash';
 import { mailSecurityState } from '@/lib/mail-security-state';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { requireStepUpMfa, requireSessionAllowPendingMfa } from '@/lib/route-auth';
 import {
   createSessionToken,
   createStepUpToken,
+  computeUaHash,
   MailUserSession,
   SESSION_COOKIE_MAX_AGE,
   SESSION_COOKIE_NAME,
@@ -140,7 +146,8 @@ function getEnrolledMethods(rec: UserMfaRecord): string[] {
 function upgradeSessionIfPending(
   res: NextResponse,
   session: MailUserSession,
-  rec: UserMfaRecord
+  rec: UserMfaRecord,
+  userAgent: string | null | undefined
 ): NextResponse {
   const methods = getEnrolledMethods(rec);
   const upgraded: Omit<MailUserSession, 'exp'> = {
@@ -148,24 +155,11 @@ function upgradeSessionIfPending(
     iat: session.iat,
     userId: session.userId,
     email: session.email,
-    displayName: session.displayName,
-    firstName: session.firstName,
-    lastName: session.lastName,
     role: session.role,
     orgId: session.orgId,
-    orgDomain: session.orgDomain,
-    orgName: session.orgName,
-    aliases: session.aliases,
-    sharedMailboxes: session.sharedMailboxes,
-    orgUnitPath: session.orgUnitPath,
-    isCatchAllTarget: session.isCatchAllTarget,
-    enforceMfa: session.enforceMfa,
-    enrolledMethods: methods,
     mfaPending: false,
     mfaVerified: true,
-    factorVerified: true,
-    ...(session.stalwartAccountId ? { stalwartAccountId: session.stalwartAccountId } : {}),
-    identities: session.identities,
+    uaHash: computeUaHash(userAgent),
   };
   const nextToken = createSessionToken(upgraded);
   const secure = process.env.NODE_ENV === 'production';
@@ -180,12 +174,12 @@ function upgradeSessionIfPending(
   });
   res.cookies.set({
     name: 'revletmail_mfa_trusted',
-    value: createSessionToken({ ...upgraded, purpose: 'trusted-device', jti: undefined, exp: Date.now() + 30 * 86400_000 }),
+    value: createSessionToken({ ...upgraded, purpose: 'trusted-device', jti: crypto.randomUUID(), exp: Date.now() + 7 * 86400_000 }),
     httpOnly: true,
     secure,
     sameSite: 'lax',
     path: '/',
-    maxAge: 30 * 24 * 3600,
+    maxAge: 7 * 24 * 3600,
   });
   return res;
 }
@@ -284,7 +278,7 @@ async function getMfa(req: NextRequest) {
     ok: true,
     mfaPending: Boolean(auth.session.mfaPending && !auth.session.mfaVerified),
     mfaVerified: Boolean(auth.session.mfaVerified),
-    enforceMfa: enforceMfa || Boolean(auth.session.enforceMfa),
+    enforceMfa: enforceMfa || false,
     hasEnrolledMfa: enrolledMethods.length > 0,
     enrolledMethods,
     mfa: {
@@ -311,7 +305,7 @@ async function postMfa(req: NextRequest) {
   const enrolledBefore = getEnrolledMethods(rec);
   const isFirstTimeSetup =
     (session.mfaPending || !session.mfaVerified) &&
-    (enforceMfa || session.enforceMfa) &&
+    enforceMfa &&
     enrolledBefore.length === 0;
   const isFullyVerified = !session.mfaPending && Boolean(session.mfaVerified);
 
@@ -354,8 +348,21 @@ async function postMfa(req: NextRequest) {
     if (typeof password !== 'string' || !password || password.length > 1024) {
       return NextResponse.json({ ok: false, code: 'CONFIRM_PASSWORD', error: 'Confirm your password to enroll your first factor.' }, { status: 403 });
     }
-    const limit = await checkRateLimit(`password:${session.orgId}:${session.userId}`, 5);
-    if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+    const ipHash = hashKey(clientIp);
+    const uidHash = hashKey(`${session.orgId}:${session.userId}`);
+    if (isUpstashConfigured) {
+      const limit = await enforceRateLimit({
+        key: `password:acct:${uidHash}`,
+        limit: 5,
+        windowSec: 900,
+        bucket: 'auth',
+      });
+      if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
+    } else {
+      const limit = await checkRateLimit(`password:${session.orgId}:${session.userId}`, 5);
+      if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
+    }
     const { url, secret } = getMfaControlPlane();
     const res = await fetch(`${url}/api/mail/v1/auth`, { method: 'POST', cache: 'no-store',
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
@@ -365,15 +372,30 @@ async function postMfa(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Password verification failed.' }, { status: 403 });
   }
   const attemptKey = `mfa:${session.orgId}:${session.userId}`;
+  const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+  const ipHash = hashKey(clientIp);
+  const ipAttemptKey = `mfa:ip:${ipHash}`;
+  const uidAttemptKey = `mfa:acct:${hashKey(attemptKey)}`;
   let windowEnd: number | undefined;
   if (['totp_enable', 'totp_disable', 'step_up_verify', 'secondary_email_verify', 'passkey_register_verify'].includes(action)) {
-    const limit = await checkRateLimit(attemptKey, 5);
-    windowEnd = limit.windowEnd;
-    if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many verification attempts.' }, { status: 429 });
+    if (isUpstashConfigured) {
+      const ipLimit = await enforceRateLimit({ key: ipAttemptKey, limit: 10, windowSec: 900, bucket: 'auth' });
+      if (!ipLimit.allowed) return NextResponse.json({ ok: false, error: 'Too many verification attempts from this IP.' }, { status: 429 });
+      const limit = await enforceRateLimit({ key: uidAttemptKey, limit: 5, windowSec: 900, bucket: 'auth' });
+      windowEnd = limit.resetAt;
+      if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many verification attempts.' }, { status: 429 });
+    } else {
+      const ipLimit = await checkRateLimit(ipAttemptKey, 10);
+      if (!ipLimit.allowed) return NextResponse.json({ ok: false, error: 'Too many verification attempts from this IP.' }, { status: 429 });
+      const limit = await checkRateLimit(attemptKey, 5);
+      windowEnd = limit.windowEnd;
+      if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many verification attempts.' }, { status: 429 });
+    }
   }
   async function saveVerification() {
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     if (windowEnd) await mailSecurityState({ action: 'clear-limit', key: attemptKey, maxRequests: 5, windowMs: 900000, windowEnd }).catch(() => {});
+    await mailSecurityState({ action: 'clear-limit', key: ipAttemptKey, maxRequests: 10, windowMs: 900000, windowEnd }).catch(() => {});
   }
 
   if (action === 'totp_setup') {
@@ -400,13 +422,13 @@ async function postMfa(req: NextRequest) {
       action: 'MFA_TOTP_ENROLLED',
       target: session.email,
     });
-    return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec);
+    return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec, req.headers.get('user-agent'));
   }
 
   if (action === 'totp_disable') {
     const remainingOtherFactors =
       rec.passkeys.length > 0 || (rec.secondaryEmailVerified && Boolean(rec.secondaryEmail));
-    if ((enforceMfa || session.enforceMfa) && !remainingOtherFactors) {
+    if (enforceMfa && !remainingOtherFactors) {
       return NextResponse.json(
         {
           ok: false,
@@ -465,7 +487,7 @@ async function postMfa(req: NextRequest) {
   if (action === 'secondary_email_remove') {
     const remainingOtherFactors =
       rec.passkeys.length > 0 || (rec.totpEnabled && Boolean(rec.totpSecret));
-    if ((enforceMfa || session.enforceMfa) && !remainingOtherFactors) {
+    if (enforceMfa && !remainingOtherFactors) {
       return NextResponse.json(
         {
           ok: false,
@@ -496,7 +518,7 @@ async function postMfa(req: NextRequest) {
       user: {
         id: Buffer.from(session.userId, 'utf8').toString('base64url'),
         name: session.email,
-        displayName: session.displayName,
+        displayName: session.email,
       },
     });
   }
@@ -537,7 +559,7 @@ async function postMfa(req: NextRequest) {
       action: 'MFA_PASSKEY_ENROLLED',
       target: session.email,
     });
-    return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec);
+    return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec, req.headers.get('user-agent'));
   }
 
   if (action === 'passkey_remove') {
@@ -547,7 +569,7 @@ async function postMfa(req: NextRequest) {
       nextPasskeys.length > 0 ||
       (rec.totpEnabled && Boolean(rec.totpSecret)) ||
       (rec.secondaryEmailVerified && Boolean(rec.secondaryEmail));
-    if ((enforceMfa || session.enforceMfa) && !remainingOtherFactors) {
+    if (enforceMfa && !remainingOtherFactors) {
       return NextResponse.json(
         {
           ok: false,
@@ -592,7 +614,7 @@ async function postMfa(req: NextRequest) {
     if (!targetEmail || !targetEmail.includes('@')) {
       return NextResponse.json({ ok: false, error: 'Valid secondary email required.' }, { status: 400 });
     }
-    const limit = await checkRateLimit(`mfa-send:${session.orgId}:${session.userId}`, 1, 30_000);
+    const limit = await enforceRateLimit({ key: `mfa-send:acct:${hashKey(`${session.orgId}:${session.userId}`)}`, limit: 1, windowSec: 30, bucket: 'auth' });
     if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Please wait before requesting another code.' }, { status: 429 });
 
     const code = String(crypto.randomInt(100000, 999999));
@@ -656,9 +678,9 @@ async function postMfa(req: NextRequest) {
     rec.secondaryEmailVerified = true;
     rec.secondaryOtpHash = undefined;
     await saveVerification();
-    if (enrollingEmail) return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec);
+    if (enrollingEmail) return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec, req.headers.get('user-agent'));
     const stepUpToken = createStepUpToken(session, 'secondary_email');
-    const res = upgradeSessionIfPending(NextResponse.json({ ok: true, stepUpToken }), session, rec);
+    const res = upgradeSessionIfPending(NextResponse.json({ ok: true, stepUpToken }), session, rec, req.headers.get('user-agent'));
     res.cookies.set({
       name: STEPUP_COOKIE_NAME,
       value: stepUpToken,
@@ -749,7 +771,7 @@ async function postMfa(req: NextRequest) {
       metadata: { method },
     });
 
-    const res = upgradeSessionIfPending(NextResponse.json({ ok: true, stepUpToken }), session, rec);
+    const res = upgradeSessionIfPending(NextResponse.json({ ok: true, stepUpToken }), session, rec, req.headers.get('user-agent'));
     res.cookies.set({
       name: STEPUP_COOKIE_NAME,
       value: stepUpToken,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   verifySessionToken,
   createSessionToken,
+  computeUaHash,
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
@@ -35,7 +36,6 @@ export async function GET(req: NextRequest) {
 
   let updatedSession = { ...session };
   let tokenNeedsRefresh = false;
-  let aliasesChanged = false;
 
   const controlPlaneUrl = (
     process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
@@ -43,6 +43,7 @@ export async function GET(req: NextRequest) {
   const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
 
   if (!internalSecret || !session.orgId || !session.userId) return NextResponse.json({ ok: false, user: null }, { status: 503 });
+  let verifyData: any;
   if (internalSecret && session.orgId && (session.userId || session.email)) {
     try {
       const qs = new URLSearchParams({
@@ -74,7 +75,7 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      const verifyData = await verifyRes.json();
+      verifyData = await verifyRes.json();
       const liveMb = verifyData?.mailbox;
       const liveOrg = verifyData?.organization;
       if (!verifyData?.ok || !verifyData?.active || !liveMb) {
@@ -101,67 +102,23 @@ export async function GET(req: NextRequest) {
       }
 
       // Check org-enforced MFA
-      if (liveOrg?.enforceMfa && !session.factorVerified) {
+      if (liveOrg?.enforceMfa && !session.mfaVerified) {
         return NextResponse.json(
           { ok: false, user: null, mfaPending: true, error: 'MFA verification required.' },
           { status: 403 }
         );
       }
 
-      const liveAliases: string[] = Array.isArray(liveMb.aliases) ? liveMb.aliases : [];
-      const prevAliases: string[] = Array.isArray(session.aliases) ? session.aliases : [];
-      aliasesChanged =
-        liveAliases.length !== prevAliases.length ||
-        liveAliases.some((a) => !prevAliases.includes(a)) ||
-        prevAliases.some((a) => !liveAliases.includes(a));
-
-      if (aliasesChanged) {
-        updatedSession.aliases = liveAliases;
-        tokenNeedsRefresh = true;
-      }
-
-      const displayName = liveMb.displayName || session.displayName;
-      const primary = liveMb.primaryEmail || session.email;
-      const identities = [primary, ...liveAliases].map((email, index) => ({
-        id: index ? `id-alias-${session.userId}-${index - 1}` : `id-primary-${session.userId}`,
-        name: displayName, email, isPrimary: index === 0, mayDelete: index !== 0,
-      }));
-      if (primary !== session.email || JSON.stringify(session.identities) !== JSON.stringify(identities)) {
-        updatedSession.email = primary;
-        updatedSession.identities = identities;
-        tokenNeedsRefresh = true;
-      }
-      if (liveMb.displayName && liveMb.displayName !== session.displayName) {
-        updatedSession.displayName = liveMb.displayName;
-        tokenNeedsRefresh = true;
-      }
-
+      // Sync role from control plane if changed
       if (liveMb.role && liveMb.role !== session.role) {
         updatedSession.role = liveMb.role;
         tokenNeedsRefresh = true;
       }
 
-      if (Boolean(liveMb.isCatchAllTarget) !== Boolean(session.isCatchAllTarget)) {
-        updatedSession.isCatchAllTarget = Boolean(liveMb.isCatchAllTarget);
+      // Sync email from control plane if changed
+      if (liveMb.primaryEmail && liveMb.primaryEmail !== session.email) {
+        updatedSession.email = liveMb.primaryEmail;
         tokenNeedsRefresh = true;
-      }
-
-      if (
-        (liveMb.stalwartAccountId || undefined) !== session.stalwartAccountId
-      ) {
-        updatedSession.stalwartAccountId = liveMb.stalwartAccountId || undefined;
-        tokenNeedsRefresh = true;
-      }
-
-      if (Array.isArray(liveMb.sharedMailboxes)) {
-        const liveShared = liveMb.sharedMailboxes;
-        const prevShared = Array.isArray(session.sharedMailboxes)
-          ? session.sharedMailboxes
-          : [];
-        if (JSON.stringify(liveShared) !== JSON.stringify(prevShared)) {
-          updatedSession.sharedMailboxes = liveShared;
-          tokenNeedsRefresh = true;
-        }
       }
     } catch (err) {
       console.warn('[/api/auth/me] Failed to verify session with control plane:', err);
@@ -172,17 +129,33 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Only sync Stalwart aliases when the alias list actually changed (avoids full Stalwart scan on every load)
-  if (aliasesChanged && Array.isArray(updatedSession.aliases) && updatedSession.aliases.length > 0) {
-    ensureStalwartAliases(updatedSession.email, updatedSession.aliases).catch(() => {});
-  }
+  // Build full user object from control plane data for the API response.
+  // Session cookie only holds minimal claims; full profile is fetched on demand.
+  const fullUser = {
+    ...updatedSession,
+    email: verifyData?.mailbox?.primaryEmail || updatedSession.email,
+    displayName: verifyData?.mailbox?.displayName || '',
+    firstName: verifyData?.mailbox?.firstName || '',
+    lastName: verifyData?.mailbox?.lastName || '',
+    orgDomain: verifyData?.organization?.domain || '',
+    orgName: verifyData?.organization?.name || '',
+    aliases: Array.isArray(verifyData?.mailbox?.aliases) ? verifyData.mailbox.aliases : [],
+    sharedMailboxes: Array.isArray(verifyData?.mailbox?.sharedMailboxes) ? verifyData.mailbox.sharedMailboxes : [],
+    orgUnitPath: verifyData?.mailbox?.orgUnitPath || '/',
+    isCatchAllTarget: Boolean(verifyData?.mailbox?.isCatchAllTarget),
+    enforceMfa: Boolean(verifyData?.organization?.enforceMfa),
+    enrolledMethods: verifyData?.mailbox?.enrolledMethods || [],
+    stalwartAccountId: verifyData?.mailbox?.stalwartAccountId || undefined,
+    identities: Array.isArray(verifyData?.mailbox?.identities) ? verifyData.mailbox.identities : [],
+  };
 
   const res = NextResponse.json({
     ok: true,
-    user: updatedSession,
+    user: fullUser,
   });
 
   if (tokenNeedsRefresh) {
+    updatedSession.uaHash = computeUaHash(req.headers.get('user-agent'));
     const newToken = createSessionToken(updatedSession);
     res.cookies.set({
       name: SESSION_COOKIE_NAME,

@@ -763,7 +763,7 @@ export function JmapWebmailClient({
     if (!trimmed) return '';
     if (trimmed.includes('@') && !trimmed.endsWith('@')) return trimmed.toLowerCase();
     const fallbackDomain =
-      currentUser?.orgDomain ||
+      currentUser?.email?.split('@')[1] ||
       activeMailbox?.primary_email.split('@')[1] ||
       'revlet.me';
     return `${trimmed.replace(/@+$/, '')}@${fallbackDomain}`.toLowerCase();
@@ -771,15 +771,15 @@ export function JmapWebmailClient({
 
   const aliasEmailSet = useMemo(() => {
     return new Set(activeMailboxAliases.map((a) => normalizeAddress(a.alias_email)).filter(Boolean));
-  }, [activeMailboxAliases, currentUser?.orgDomain, activeMailbox?.primary_email]);
+  }, [activeMailboxAliases, currentUser?.email, activeMailbox?.primary_email]);
 
   const groupEmailSet = useMemo(() => {
     return new Set(activeMailboxGroups.map((g) => normalizeAddress(g.group_email)).filter(Boolean));
-  }, [activeMailboxGroups, currentUser?.orgDomain, activeMailbox?.primary_email]);
+  }, [activeMailboxGroups, currentUser?.email, activeMailbox?.primary_email]);
 
   const sharedMailboxEmailSet = useMemo(() => {
     return new Set((sharedMailboxes || []).map((sm) => normalizeAddress(sm.email)).filter(Boolean));
-  }, [sharedMailboxes, currentUser?.orgDomain, activeMailbox?.primary_email]);
+  }, [sharedMailboxes, currentUser?.email, activeMailbox?.primary_email]);
 
   const selectedSharedMailbox = useMemo(() => {
     if (!selectedAliasFilter) return null;
@@ -2610,11 +2610,9 @@ export function JmapWebmailClient({
 
   // User display name & org display name from database
   const userDisplayName =
-    currentUser?.displayName ||
-    (currentUser?.firstName
-      ? `${currentUser.firstName} ${currentUser?.lastName || ''}`.trim()
-      : activeMailbox?.display_name || 'User');
-  const orgDisplayName = currentUser?.orgName || activeOrg?.name || 'Revlet';
+    currentUser?.email?.split('@')[0] ||
+    activeMailbox?.display_name || 'User';
+  const orgDisplayName = activeOrg?.name || 'Revlet';
   const userPrimaryEmail =
     currentUser?.email || activeMailbox?.primary_email || '';
 
@@ -5581,14 +5579,14 @@ export function JmapWebmailClient({
               <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-100">
                 <span className="text-slate-500 font-medium shrink-0">Domain</span>
                 <span className="font-mono font-medium text-slate-900 truncate text-right">
-                  {currentUser?.orgDomain || orgDomains?.[0]?.domain_name || 'revlet.me'}
+                  {currentUser?.email?.split('@')[1] || orgDomains?.[0]?.domain_name || 'revlet.me'}
                 </span>
               </div>
 
               <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
                 <span className="text-slate-500 font-medium">Organizational Unit</span>
                 <span className="font-mono font-medium text-slate-900">
-                  {currentUser?.orgUnitPath || activeMailbox?.department_group || '/'}
+                  {activeMailbox?.department_group || '/'}
                 </span>
               </div>
 

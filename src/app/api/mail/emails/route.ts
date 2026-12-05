@@ -116,7 +116,7 @@ function mapRawJmapEmail(
     ? e.to.map((t: any) => ({ name: t.name || t.email, email: t.email }))
     : folder === 'drafts'
       ? []
-      : [{ name: session.displayName, email: session.email }];
+      : [{ name: session.email.split('@')[0], email: session.email }];
 
   const ccAddresses = Array.isArray(e.cc)
     ? e.cc.map((c: any) => ({ name: c.name || c.email, email: c.email }))
@@ -130,14 +130,7 @@ function mapRawJmapEmail(
   if (folder === 'sent' || folder === 'drafts') {
     targetDelivered = toAddresses[0]?.email || '';
   } else {
-    const sessionAliasesAndShared = [
-      ...(Array.isArray(session.aliases)
-        ? session.aliases.map((a: string) => a.toLowerCase())
-        : []),
-      ...(Array.isArray(session.sharedMailboxes)
-        ? session.sharedMailboxes.map((sm: any) => (sm.email || '').toLowerCase()).filter(Boolean)
-        : []),
-    ];
+    const sessionAliasesAndShared: string[] = [];
     const matchedAlias = toAddresses
       .concat(ccAddresses || [])
       .find((r: any) => r.email && sessionAliasesAndShared.includes(r.email.toLowerCase()));
@@ -715,7 +708,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Mailbox permissions could not be verified.' }, { status: 503 });
     }
     const grants = new Map<string, string>(
-      [...(session.sharedMailboxes || []).map(mailbox => ({ ...mailbox, accessLevel: 'READ_ONLY' })), ...live.mailbox.sharedMailboxes]
+      [...live.mailbox.sharedMailboxes]
         .map(mailbox => [String(mailbox.email).toLowerCase(), String(mailbox.accessLevel)])
     );
     const sharedRecipients = new Set<string>();
@@ -893,7 +886,7 @@ export async function POST(req: NextRequest) {
         : session.email.toLowerCase();
     const senderName =
       (typeof body.fromName === 'string' && body.fromName.trim()) ||
-      session.displayName ||
+      session.email.split('@')[0] ||
       requestedFrom.split('@')[0];
 
     const accountId = await resolveStalwartAccountIdForSession(session);

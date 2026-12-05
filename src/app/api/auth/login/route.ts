@@ -2,12 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   createSessionToken,
   verifySessionToken,
+  computeUaHash,
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
   MailUserSession,
 } from '@/lib/session';
 import { emitSiemAuditEvent } from '@/lib/governance-engine';
 import { mailSecurityState } from '@/lib/mail-security-state';
+import {
+  enforceRateLimit,
+  hashKey,
+  isUpstashConfigured,
+} from '@/lib/cache/upstash';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 
@@ -16,12 +22,36 @@ export async function POST(req: NextRequest) {
     const clientIp =
       req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() ||
       'unknown';
-    const ipLimit = await checkRateLimit(`login:ip:${clientIp}`, 15, 15 * 60 * 1000);
-    if (!ipLimit.allowed) {
-      return NextResponse.json(
-        { ok: false, error: 'Too many sign-in attempts. Please wait and try again.' },
-        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } },
+    const ipHash = hashKey(clientIp);
+
+    if (isUpstashConfigured) {
+      const ipLimit = await enforceRateLimit({
+        key: `login:ip:${ipHash}`,
+        limit: 15,
+        windowSec: 900,
+        bucket: 'auth',
+      });
+      if (!ipLimit.allowed) {
+        return NextResponse.json(
+          { ok: false, error: 'Too many sign-in attempts. Please wait and try again.' },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(ipLimit.retryAfterSec) },
+          },
+        );
+      }
+    } else {
+      const ipLimit = await checkRateLimit(
+        `login:ip:${clientIp}`,
+        15,
+        15 * 60 * 1000
       );
+      if (!ipLimit.allowed) {
+        return NextResponse.json(
+          { ok: false, error: 'Too many sign-in attempts. Please wait and try again.' },
+          { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } },
+        );
+      }
     }
 
     const body = await req.json().catch(() => ({}));
@@ -47,7 +77,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    {
+    const emailHash = hashKey(email);
+    if (isUpstashConfigured) {
+      const acctLimit = await enforceRateLimit({
+        key: `login:acct:${emailHash}`,
+        limit: 8,
+        windowSec: 900,
+        bucket: 'auth',
+      });
+      if (!acctLimit.allowed) {
+        return NextResponse.json(
+          { ok: false, error: 'Too many sign-in attempts for this account. Try again later.' },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(acctLimit.retryAfterSec) },
+          },
+        );
+      }
+    } else {
       const acctLimit = await checkRateLimit(`login:acct:${email}`, 8, 15 * 60 * 1000);
       if (!acctLimit.allowed) {
         return NextResponse.json(
@@ -111,7 +158,7 @@ export async function POST(req: NextRequest) {
     // Bind remembered-device trust strictly to the immutable mailbox userId (never email alone)
     const validDevice = Boolean(
       trustedSession &&
-        trustedSession.factorVerified &&
+        trustedSession.mfaVerified &&
         (trustedSession.iat ?? 0) > data.mailbox.sessionsRevokedAt &&
         trustedSession.userId === data.mailbox.id &&
         trustedSession.orgId === data.organization.id
@@ -130,26 +177,11 @@ export async function POST(req: NextRequest) {
     const sessionPayload: Omit<MailUserSession, 'exp'> = {
       userId: data.mailbox.id,
       email: data.mailbox.primaryEmail,
-      displayName: data.mailbox.displayName,
-      firstName: data.mailbox.firstName,
-      lastName: data.mailbox.lastName,
       role: data.mailbox.role || 'MEMBER',
       orgId: data.organization.id,
-      orgDomain: data.organization.domain,
-      orgName: data.organization.name,
-      aliases: Array.isArray(data.mailbox.aliases) ? data.mailbox.aliases : [],
-      sharedMailboxes: Array.isArray(data.mailbox.sharedMailboxes) ? data.mailbox.sharedMailboxes : [],
-      orgUnitPath: data.mailbox.orgUnitPath || '/',
-      isCatchAllTarget: Boolean(data.mailbox.isCatchAllTarget),
       mfaPending,
       mfaVerified: !mfaPending,
-      factorVerified: Boolean(isTrustedDevice),
-      enforceMfa,
-      enrolledMethods,
-      ...(typeof data.mailbox.stalwartAccountId === 'string' && data.mailbox.stalwartAccountId
-        ? { stalwartAccountId: data.mailbox.stalwartAccountId }
-        : {}),
-      identities: Array.isArray(data.mailbox.identities) ? data.mailbox.identities : [],
+      uaHash: computeUaHash(req.headers.get('user-agent')),
     };
 
     const token = createSessionToken(sessionPayload);

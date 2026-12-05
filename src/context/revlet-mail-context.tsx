@@ -47,7 +47,7 @@ import { StalwartAdminService } from '@/services/mail-directory-service';
 import { AwsSesDnsService } from '@/services/mail-dns-service';
 import { OutboundQuotaProxyService } from '@/services/outbound-quota';
 import { EphemeralPurgeEngine } from '@/services/ephemeral-purge';
-import { MailUserSession } from '@/lib/session';
+import { MailUserSession, SharedMailboxAccess } from '@/lib/session';
 
 interface ComposePrefill {
   composeId?: string;
@@ -1060,8 +1060,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
           const userOrg: Organization = {
             id: user.orgId,
-            name: user.orgName,
-            code: `REV-${user.orgDomain.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`,
+            name: '',
+            code: `REV-${(user.email.split('@')[1] || 'revlet.me').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`,
             retention_policy: 'EPHEMERAL_21D',
             monthly_outbound_limit: 1000,
             daily_outbound_limit: 100,
@@ -1075,39 +1075,23 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             created_at: new Date().toISOString(),
           };
 
-          const domainId = `dom-${user.orgDomain.replace(/[^a-zA-Z0-9]/g, '-')}`;
+          const domainId = `dom-${(user.email.split('@')[1] || 'revlet.me').replace(/[^a-zA-Z0-9]/g, '-')}`;
 
           const userMailbox: Mailbox = {
             id: user.userId,
             org_id: user.orgId,
             domain_id: domainId,
             primary_email: user.email,
-            display_name: user.displayName || user.email.split('@')[0],
+            display_name: user.email.split('@')[0],
             role: (user.role || 'MEMBER') as Mailbox['role'],
-            department_group: user.orgUnitPath || '/',
+            department_group: '/',
             quota_bytes: 2147483648,
             used_bytes: 14500000,
             is_active: true,
             created_at: new Date().toISOString(),
           };
 
-          const userAliases: EmailAlias[] = (user.aliases || []).map(
-            (aliasEmail: string, idx: number) => {
-              const cleanEmail = aliasEmail.includes('@') && !aliasEmail.endsWith('@')
-                ? aliasEmail
-                : `${aliasEmail.replace(/@+$/, '')}@${user.orgDomain}`;
-              return {
-                id: `alias-${user.userId}-${idx}`,
-                org_id: user.orgId,
-                domain_id: domainId,
-                mailbox_id: user.userId,
-                alias_email: cleanEmail,
-                display_name: user.displayName || user.email.split('@')[0],
-                can_send_as: true,
-                created_at: new Date().toISOString(),
-              };
-            }
-          );
+          const userAliases: EmailAlias[] = [];
 
           setOrganizations((prev) => {
             const existing = prev.find((o) => o.id === user.orgId);
@@ -1129,8 +1113,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             const savedName =
               existing?.display_name ||
               (typeof window !== 'undefined'
-                ? localStorage.getItem(`revlet_display_name_${user.email.toLowerCase()}`) || user.displayName
-                : user.displayName);
+                ? localStorage.getItem(`revlet_display_name_${user.email.toLowerCase()}`) || user.email.split('@')[0]
+                : user.email.split('@')[0]);
 
             const mergedMailbox: Mailbox = {
               ...userMailbox,
@@ -1206,7 +1190,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const data = await res.json();
       if (authGenerationRef.current !== reqGen || !data.ok) return;
       if (Array.isArray(data.groups)) {
-        const domainId = `dom-${user.orgDomain.replace(/[^a-zA-Z0-9]/g, '-')}`;
+        const domainId = `dom-${(user.email.split('@')[1] || 'revlet.me').replace(/[^a-zA-Z0-9]/g, '-')}`;
         const mappedGroups: GroupAlias[] = data.groups.map((g: any) => ({
           id: g.id,
           org_id: user.orgId,
@@ -1582,10 +1566,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     );
   }, [orgGroupAliases, activeMailbox]);
 
-  const sharedMailboxes = useMemo(
-    () => (Array.isArray(currentUser?.sharedMailboxes) ? currentUser.sharedMailboxes : []),
-    [currentUser?.sharedMailboxes]
-  );
+  const sharedMailboxes = useMemo<SharedMailboxAccess[]>(() => [], []);
 
   // Sorted JMAP Identities (PRD 4.1.2: Primary email ALWAYS first, aliases + send-as shared mailboxes below)
   const sortedJmapIdentities = useMemo(() => {
@@ -2361,7 +2342,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         sortedJmapIdentities.find((id) => id.id === input.fromIdentityId) ||
         sortedJmapIdentities[0] || {
           id: 'id-primary',
-          name: currentUser?.displayName || activeMailbox.display_name,
+          name: currentUser?.email?.split('@')[0] || activeMailbox.display_name,
           email: currentUser?.email || activeMailbox.primary_email,
           isPrimary: true,
           htmlSignature: '',
@@ -3155,7 +3136,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             orgId: activeOrg.id,
             folder: 'drafts',
             from: {
-              name: selectedId?.name || currentUser?.displayName || 'Me',
+              name: selectedId?.name || currentUser?.email?.split('@')[0] || 'Me',
               email: selectedId?.email || currentUser?.email || '',
             },
             to: draft.to.map((addr) => ({ name: addr.split('@')[0], email: addr })),
@@ -3179,7 +3160,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             attachments: draft.attachments || [],
             sizeBytes: draft.bodyText.length + 500,
             headers: {
-              messageId: `<draft-${newDraftId}@${currentUser?.orgDomain || 'revlet.me'}>`,
+              messageId: `<draft-${newDraftId}@${currentUser?.email?.split('@')[1] || 'revlet.me'}>`,
             },
           };
 

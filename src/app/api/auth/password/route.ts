@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   createSessionToken,
+  computeUaHash,
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
 
+import {
+  enforceRateLimit,
+  hashKey,
+  isUpstashConfigured,
+} from '@/lib/cache/upstash';
 import { requireSession, requireStepUpMfa } from '@/lib/route-auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 
@@ -35,8 +41,18 @@ export async function POST(req: NextRequest) {
       if (challenge) return challenge;
     }
 
-    const limited = await checkRateLimit(`password:${session.orgId}:${session.userId}`, 5);
-    if (!limited.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+    const ipHash = hashKey(clientIp);
+    const uidHash = hashKey(`${session.orgId}:${session.userId}`);
+    if (isUpstashConfigured) {
+      const ipLimit = await enforceRateLimit({ key: `password:ip:${ipHash}`, limit: 5, windowSec: 900, bucket: 'auth' });
+      if (!ipLimit.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
+      const acctLimit = await enforceRateLimit({ key: `password:acct:${uidHash}`, limit: 5, windowSec: 900, bucket: 'auth' });
+      if (!acctLimit.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
+    } else {
+      const limited = await checkRateLimit(`password:${session.orgId}:${session.userId}`, 5);
+      if (!limited.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
+    }
     const body = await req.json().catch(() => ({}));
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
@@ -119,7 +135,7 @@ export async function POST(req: NextRequest) {
     // Revoke all prior sessions for this user and issue a fresh rotated session cookie
 
     const { jti: _jti, iat: _iat, exp: _exp, ...rest } = session;
-    const rotatedToken = createSessionToken({ ...rest, iat: Math.max(Date.now(), data.sessionsRevokedAt + 1) });
+    const rotatedToken = createSessionToken({ ...rest, uaHash: computeUaHash(req.headers.get('user-agent')), iat: Math.max(Date.now(), data.sessionsRevokedAt + 1) });
 
     const response = NextResponse.json({
       ok: true,

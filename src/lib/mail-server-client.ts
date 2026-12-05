@@ -223,11 +223,6 @@ export async function resolveStalwartAccountIdForSession(session: {
       : '';
 
   if (accountIdCache.size >= 2048) accountIdCache.clear();
-  if (session.stalwartAccountId && session.stalwartAccountId.trim()) {
-    const id = session.stalwartAccountId.trim();
-    if (scopedKey) accountIdCache.set(scopedKey, { id, cachedAt: Date.now() });
-    return id;
-  }
 
   const cached = accountIdCache.get(scopedKey);
   if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {

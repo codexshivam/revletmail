@@ -16,13 +16,15 @@ export async function GET(req: NextRequest) {
   ).replace(/\/$/, '');
   const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
 
-  if (!internalSecret || !session.orgDomain) {
+  const orgDomain = session.email.split('@')[1] || '';
+
+  if (!internalSecret || !orgDomain) {
     return NextResponse.json({ ok: true, groups: [], mailboxes: [] });
   }
 
   try {
     const dirRes = await fetch(
-      `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(session.orgDomain)}&orgId=${encodeURIComponent(session.orgId)}`,
+      `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(orgDomain)}&orgId=${encodeURIComponent(session.orgId)}`,
       {
         headers: { Authorization: `Bearer ${internalSecret}` },
         cache: 'no-store',
