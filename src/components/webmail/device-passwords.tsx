@@ -38,18 +38,18 @@ export function DevicePasswords({ email }: { email: string }) {
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not update devices.'); }
     finally { setBusy(false); }
   }
-  return <section className="space-y-3 rounded-xl border p-4">
-    <h3 className="font-semibold">Devices and app passwords</h3>
-    <p>Use <code>{email}</code> and a device password on <code>mx.revlet.me</code>.</p>
-    <p className="text-sm">SSL/TLS ports · IMAP 993 · POP3 995 · SMTP 465</p>
+  return <section className="min-w-0 space-y-4">
+    <h3 className="font-semibold text-zinc-950">Device passwords</h3>
+    <p className="break-words text-zinc-700">Use <code>{email}</code> and a device password on <code>mx.revlet.me</code>.</p>
+    <p className="text-xs leading-relaxed text-zinc-600">SSL/TLS ports · IMAP 993 · POP3 995 · SMTP 465</p>
     {state && !state.blockedReason && <a className="underline" href="/api/auth/client-profile">Download Apple Mail profile</a>}
     {state?.blockedReason && <p>{state.blockedReason}</p>}
-    <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void change('POST'); }}>
+    <form className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={e => { e.preventDefault(); void change('POST'); }}>
       <Input aria-label="Device name" placeholder="Device name" maxLength={80} value={label} onChange={e => setLabel(e.target.value)} />
-      <Button disabled={!state || !!state.blockedReason || !label.trim() || busy}>Create password</Button>
+      <Button type="submit" disabled={!state || !!state.blockedReason || !label.trim() || busy}>Create password</Button>
     </form>
-    {state?.devices?.map(device => <div key={device.id} className="flex items-center justify-between">
-      <span>{device.label} · {new Date(device.createdAt).toLocaleDateString()}</span>
+    {state?.devices?.map(device => <div key={device.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 py-3">
+      <span className="min-w-0 break-words">{device.label} · {new Date(device.createdAt).toLocaleDateString()}</span>
       <Button type="button" variant="outline" disabled={busy} onClick={() => change('DELETE', '?id=' + encodeURIComponent(device.id))}>Revoke</Button>
     </div>)}
     {!!state?.devices?.length && <Button type="button" variant="outline" disabled={busy} onClick={() => { if (window.confirm('Revoke every device password for this mailbox?')) void change('DELETE', '?all=1'); }}>Revoke all devices</Button>}

@@ -1,7 +1,7 @@
 import type { MailUserSession } from '@/lib/session';
 import sanitizeHtml from 'sanitize-html';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import { MAIL_PAGE_SIZES } from '@/lib/mail-pagination';
 import {
   buildJmapBlobUrl,
@@ -139,7 +139,7 @@ async function syncFilterRulesToStalwart(
   blockedSenders: string[],
   rulesKnown: boolean,
   previousBlockedSenders: string[]
-): Promise<void> {
+): Promise<() => Promise<void>> {
   const scriptContent = compileSieveScript(rules, blockedSenders);
 
   const getRes = await jmapRequest(session, [
@@ -174,18 +174,29 @@ async function syncFilterRulesToStalwart(
     accountId,
   });
 
-  const upRes = await stalwartFetch(uploadUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: authHeader,
-      'Content-Type': 'application/sieve',
-    },
-    body: scriptContent,
-  });
-  if (!upRes.ok) throw new Error('The mail server rejected the filter script upload.');
-  const upData = await upRes.json();
-  const blobId = upData?.blobId;
-  if (!blobId) throw new Error('The mail server did not return a filter script blob.');
+  const uploadScript = async (body: string) => {
+    const response = await stalwartFetch(uploadUrl, {
+      method: 'POST', headers: { Authorization: authHeader, 'Content-Type': 'application/sieve' }, body,
+    });
+    if (!response.ok) throw new Error('The mail server rejected the filter script upload.');
+    const { blobId } = await response.json();
+    if (typeof blobId !== 'string' || !blobId) throw new Error('The mail server did not return a filter script blob.');
+    return blobId;
+  };
+  let previousScript: string | undefined;
+  if (existingId) {
+    if (typeof existing.blobId !== 'string' || !/^[a-zA-Z0-9._:-]{1,256}$/.test(existing.blobId) || ['.', '..'].includes(existing.blobId)) {
+      throw new Error('Could not snapshot the existing filter script.');
+    }
+    const url = buildJmapBlobUrl(sessionData?.downloadUrl,
+      `/jmap/download/${encodeURIComponent(accountId)}/${encodeURIComponent(existing.blobId)}/revlet-filters.sieve`,
+      { accountId, blobId: existing.blobId, name: 'revlet-filters.sieve', type: 'application/sieve' });
+    const response = await stalwartFetch(url, { headers: { Authorization: authHeader } });
+    if (!response.ok) throw new Error('Could not snapshot the existing filter script.');
+    previousScript = await response.text();
+  }
+  const previouslyActive = scripts.find(script => script.isActive)?.id;
+  const blobId = await uploadScript(scriptContent);
 
   const setResult = existingId
     ? await jmapRequest(session, [
@@ -222,17 +233,67 @@ async function syncFilterRulesToStalwart(
   if (!scriptId || (existingId && !Object.hasOwn(result?.updated || {}, existingId))) {
     throw new Error('The mail server did not save the filter script.');
   }
-  const activeResult = await jmapRequest(session, [
-    ['SieveScript/get', { ids: [scriptId], properties: ['id', 'isActive'] }, 'verifyActive'],
-  ]);
-  const activeScripts = activeResult.methodResponses.find(([name, , tag]) => name === 'SieveScript/get' && tag === 'verifyActive')?.[1]?.list;
-  if (!Array.isArray(activeScripts) || !activeScripts.some((script) => script.id === scriptId && script.isActive === true)) {
-    throw new Error('The mail server did not activate the filter script.');
+  const restore = async () => {
+    const restoreBlob = previousScript !== undefined ? await uploadScript(previousScript) : null;
+    const restoreResult = await jmapRequest(session, [['SieveScript/set', {
+      ...(restoreBlob ? { update: { [scriptId]: { blobId: restoreBlob } } } : {}),
+      ...(previouslyActive ? { onSuccessActivateScript: previouslyActive } : { onSuccessDeactivateScript: true }),
+    }, 'restore'], ['SieveScript/get', { properties: ['id', 'isActive'] }, 'verifyRestore']]);
+    const payload = restoreResult.methodResponses.find(([name, , tag]) => name === 'SieveScript/set' && tag === 'restore')?.[1];
+    const restoredScripts = restoreResult.methodResponses.find(([name, , tag]) => name === 'SieveScript/get' && tag === 'verifyRestore')?.[1]?.list;
+    if (!payload || (restoreBlob && !Object.hasOwn(payload.updated || {}, scriptId)) ||
+        !Array.isArray(restoredScripts) || restoredScripts.find(script => script.isActive)?.id !== previouslyActive) {
+      throw new Error('Could not restore the previous filter script.');
+    }
+    if (!restoreBlob) {
+      const result = await jmapRequest(session, [['SieveScript/set', { destroy: [scriptId] }, 'cleanup']]);
+      if (!result.methodResponses.some(([name, data, tag]) => name === 'SieveScript/set' && tag === 'cleanup' && data.destroyed?.includes(scriptId))) {
+        throw new Error('Could not remove the unapplied filter script.');
+      }
+    }
+  };
+  try {
+    const activeResult = await jmapRequest(session, [
+      ['SieveScript/get', { ids: [scriptId], properties: ['id', 'isActive'] }, 'verifyActive'],
+    ]);
+    const activeScripts = activeResult.methodResponses.find(([name, , tag]) => name === 'SieveScript/get' && tag === 'verifyActive')?.[1]?.list;
+    if (!Array.isArray(activeScripts) || !activeScripts.some((script) => script.id === scriptId && script.isActive === true)) {
+      throw new Error('The mail server did not activate the filter script.');
+    }
+  } catch (error) {
+    await restore();
+    throw error;
   }
+  return restore;
+}
+
+function visualRule(r: PersistedUserState['rules'][number]) {
+  const cond: PersistedUserState['rules'][number]['conditions'][number] = r.conditions[0] ?? { field: 'from', operator: 'contains', value: '' };
+  const act = r.actions?.[0] || { type: 'move_to', targetMailboxRole: 'archive' };
+  return {
+    id: r.id,
+    name: r.name,
+    conditionField: cond.field,
+    conditionOperator: cond.operator === 'equals' ? 'is' as const : cond.operator,
+    conditionValue: cond.value,
+    action:
+      act.type === 'mark_read'
+        ? 'mark_read' as const
+        : act.type === 'star'
+        ? 'star' as const
+        : 'apply_folder' as const,
+    actionTarget:
+      act.type === 'trash'
+        ? 'trash'
+        : act.targetMailboxRole === 'junk'
+        ? 'spam'
+        : act.targetMailboxRole || 'archive',
+    is_active: Boolean(r.enabled),
+  };
 }
 
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
 
   const { session } = auth;
@@ -246,42 +307,20 @@ export async function GET(req: NextRequest) {
     identityOverrides: state.identityOverrides,
     snippets: state.snippets,
     rules: state.rules,
-    sieveRules: state.rules.map((r) => {
-      const cond = r.conditions?.[0] || { field: 'from', operator: 'contains', value: '' };
-      const act = r.actions?.[0] || { type: 'move_to', targetMailboxRole: 'archive' };
-      return {
-        id: r.id,
-        name: r.name,
-        conditionField: cond.field,
-        conditionOperator: cond.operator === 'equals' ? 'is' : cond.operator,
-        conditionValue: cond.value,
-        action:
-          act.type === 'mark_read'
-            ? 'mark_read'
-            : act.type === 'star'
-            ? 'star'
-            : 'apply_folder',
-        actionTarget:
-          act.type === 'trash'
-            ? 'trash'
-            : act.targetMailboxRole === 'junk'
-            ? 'spam'
-            : act.targetMailboxRole || 'archive',
-        is_active: Boolean(r.enabled),
-      };
-    }),
+    sieveRules: state.rules.map(visualRule),
     customLabels: state.customLabels,
     snoozedUntilMap: state.snoozedUntilMap,
   });
 }
 
 export async function PUT(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
 
   const { session } = auth;
   const writer = crypto.randomUUID();
   let locked = false;
+  let restoreFilters: (() => Promise<void>) | undefined;
 
   try {
     const raw = await req.text();
@@ -391,36 +430,30 @@ export async function PUT(req: NextRequest) {
     if (Array.isArray(body.rules)) {
       state.rules = body.rules;
     } else if (Array.isArray(body.sieveRules)) {
-      state.rules = body.sieveRules
-        .filter((r: unknown) => r && typeof r === 'object')
-        .map((r: any, idx: number) => ({
-          id: String(r.id || `rule-${Date.now()}-${idx}`),
-          name: String(r.name || 'Filter Rule').trim(),
-          enabled: r.is_active !== false,
-          matchType: 'all' as const,
-          conditions: [
-            {
-              field: (['from', 'to', 'subject', 'body'].includes(r.conditionField)
-                ? r.conditionField
-                : 'from') as 'from' | 'to' | 'subject' | 'body',
-              operator: (r.conditionOperator === 'is' ? 'equals' : r.conditionOperator === 'starts_with' ? 'starts_with' : 'contains'),
-              value: String(r.conditionValue || '').trim(),
-            },
-          ],
-          actions: [
-            r.action === 'mark_read'
-              ? { type: 'mark_read' as const }
-              : r.action === 'star'
-              ? { type: 'star' as const }
-              : r.actionTarget === 'trash'
-              ? { type: 'trash' as const }
-              : {
-                  type: 'move_to' as const,
-                  targetMailboxRole:
-                    r.actionTarget === 'spam' ? 'junk' : String(r.actionTarget || 'archive'),
-                },
-          ],
-        }));
+      const existing = new Map(state.rules.map(rule => [rule.id, rule]));
+      state.rules = body.sieveRules.map((rule: ReturnType<typeof visualRule>) => {
+        const previous = existing.get(rule.id);
+        const baseline = previous ? visualRule(previous) : undefined;
+        const condition: PersistedUserState['rules'][number]['conditions'][number] = {
+          field: rule.conditionField,
+          operator: rule.conditionOperator === 'is' ? 'equals' : rule.conditionOperator,
+          value: rule.conditionValue.trim(),
+        };
+        const action: PersistedUserState['rules'][number]['actions'][number] =
+          rule.action === 'apply_folder'
+            ? { type: 'move_to', targetMailboxRole: rule.actionTarget === 'spam' ? 'junk' : rule.actionTarget || 'archive' }
+            : { type: rule.action };
+        const sameCondition = baseline && baseline.conditionField === rule.conditionField &&
+          baseline.conditionOperator === rule.conditionOperator && baseline.conditionValue === rule.conditionValue;
+        const sameAction = baseline && baseline.action === rule.action &&
+          (rule.action !== 'apply_folder' || baseline.actionTarget === rule.actionTarget);
+        return {
+          id: rule.id, name: rule.name.trim(), enabled: rule.is_active !== false,
+          matchType: previous?.matchType ?? 'all',
+          conditions: sameCondition && previous ? previous.conditions : [condition, ...(previous?.conditions.slice(1) ?? [])],
+          actions: sameAction && previous ? previous.actions : [action, ...(previous?.actions.slice(1) ?? [])],
+        };
+      });
     }
 
     // Whenever rules, sieveRules, or blockedSenders actually change, compile & activate Sieve on Stalwart
@@ -430,7 +463,7 @@ export async function PUT(req: NextRequest) {
     let sieveSynced = false;
     if (Array.isArray(body.rules) || Array.isArray(body.sieveRules) || blockedChanged) {
       state.rulesKnown ||= Array.isArray(body.rules) || Array.isArray(body.sieveRules);
-      await syncFilterRulesToStalwart(
+      restoreFilters = await syncFilterRulesToStalwart(
         session,
         state.rules,
         state.settings.blockedSenders,
@@ -451,6 +484,7 @@ export async function PUT(req: NextRequest) {
 
     await savePersistedUserState(session.orgId, session.email, state, writer);
     locked = false;
+    restoreFilters = undefined;
 
     return NextResponse.json({
       ok: true,
@@ -464,6 +498,14 @@ export async function PUT(req: NextRequest) {
       snoozedUntilMap: state.snoozedUntilMap,
     });
   } catch (err: unknown) {
+    if (restoreFilters) {
+      try {
+        await restoreFilters();
+      } catch (restoreError) {
+        console.error('[Mail filters] Could not restore previous script:', restoreError);
+        return NextResponse.json({ ok: false, error: 'Filter changes could not be reconciled. Check your delivery rules before retrying.' }, { status: 502 });
+      }
+    }
     console.error('[API /api/mail/settings PUT] Error:', err);
     return NextResponse.json(
       { ok: false, error: 'Unable to save settings. Please try again.' },

@@ -1,3 +1,4 @@
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { evaluateOutboundGovernance, emitSiemAuditEvent, fetchOrgGovernancePolicy } from '@/lib/governance-engine';
@@ -238,126 +239,71 @@ function mapRawJmapEmail(
  * - Delta sync mode (?sinceState=...): returns JMAP Email/changes (created/updated/destroyed) by ID.
  */
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const isSearch = Boolean(new URL(req.url).searchParams.get('q')?.trim());
+  const auth = isSearch ? await requireLiveMailSession(req) : requireSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
   try {
     const accountId = await resolveStalwartAccountIdForSession(session);
 
-function buildJmapSearchFilter(
-  rawQuery: string,
-  mailboxRoleMap: Map<string, string>,
-  self: string
-): Record<string, unknown> | undefined {
-  const trimmed = rawQuery.trim();
-  if (!trimmed) return undefined;
-
+function parseMailSearch(query: string, mailboxNames: Map<string, string>, self: string) {
   const conditions: Record<string, unknown>[] = [];
-  let remaining = trimmed;
-
-  // Extract negated operator:value tokens (e.g. -from:foo, -has:attachment)
-  const negOpRegex = /(?:^|\s)-(from|to|cc|bcc|subject|has|is):(?:"([^"]+)"|(\S+))/gi;
-  remaining = remaining.replace(negOpRegex, (_match, rawKey, quotedVal, bareVal) => {
-    const key = String(rawKey).toLowerCase();
-    const value = String(quotedVal ?? bareVal ?? '').trim();
-    const val = /^(from|to|cc|bcc)$/.test(key) && value.toLowerCase() === 'me' ? self : value;
-    if (!val) return ' ';
-    let inner: Record<string, unknown> | null = null;
-    if (key === 'from') inner = { from: val };
-    else if (key === 'to') inner = { to: val };
-    else if (key === 'cc') inner = { cc: val };
-    else if (key === 'bcc') inner = { bcc: val };
-    else if (key === 'subject') inner = { subject: val };
-    else if (key === 'has' && val.toLowerCase() === 'attachment') inner = { hasAttachment: true };
-    else if (key === 'is') {
-      const flag = val.toLowerCase();
-      if (flag === 'unread') inner = { notKeyword: '$seen' };
-      else if (flag === 'read') inner = { hasKeyword: '$seen' };
-      else if (flag === 'starred' || flag === 'flagged') inner = { hasKeyword: '$flagged' };
+  const filenames: string[] = [];
+  const text: string[] = [];
+  let scope = '';
+  const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+  const invalid = (error: string) => ({ error });
+  for (const token of tokens) {
+    const parsed = /^(-?)(from|to|cc|bcc|subject|filename|size|has|is|before|after|in):(?:"([^"]*)"|([^"]+))$/i.exec(token);
+    if (!parsed) {
+      if (/^-?(?:in|filename):/i.test(token)) return invalid('Enter a folder or attachment filename.');
+      if (token.startsWith('-') && token.length > 1) {
+        conditions.push({ operator: 'NOT', conditions: [{ text: token.slice(1).replace(/^"|"$/g, '') }] });
+      } else text.push(token);
+      continue;
     }
-    if (inner) conditions.push({ operator: 'NOT', conditions: [inner] });
-    return ' ';
-  });
-
-  // Extract quoted or unquoted operator:value tokens
-  const tokenRegex = /\b(from|to|cc|bcc|subject|filename|size|has|is|before|after|in):(?:"([^"]+)"|(\S+))/gi;
-  remaining = remaining.replace(tokenRegex, (_match, rawKey, quotedVal, bareVal) => {
-    const key = String(rawKey).toLowerCase();
-    const value = String(quotedVal ?? bareVal ?? '').trim();
-    const val = /^(from|to|cc|bcc)$/.test(key) && value.toLowerCase() === 'me' ? self : value;
-    if (!val) return '';
-
-    if (key === 'from') {
-      conditions.push({ from: val });
-    } else if (key === 'to') {
-      conditions.push({ to: val });
-    } else if (key === 'cc') {
-      conditions.push({ cc: val });
-    } else if (key === 'bcc') {
-      conditions.push({ bcc: val });
-    } else if (key === 'subject') {
-      conditions.push({ subject: val });
-    } else if (key === 'size') {
-      const size = val.match(/^([<>]?)(\d{1,9})([bkmg]?)$/i);
-      if (size) {
-        if (size[1] === '<' && Number(size[2]) === 0) {
-          conditions.push({ operator: 'AND', conditions: [{ minSize: 1 }, { maxSize: 0 }] });
-          return '';
-        }
-        const bytes = Number(size[2]) * 1024 ** ('bkmg'.indexOf(size[3].toLowerCase() || 'b'));
-        conditions.push(size[1] === '<' ? { maxSize: bytes - 1 } : { minSize: bytes + Number(size[1] === '>') });
-      }
+    const [, negated, rawKey, quoted, bare] = parsed;
+    const key = rawKey.toLowerCase();
+    const value = (quoted ?? bare).trim();
+    const lower = value.toLowerCase();
+    let condition: Record<string, unknown> | undefined;
+    if (!value) return invalid(`Enter a value for ${key}.`);
+    if (key === 'in') {
+      if (negated || scope) return invalid('Choose one positive folder filter.');
+      if (!['all', 'anywhere', 'starred'].includes(lower) && !mailboxNames.has(lower)) return invalid('Unknown search folder.');
+      scope = lower;
+      if (lower === 'starred') condition = { hasKeyword: '$flagged' };
+      else if (mailboxNames.has(lower)) condition = { inMailbox: mailboxNames.get(lower) };
     } else if (key === 'filename') {
-      conditions.push({ hasAttachment: true });
-    } else if (key === 'has' && val.toLowerCase() === 'attachment') {
-      conditions.push({ hasAttachment: true });
-    } else if (key === 'is') {
-      const flag = val.toLowerCase();
-      if (flag === 'unread') conditions.push({ notKeyword: '$seen' });
-      else if (flag === 'read') conditions.push({ hasKeyword: '$seen' });
-      else if (flag === 'starred' || flag === 'flagged') conditions.push({ hasKeyword: '$flagged' });
-    } else if (key === 'before') {
-      const parsed = new Date(val);
-      if (!Number.isNaN(parsed.getTime())) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-          parsed.setUTCHours(23, 59, 59, 999);
-        }
-        conditions.push({ before: parsed.toISOString() });
-      }
-    } else if (key === 'after') {
-      const parsed = new Date(val);
-      if (!Number.isNaN(parsed.getTime())) {
-        conditions.push({ after: parsed.toISOString() });
-      }
-    } else if (key === 'in' && mailboxRoleMap) {
-      const norm = val.toLowerCase();
-      if (norm === 'starred') conditions.push({ hasKeyword: '$flagged' });
-      else if (norm !== 'all' && norm !== 'anywhere') {
-        const mbId = mailboxRoleMap.get(norm);
-        if (mbId) conditions.push({ inMailbox: mbId });
-      }
-    }
-    return '';
-  });
+      if (negated) return invalid('Excluded attachment filenames are not supported.');
+      filenames.push(lower);
+      condition = { hasAttachment: true };
+    } else if (['from', 'to', 'cc', 'bcc', 'subject'].includes(key)) {
+      condition = { [key]: key !== 'subject' && lower === 'me' ? self : value };
+    } else if (key === 'has' && lower === 'attachment') condition = { hasAttachment: true };
+    else if (key === 'is') {
+      if (lower === 'unread') condition = { notKeyword: '$seen' };
+      else if (lower === 'read') condition = { hasKeyword: '$seen' };
+      else if (lower === 'starred' || lower === 'flagged') condition = { hasKeyword: '$flagged' };
+      else return invalid('Unknown message status.');
+    } else if (key === 'before' || key === 'after') {
+      const date = new Date(value);
+      if (!Number.isFinite(date.getTime())) return invalid('Enter a valid search date.');
+      if (key === 'before' && /^\d{4}-\d{2}-\d{2}$/.test(value)) date.setUTCHours(23, 59, 59, 999);
+      condition = { [key]: date.toISOString() };
+    } else if (key === 'size') {
+      const size = /^([<>]?)(\d{1,9})([bkmg]?)$/i.exec(value);
+      if (!size) return invalid('Enter a valid message size.');
+      const bytes = Number(size[2]) * 1024 ** 'bkmg'.indexOf(size[3].toLowerCase() || 'b');
+      condition = size[1] === '<' ? { maxSize: Math.max(0, bytes - 1) } : { minSize: bytes + Number(size[1] === '>') };
+      if (size[1] === '<' && bytes === 0) condition = { minSize: 1, maxSize: 0 };
+    } else return invalid(`Unsupported ${key} filter.`);
 
-  // Extract negated free-text tokens (e.g. -promo or -"do not include")
-  remaining = remaining.replace(/(?:^|\s)-(?:"([^"]+)"|([^\s]+))/g, (_m, qv, bv) => {
-    const term = String(qv ?? bv ?? '').trim();
-    if (term) {
-      conditions.push({ operator: 'NOT', conditions: [{ text: term }] });
-    }
-    return ' ';
-  });
-
-  const freeText = remaining.replace(/\s+/g, ' ').trim();
-  if (freeText) {
-    conditions.push({ text: freeText });
+    if (condition) conditions.push(negated ? { operator: 'NOT', conditions: [condition] } : condition);
   }
-
-  if (conditions.length === 0) return undefined;
-  if (conditions.length === 1) return conditions[0];
-  return { operator: 'AND', conditions };
+  if (text.length) conditions.push({ text: text.join(' ') });
+  return { scope, filenames, conditions };
 }
 
     const url = new URL(req.url);
@@ -366,6 +312,7 @@ function buildJmapSearchFilter(
     const sinceState = (url.searchParams.get('sinceState') || '').trim();
     const rawFolder = (url.searchParams.get('folder') || '').toLowerCase().trim();
     const q = (url.searchParams.get('q') || '').trim();
+    if (q.length > 2048) return NextResponse.json({ ok: false, error: 'Search query is too long.' }, { status: 400 });
     const modeParam = (url.searchParams.get('mode') || '').toLowerCase().trim();
     const collapseThreadsParam = url.searchParams.get('collapseThreads');
     const position = Math.max(0, Number.parseInt(url.searchParams.get('position') || '0', 10) || 0);
@@ -507,10 +454,9 @@ function buildJmapSearchFilter(
     // 3. Fast folder-scoped summary query (defaults to 50 conversation summaries for inbox)
     const isSummaryMode = modeParam !== 'full';
     const effectiveFolder = rawFolder || (q ? 'all' : 'inbox');
-    const scopeMatch = q.match(/(?:^|\s)in:(?:"([^"]+)"|(\S+))/i);
-    const searchScope = (scopeMatch?.[1] || scopeMatch?.[2] || '').toLowerCase();
-    const exactFilenames = [...q.matchAll(/(?:^|\s)filename:(?:"([^"]+)"|(\S+))/gi)]
-      .map(match => (match[1] || match[2]).trim().toLowerCase()).filter(Boolean);
+    const search = parseMailSearch(q, searchMailboxMap, session.email);
+    if ('error' in search) return NextResponse.json({ ok: false, error: search.error }, { status: 400 });
+    const { scope: searchScope, filenames: exactFilenames } = search;
     const collapseThreads =
       !exactFilenames.length && !['drafts', 'trash', 'spam', 'junk'].includes(searchScope || effectiveFolder)
       && (collapseThreadsParam === null ? !q : collapseThreadsParam !== 'false');
@@ -540,10 +486,8 @@ function buildJmapSearchFilter(
       folderFilter = { inMailbox: targetMbId };
     }
 
-    const searchFilter = q ? buildJmapSearchFilter(q, searchMailboxMap, session.email) : undefined;
-    const conditions: Record<string, unknown>[] = [];
+    const conditions = [...search.conditions];
     if (folderFilter && !searchScope) conditions.push(folderFilter);
-    if (searchFilter) conditions.push(searchFilter);
     if (effectiveFolder === 'starred' && !searchScope
       || q && (!searchScope || searchScope === 'all' || searchScope === 'starred')) {
       conditions.push(...hiddenFolderConditions);
@@ -707,6 +651,10 @@ export async function PATCH(req: NextRequest) {
     const live = directory.ok ? await directory.json() : null;
     if (!live?.active || !Array.isArray(live.mailbox?.sharedMailboxes)) {
       return NextResponse.json({ ok: false, error: 'Mailbox permissions could not be verified.' }, { status: 503 });
+    }
+    const revokedAt = live.mailbox.sessionsRevokedAt;
+    if (typeof revokedAt === 'number' && revokedAt > 0 && (typeof session.iat !== 'number' || session.iat <= revokedAt)) {
+      return NextResponse.json({ ok: false, error: 'Mailbox session is no longer active.' }, { status: 401 });
     }
     const grants = new Map<string, string>(
       [...live.mailbox.sharedMailboxes]

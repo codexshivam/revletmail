@@ -143,7 +143,6 @@ export function JmapWebmailClient({
     activeMailboxEmails,
     isUnifiedInbox,
     setIsUnifiedInbox,
-    snoozeEmail,
     batchSnoozeEmails,
     unsnoozeEmails,
     toggleEmailStar,
@@ -486,26 +485,12 @@ export function JmapWebmailClient({
     return d;
   };
 
-  const showSnoozeToast = (ids: string[], date: Date) => {
-    toast({
-      title: ids.length === 1 ? 'Message snoozed' : 'Messages snoozed',
-      description: date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
-      action: (
-        <button type="button" className="min-h-9 rounded-md px-2 text-sm font-medium hover:bg-zinc-100"
-          onClick={async () => { if (await unsnoozeEmails(ids)) toast({ title: 'Moved to Inbox' }); }}>
-          Move to Inbox
-        </button>
-      ),
-    });
-  };
-
   const handleSnoozeSelected = async (target: SnoozePreset | Date) => {
     if (isReadOnlySharedView) return false;
     const date = resolveSnoozeTarget(target);
     const ids = Array.from(checkedIds);
     if (!date || !ids.length || !await batchSnoozeEmails(ids, date)) return false;
     setCheckedIds(new Set());
-    showSnoozeToast(ids, date);
     return true;
   };
 
@@ -514,7 +499,6 @@ export function JmapWebmailClient({
     const ids = Array.from(checkedIds);
     if (!ids.length || !await unsnoozeEmails(ids)) return;
     setCheckedIds(new Set());
-    toast({ title: 'Moved to Inbox' });
   };
 
   const openSnoozeTime = (mode: 'selection' | 'thread') => {
@@ -838,6 +822,7 @@ export function JmapWebmailClient({
         return email ? [email] : [];
       });
     }
+    if (cleanQuery && mailSyncError) return [];
     const q = cleanQuery.toLowerCase();
     const tokens = q ? tokenizeSearchQuery(q) : [];
     const inToken = tokens.find((t) => t.startsWith('in:'));
@@ -1027,7 +1012,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, settingsVersion, userSettings?.conversationView, userSettings?.blockedSenders, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, userSettings?.blockedSenders, currentUser?.email, activeMailbox?.primary_email]);
 
   // Resolve selected email strictly from explicit selection/route (never auto-select filteredEmails[0])
   // Look up in activeMailboxEmails so thread deep links work even outside the active folder or filter.
@@ -1161,7 +1146,7 @@ export function JmapWebmailClient({
         if (checkedIds.size > 0) {
           handleBatch('archive');
         } else if (selectedEmail && selectedEmail.folder !== 'archive' && selectedEmail.folder !== 'trash' && selectedEmail.folder !== 'drafts') {
-          void handleThreadMove('archive', 'Archived');
+          void handleThreadMove('archive');
         }
         return;
       }
@@ -1192,7 +1177,7 @@ export function JmapWebmailClient({
           } else if (selectedEmail.folder === 'trash') {
             handleThreadDestroy();
           } else {
-            handleThreadMove('trash', 'Moved conversation to trash');
+            handleThreadMove('trash');
           }
         }
         return;
@@ -1203,9 +1188,9 @@ export function JmapWebmailClient({
         e.preventDefault();
         if (selectedEmail && selectedEmail.folder !== 'drafts') {
           if (selectedEmail.folder === 'spam') {
-            handleThreadMove('inbox', 'Moved to Inbox');
+            handleThreadMove('inbox');
           } else {
-            handleThreadMove('spam', 'Reported as spam');
+            handleThreadMove('spam');
           }
         }
         return;
@@ -1721,83 +1706,100 @@ export function JmapWebmailClient({
     return selectedEmail;
   }, [activeThreadEmails, selectedEmail, userSettings?.newestOnTop]);
 
-  // Delivery-time filters run on Stalwart. The manual action can apply the
-  // signed-in user's persisted rules to already-loaded messages.
-  const appliedSieveKeysRef = React.useRef<Set<string>>(new Set());
-
-  const runSieveRulesOnInbox = React.useCallback(
-    async () => {
-      appliedSieveKeysRef.current.clear();
-      const res = await fetch('/api/mail/settings', { cache: 'no-store' }).catch(() => null);
-      const data = res?.ok ? await res.json().catch(() => null) : null;
-      if (!data?.ok || data.persisted === false) {
-        toast({ title: 'Could not load your saved filters', variant: 'destructive' });
-        return;
-      }
-      const userRules: any[] = data.sieveRules;
-      if (!Array.isArray(userRules) || userRules.length === 0) return;
-
-      const activeRules = userRules.filter((r) => r && r.is_active && (r.conditionValue || '').trim());
-      if (activeRules.length === 0) return;
-
-      const matchValue = (candidates: string[], operator: string, target: string) => {
-        const needle = target.trim().toLowerCase();
-        if (!needle) return false;
-        return candidates.some((raw) => {
-          const hay = (raw || '').trim().toLowerCase();
-          if (!hay) return false;
-          if (operator === 'is') return hay === needle;
-          if (operator === 'starts_with') return hay.startsWith(needle);
-          return hay.includes(needle);
-        });
-      };
-
-      const inboxEmails = activeMailboxEmails.filter((e) => e.folder === 'inbox');
-      for (const email of inboxEmails) {
-        for (const rule of activeRules) {
-          const execKey = `${email.id}::${rule.id}::${rule.action}::${rule.actionTarget || ''}`;
-          if (appliedSieveKeysRef.current.has(execKey)) continue;
-
-          let candidates: string[] = [];
-          if (rule.conditionField === 'from') {
-            candidates = [email.from?.email || '', email.from?.name || ''];
-          } else if (rule.conditionField === 'subject') {
-            candidates = [email.subject || ''];
-          } else if (rule.conditionField === 'to') {
-            candidates = [
-              email.deliveredTo || '',
-              ...(email.to || []).flatMap((t) => [t.email || '', t.name || '']),
-              ...(email.cc || []).flatMap((c) => [c.email || '', c.name || '']),
-            ];
-          } else if (rule.conditionField === 'body') {
-            const loaded = email.isSummaryOnly
-              ? (await loadFullThread('', email.id, { byMessageId: true })).find((message) => message.id === email.id)
-              : email;
-            if (!loaded || loaded.bodyTruncated) continue;
-            candidates = [loaded.bodyText || loaded.bodyHtml.replace(/<[^>]*>/g, ' ')];
+  // Delivery-time Sieve stays on the server. A manual run only processes loaded Inbox messages.
+  const filterRunRef = React.useRef(false);
+  const filterSessionKey = `${currentUser?.orgId}:${currentUser?.userId}:${currentUser?.email}`;
+  const filterSessionRef = React.useRef(filterSessionKey);
+  filterSessionRef.current = filterSessionKey;
+  const runSieveRulesOnInbox = React.useCallback(async (ruleId?: string) => {
+    if (filterRunRef.current || !currentUser?.userId || isReadOnlySharedView) return;
+    filterRunRef.current = true;
+    try {
+      const response = await fetch('/api/mail/settings', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || !data.ok || !data.persisted || !Array.isArray(data.rules)) throw new Error();
+      const rules = (data.rules as import('@/lib/user-settings-store').PersistedUserState['rules'])
+        .filter(rule => rule.enabled && (!ruleId || rule.id === ruleId) && rule.conditions.length > 0);
+      const messages = activeMailboxEmails.filter(email => email.folder === 'inbox');
+      let matched = 0;
+      let updated = 0;
+      let failed = 0;
+      for (const email of messages) {
+        if (filterSessionRef.current !== filterSessionKey) return;
+        let current = email;
+        let didMatch = false;
+        let changed = false;
+        let hadFailure = false;
+        for (const rule of rules) {
+          if (rule.conditions.some(condition => condition.field === 'body') && current.isSummaryOnly) {
+            const [loaded] = await loadFullThread('', email.id, { byMessageId: true });
+            if (!loaded || loaded.id !== email.id || loaded.bodyTruncated) {
+              hadFailure = true;
+              continue;
+            }
+            current = { ...current, bodyText: loaded.bodyText, bodyHtml: loaded.bodyHtml, isSummaryOnly: false };
           }
-
-          if (!matchValue(candidates, rule.conditionOperator, rule.conditionValue)) {
-            continue;
+          const conditions = rule.conditions.map(condition => {
+            const value = condition.value.trim().toLowerCase();
+            if (!value) return false;
+            const candidates = {
+              from: [`${current.from.name || ''} <${current.from.email}>`, current.from.email],
+              to: [current.deliveredTo, ...[...current.to, ...(current.cc ?? [])].map(address => address.email)],
+              body: [current.bodyText || current.bodyHtml.replace(/<[^>]*>/g, ' ')],
+              subject: [current.subject],
+            }[condition.field];
+            return Boolean(candidates?.some(candidate => {
+              const text = (candidate || '').toLowerCase();
+              if (condition.operator === 'equals') return text === value;
+              if (condition.operator === 'starts_with') return text.startsWith(value);
+              return text.includes(value);
+            }));
+          });
+          if (!(rule.matchType === 'any' ? conditions.some(Boolean) : conditions.every(Boolean))) continue;
+          didMatch = true;
+          for (const action of rule.actions) {
+            if (filterSessionRef.current !== filterSessionKey) return;
+            let ok: boolean;
+            if (action.type === 'star') {
+              if (current.isFlagged) continue;
+              ok = await toggleEmailStar(email.id, true);
+              if (ok) current = { ...current, isFlagged: true };
+            } else if (action.type === 'mark_read') {
+              if (!current.isUnread) continue;
+              ok = await batchActionEmails([email.id], 'read');
+              if (ok) current = { ...current, isUnread: false };
+            } else {
+              const target = action.type === 'trash' ? 'trash' : action.targetMailboxRole === 'junk' ? 'spam' : action.targetMailboxRole;
+              if (target === current.folder) continue;
+              ok = Boolean(target && ['archive', 'inbox', 'sent', 'drafts', 'spam', 'trash'].includes(target)
+                && await moveEmailToFolder(email.id, target as JmapFolderRole));
+              if (ok) current = { ...current, folder: target as JmapFolderRole };
+            }
+            changed ||= ok;
+            hadFailure ||= !ok;
+            if (ok && (current.folder === 'spam' || current.folder === 'trash')) break;
           }
-
-          appliedSieveKeysRef.current.add(execKey);
-
-          if (rule.action === 'apply_folder' && rule.actionTarget && rule.actionTarget !== 'inbox') {
-            moveEmailToFolder(email.id, rule.actionTarget as JmapFolderRole);
-          } else if (rule.action === 'star' && !email.isFlagged) {
-            toggleEmailStar(email.id);
-          } else if (rule.action === 'mark_read' && email.isUnread) {
-            toggleEmailRead(email.id, true);
-          }
+          if (current.folder === 'spam' || current.folder === 'trash') break;
         }
+        if (didMatch) matched++;
+        if (changed) updated++;
+        if (hadFailure) failed++;
       }
-    },
-    [activeMailboxEmails, loadFullThread, moveEmailToFolder, toggleEmailStar, toggleEmailRead, toast]
-  );
+      if (filterSessionRef.current !== filterSessionKey) return;
+      toast({
+        title: failed ? 'Some messages could not be filtered' : 'Inbox filter run complete',
+        description: `${messages.length} loaded · ${matched} matched · ${updated} updated · ${failed} failed`,
+        variant: failed ? 'destructive' : 'default',
+      });
+    } catch {
+      if (filterSessionRef.current === filterSessionKey) toast({ title: 'Could not run saved filters', variant: 'destructive' });
+    } finally {
+      filterRunRef.current = false;
+    }
+  }, [activeMailboxEmails, currentUser?.userId, filterSessionKey, isReadOnlySharedView, loadFullThread, moveEmailToFolder, batchActionEmails, toggleEmailStar]);
 
   useEffect(() => {
-    const handleRunNow = () => { void runSieveRulesOnInbox(); };
+    const handleRunNow = (event: Event) => { void runSieveRulesOnInbox((event as CustomEvent<string>).detail); };
     window.addEventListener('revlet_sieve_run_now', handleRunNow);
     return () => window.removeEventListener('revlet_sieve_run_now', handleRunNow);
   }, [runSieveRulesOnInbox]);
@@ -1855,53 +1857,17 @@ export function JmapWebmailClient({
     if (starred.length) {
       if (await batchActionEmails(starred, 'unstar')) {
         playStar(button);
-        toast({ title: 'Star removed', mailMotion: 'star' });
       }
     } else if (await toggleEmailStar(selectedEmail.id, true)) {
       playStar(button);
-      toast({ title: 'Message starred', mailMotion: 'star' });
     }
   };
 
-  const handleThreadReadToggle = () => {
-    if (activeThreadIds.length === 0) return;
-    const targetIds = [...activeThreadIds];
-    if (isThreadUnread) {
-      const previouslyUnreadIds = activeThreadEmails.filter((m) => m.isUnread).map((m) => m.id);
-      batchActionEmails(targetIds, 'read');
-      toast({
-        title: 'Marked conversation as read',
-        action: (
-          <button
-            type="button"
-            onClick={() => {
-              batchActionEmails(previouslyUnreadIds.length > 0 ? previouslyUnreadIds : targetIds, 'unread');
-              toast({ title: 'Action undone' });
-            }}
-            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
-          >
-            Undo
-          </button>
-        ),
-      });
-    } else {
-      batchActionEmails(targetIds, 'unread');
+  const handleThreadReadToggle = async () => {
+    if (isReadOnlySharedView || !activeThreadIds.length) return;
+    const action = isThreadUnread ? 'read' : 'unread';
+    if (await batchActionEmails(activeThreadIds, action) && action === 'unread') {
       setSelectedEmailId(null);
-      toast({
-        title: 'Marked conversation as unread',
-        action: (
-          <button
-            type="button"
-            onClick={() => {
-              batchActionEmails(targetIds, 'read');
-              toast({ title: 'Action undone' });
-            }}
-            className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-900 text-xs font-semibold hover:bg-zinc-100"
-          >
-            Undo
-          </button>
-        ),
-      });
     }
   };
 
@@ -1993,29 +1959,7 @@ export function JmapWebmailClient({
     toast({ title: pendingDeleteIds.length === 1 ? 'Message deleted' : 'Messages deleted', mailMotion: 'trash' });
   };
 
-  const restoreOriginalFolders = async (messages: JmapEmail[]) => {
-    const restored = await Promise.all(messages.map((message) => (
-      message.folder === 'snoozed' && message.snoozedUntil && Date.parse(message.snoozedUntil) > Date.now()
-        ? snoozeEmail(message.id, message.snoozedUntil)
-        : moveEmailToFolder(message.id, message.folder === 'snoozed' ? 'inbox' : message.folder)
-    )));
-    if (restored.every(Boolean)) toast({ title: 'Action undone' });
-  };
-
-  const showMoveToast = (title: string, messages: JmapEmail[], mailMotion?: 'archive' | 'trash') => {
-    toast({
-      title,
-      mailMotion,
-      action: (
-        <button type="button" className="min-h-9 rounded-md px-2 text-sm font-medium text-white hover:bg-white/10"
-          onClick={() => void restoreOriginalFolders(messages)}>
-          Undo
-        </button>
-      ),
-    });
-  };
-
-  const moveMessageWithFeedback = async (message: JmapEmail, folder: JmapFolderRole, title: string) => {
+  const moveMessageWithFeedback = async (message: JmapEmail, folder: JmapFolderRole) => {
     if (isReadOnlySharedView) return;
     if (folder === 'trash' && message.folder === 'drafts') {
       confirmPermanentDelete([message.id]);
@@ -2023,16 +1967,14 @@ export function JmapWebmailClient({
     }
     if (!await moveEmailToFolder(message.id, folder)) return;
     if (selectedEmailId === message.id && activeFolder !== folder) closeReading();
-    showMoveToast(title, [message], folder === 'archive' || folder === 'trash' ? folder : undefined);
   };
 
   const toggleMessageStarWithFeedback = async (message: JmapEmail, button?: HTMLButtonElement) => {
     if (isReadOnlySharedView || !await toggleEmailStar(message.id)) return;
     playStar(button);
-    toast({ title: message.isFlagged ? 'Star removed' : 'Message starred', mailMotion: 'star' });
   };
 
-  const handleThreadMove = async (targetFolder: JmapFolderRole, successTitle: string) => {
+  const handleThreadMove = async (targetFolder: 'archive' | 'spam' | 'inbox' | 'trash') => {
     if (isReadOnlySharedView) {
       toast({ title: 'You can only read this mailbox', variant: 'destructive' });
       return;
@@ -2042,12 +1984,8 @@ export function JmapWebmailClient({
     const messages = (activeThreadEmails.length ? activeThreadEmails : [selectedEmail])
       .filter((message) => message.folder === sourceFolder);
     const ids = messages.map((message) => message.id);
-    const moved = targetFolder === 'archive' || targetFolder === 'spam' || targetFolder === 'inbox' || targetFolder === 'trash'
-      ? await batchActionEmails(ids, targetFolder === 'trash' ? 'delete' : targetFolder)
-      : (await Promise.all(ids.map((id) => moveEmailToFolder(id, targetFolder)))).every(Boolean);
-    if (!moved) return;
+    if (!await batchActionEmails(ids, targetFolder === 'trash' ? 'delete' : targetFolder)) return;
     if (activeFolder !== targetFolder) closeReading();
-    showMoveToast(successTitle, messages, targetFolder === 'archive' || targetFolder === 'trash' ? targetFolder : undefined);
   };
 
   const handleThreadSnooze = async (target: SnoozePreset | Date) => {
@@ -2058,7 +1996,6 @@ export function JmapWebmailClient({
       .filter((message) => message.folder === selectedEmail.folder).map((message) => message.id);
     if (!await batchSnoozeEmails(ids, date)) return false;
     if (activeFolder !== 'snoozed') closeReading();
-    showSnoozeToast(ids, date);
     return true;
   };
 
@@ -2068,7 +2005,6 @@ export function JmapWebmailClient({
       .filter((message) => message.folder === 'snoozed').map((message) => message.id);
     if (!await unsnoozeEmails(ids)) return;
     if (activeFolder === 'snoozed') closeReading();
-    toast({ title: 'Moved to Inbox' });
   };
 
   const handleThreadDestroy = () => {
@@ -2180,22 +2116,7 @@ export function JmapWebmailClient({
     }
     if (!await batchActionEmails(ids, action === 'not_spam' ? 'inbox' : action)) return;
     setCheckedIds(new Set());
-    const titles = {
-      archive: 'Archived',
-      delete: 'Moved to Trash',
-      spam: 'Reported as spam',
-      inbox: 'Moved to Inbox',
-      not_spam: 'Moved to Inbox',
-      read: 'Marked as read',
-      unread: 'Marked as unread',
-      star: 'Starred',
-      unstar: 'Stars removed',
-    };
-    if (action === 'archive' || action === 'delete' || action === 'spam' || action === 'inbox' || action === 'not_spam') {
-      showMoveToast(titles[action], messages, action === 'delete' ? 'trash' : action === 'archive' ? 'archive' : undefined);
-    } else {
-      toast({ title: titles[action], mailMotion: action === 'star' || action === 'unstar' ? 'star' : undefined });
-    }
+
   };
 
   const escapeHtml = (text: string): string => {
@@ -2479,18 +2400,22 @@ export function JmapWebmailClient({
       .slice(0, 80) || 'message';
 
   const downloadMessageAsHtml = async (email: JmapEmail) => {
-    const safeSubject = sanitizeFilename(email.subject);
-    const threadMessages =
-      activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
-        ? activeThreadEmails
-        : [email];
-    const htmlContent = buildExportHtmlDocument(
-      await embedExportImages(threadMessages),
-      email.subject || '(No Subject)'
-    );
-    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-    triggerBlobDownload(blob, `${safeSubject}.html`);
-    toast({ title: 'Message downloaded', description: `${safeSubject}.html` });
+    try {
+      const safeSubject = sanitizeFilename(email.subject);
+      const threadMessages =
+        activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
+          ? activeThreadEmails
+          : [email];
+      const htmlContent = buildExportHtmlDocument(
+        await embedExportImages(threadMessages),
+        email.subject || '(No Subject)'
+      );
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      triggerBlobDownload(blob, `${safeSubject}.html`);
+      toast({ title: 'Message downloaded', description: `${safeSubject}.html` });
+    } catch {
+      toast({ title: 'Could not export the message', variant: 'destructive' });
+    }
   };
 
   const downloadMessageAsEml = async (email: JmapEmail) => {
@@ -2499,116 +2424,120 @@ export function JmapWebmailClient({
       const original = email.blobId ? email : (await loadFullThread('', email.id, { byMessageId: true })).find((item) => item.id === email.id);
       if (!original?.blobId) throw new Error('Email body could not be loaded');
       const query = new URLSearchParams({ blobId: original.blobId, download: '1', filename: `${safeSubject}.eml` });
-      const link = document.createElement('a');
-      link.href = `/api/mail/raw?${query}`;
-      link.download = `${safeSubject}.eml`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      const response = await fetch(`/api/mail/raw?${query}`, { signal: AbortSignal.timeout(90_000) });
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('message/rfc822')) {
+        throw new Error('Original message unavailable');
+      }
+      triggerBlobDownload(await response.blob(), `${safeSubject}.eml`);
     } catch {
       toast({ title: 'Could not download the original message', variant: 'destructive' });
     }
   };
 
   const saveMessageAsPdf = async (email: JmapEmail) => {
-    const threadMessages =
-      activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
-        ? activeThreadEmails
-        : [email];
-    const htmlContent = buildExportHtmlDocument(
-      await embedExportImages(threadMessages),
-      email.subject || '(No Subject)'
-    );
+    try {
+      const threadMessages =
+        activeThreadEmails.length > 1 && activeThreadEmails.some((m) => m.id === email.id)
+          ? activeThreadEmails
+          : [email];
+      const htmlContent = buildExportHtmlDocument(
+        await embedExportImages(threadMessages),
+        email.subject || '(No Subject)'
+      );
 
-    const existingFrame = document.getElementById('revlet-print-frame');
-    if (existingFrame) existingFrame.remove();
+      const existingFrame = document.getElementById('revlet-print-frame');
+      if (existingFrame) existingFrame.remove();
 
-    const iframe = document.createElement('iframe');
-    iframe.id = 'revlet-print-frame';
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
-    iframe.style.position = 'fixed';
-    iframe.style.left = '-10000px';
-    iframe.style.top = '0';
-    iframe.style.width = '820px';
-    iframe.style.height = '1000px';
-    iframe.style.border = '0';
-    iframe.style.opacity = '0';
-    iframe.style.pointerEvents = 'none';
+      const iframe = document.createElement('iframe');
+      iframe.id = 'revlet-print-frame';
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
+      iframe.style.position = 'fixed';
+      iframe.style.left = '-10000px';
+      iframe.style.top = '0';
+      iframe.style.width = '820px';
+      iframe.style.height = '1000px';
+      iframe.style.border = '0';
+      iframe.style.opacity = '0';
+      iframe.style.pointerEvents = 'none';
 
-    const cleanup = () => {
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1000);
-    };
+      const cleanup = () => {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1000);
+      };
 
-    let printed = false;
-    const waitForAssetsAndPrint = async () => {
-      if (printed) return;
-      const doc = iframe.contentDocument || iframe.contentWindow?.document;
-      const win = iframe.contentWindow;
-      if (!doc || !win) {
-        cleanup();
-        toast({
-          title: 'Unable to print',
-          description: 'Could not initialize print frame in this browser.',
-          variant: 'destructive',
-        });
-        return;
-      }
-
-      win.addEventListener('afterprint', cleanup, { once: true });
-
-      try {
-        const images = Array.from(doc.images || []);
-        const imagePromises = images.map((img) => {
-          if (img.complete) {
-            return typeof img.decode === 'function'
-              ? img.decode().catch(() => undefined)
-              : Promise.resolve();
-          }
-          return new Promise<void>((resolve) => {
-            const done = () => {
-              img.removeEventListener('load', done);
-              img.removeEventListener('error', done);
-              if (typeof img.decode === 'function') {
-                img.decode().catch(() => undefined).finally(resolve);
-              } else {
-                resolve();
-              }
-            };
-            img.addEventListener('load', done, { once: true });
-            img.addEventListener('error', done, { once: true });
-          });
-        });
-
-        const fontsReady =
-          doc.fonts && typeof doc.fonts.ready?.then === 'function'
-            ? doc.fonts.ready.catch(() => undefined)
-            : Promise.resolve();
-
-        await Promise.race([
-          Promise.all([...imagePromises, fontsReady]),
-          new Promise<void>((resolve) => setTimeout(resolve, 4500)),
-        ]);
-
-        await new Promise<void>((resolve) => {
-          win.requestAnimationFrame(() => setTimeout(resolve, 50));
-        });
-
+      let printed = false;
+      const waitForAssetsAndPrint = async () => {
         if (printed) return;
-        printed = true;
-        win.focus();
-        win.print();
-      } catch {
-        cleanup();
-      }
-    };
+        const doc = iframe.contentDocument || iframe.contentWindow?.document;
+        const win = iframe.contentWindow;
+        if (!doc || !win) {
+          cleanup();
+          toast({
+            title: 'Unable to print',
+            description: 'Could not initialize print frame in this browser.',
+            variant: 'destructive',
+          });
+          return;
+        }
 
-    iframe.addEventListener('load', () => void waitForAssetsAndPrint(), { once: true });
-    iframe.srcdoc = htmlContent;
-    document.body.appendChild(iframe);
-    setTimeout(() => void waitForAssetsAndPrint(), 500);
+        win.addEventListener('afterprint', cleanup, { once: true });
+
+        try {
+          const images = Array.from(doc.images || []);
+          const imagePromises = images.map((img) => {
+            if (img.complete) {
+              return typeof img.decode === 'function'
+                ? img.decode().catch(() => undefined)
+                : Promise.resolve();
+            }
+            return new Promise<void>((resolve) => {
+              const done = () => {
+                img.removeEventListener('load', done);
+                img.removeEventListener('error', done);
+                if (typeof img.decode === 'function') {
+                  img.decode().catch(() => undefined).finally(resolve);
+                } else {
+                  resolve();
+                }
+              };
+              img.addEventListener('load', done, { once: true });
+              img.addEventListener('error', done, { once: true });
+            });
+          });
+
+          const fontsReady =
+            doc.fonts && typeof doc.fonts.ready?.then === 'function'
+              ? doc.fonts.ready.catch(() => undefined)
+              : Promise.resolve();
+
+          await Promise.race([
+            Promise.all([...imagePromises, fontsReady]),
+            new Promise<void>((resolve) => setTimeout(resolve, 4500)),
+          ]);
+
+          await new Promise<void>((resolve) => {
+            win.requestAnimationFrame(() => setTimeout(resolve, 50));
+          });
+
+          if (printed) return;
+          printed = true;
+          win.focus();
+          win.print();
+        } catch {
+          cleanup();
+          toast({ title: 'Unable to print', variant: 'destructive' });
+        }
+      };
+
+      iframe.addEventListener('load', () => void waitForAssetsAndPrint(), { once: true });
+      iframe.srcdoc = htmlContent;
+      document.body.appendChild(iframe);
+      setTimeout(() => void waitForAssetsAndPrint(), 500);
+    } catch {
+      toast({ title: 'Unable to print', variant: 'destructive' });
+    }
   };
 
   // User display name & org display name from database
@@ -2702,11 +2631,9 @@ export function JmapWebmailClient({
                   const message = activeMailboxEmails.find((item) => item.id === droppedId);
                   if (!message || isReadOnlySharedView) return;
                   if (folder.id === 'starred') {
-                    if (!message.isFlagged && await toggleEmailStar(message.id, true)) {
-                      toast({ title: 'Message starred', mailMotion: 'star' });
-                    }
+                    if (!message.isFlagged) await toggleEmailStar(message.id, true);
                   } else if (message.folder !== folder.id) {
-                    await moveMessageWithFeedback(message, folder.id, folder.id === 'archive' ? 'Archived' : `Moved to ${folder.label}`);
+                    await moveMessageWithFeedback(message, folder.id);
                   }
                 }}
                 onClick={() => {
@@ -3972,11 +3899,7 @@ export function JmapWebmailClient({
                                       ? await batchActionEmails(starred.map((item) => item.id), 'unstar')
                                       : await toggleEmailStar(starred[0]?.id || email.id, false);
                                     if (!changed) return;
-                                    if (activeFolder === 'starred') {
-                                      toast({ title: 'Star removed', mailMotion: 'star' });
-                                    } else {
-                                      playStar(button);
-                                    }
+                                    if (activeFolder !== 'starred') playStar(button);
                                   }}
                                   aria-label={isRowStarred ? 'Remove star' : 'Add star'}
                                   aria-pressed={isRowStarred}
@@ -4213,12 +4136,12 @@ export function JmapWebmailClient({
                       {['spam', 'trash', 'archive', 'snoozed'].includes(selectedEmail.folder) ? (
                         <button type="button" className="grid size-11 place-items-center rounded-lg active:bg-zinc-100"
                           aria-label={selectedEmail.folder === 'spam' ? 'Not spam' : 'Move to Inbox'}
-                          onClick={() => selectedEmail.folder === 'snoozed' ? handleThreadUnsnooze() : handleThreadMove('inbox', 'Moved to Inbox')}>
+                          onClick={() => selectedEmail.folder === 'snoozed' ? handleThreadUnsnooze() : handleThreadMove('inbox')}>
                           {selectedEmail.folder === 'spam' ? <ShieldCheck size={19} /> : <Inbox size={19} />}
                         </button>
                       ) : selectedEmail.folder !== 'drafts' && (
                         <button type="button" className="grid size-11 place-items-center rounded-lg active:bg-zinc-100"
-                          aria-label="Archive" onClick={() => handleThreadMove('archive', 'Archived')}><Archive size={19} /></button>
+                          aria-label="Archive" onClick={() => handleThreadMove('archive')}><Archive size={19} /></button>
                       )}
                       <button type="button" className="grid size-11 place-items-center rounded-lg active:bg-zinc-100"
                         aria-label={isThreadStarred ? 'Remove star' : 'Add star'} aria-pressed={isThreadStarred} onClick={handleThreadStarToggle}>
@@ -4236,12 +4159,12 @@ export function JmapWebmailClient({
                             <DropdownMenuItem className="min-h-11" disabled={isReadOnlySharedView} onSelect={() => openSnoozeTime('thread')}>
                               {selectedEmail.folder === 'snoozed' ? 'Change snooze time' : 'Snooze'}
                             </DropdownMenuItem>
-                            <DropdownMenuItem className="min-h-11" onSelect={() => handleThreadMove('spam', 'Reported as spam')}>Report spam</DropdownMenuItem>
+                            <DropdownMenuItem className="min-h-11" onSelect={() => handleThreadMove('spam')}>Report spam</DropdownMenuItem>
                           </>}
                           {selectedEmail.folder === 'trash' || selectedEmail.folder === 'spam' ? (
                             <DropdownMenuItem className="min-h-11 text-red-700" onSelect={handleThreadDestroy}>Delete forever</DropdownMenuItem>
                           ) : selectedEmail.folder !== 'drafts' ? (
-                            <DropdownMenuItem className="min-h-11" onSelect={() => handleThreadMove('trash', 'Moved to Trash')}>Move to Trash</DropdownMenuItem>
+                            <DropdownMenuItem className="min-h-11" onSelect={() => handleThreadMove('trash')}>Move to Trash</DropdownMenuItem>
                           ) : null}
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -4297,7 +4220,7 @@ export function JmapWebmailClient({
                         <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white divide-x divide-slate-200 shadow-2xs overflow-hidden">
                           <button
                             type="button"
-                            onClick={() => handleThreadMove('inbox', 'Moved to Inbox')}
+                            onClick={() => handleThreadMove('inbox')}
                             className="h-8 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-1.5 transition-colors"
                             title="Restore to inbox"
                           >
@@ -4363,7 +4286,7 @@ export function JmapWebmailClient({
                               (selectedEmail.folder === 'archive' ? (
                                 <button
                                   type="button"
-                                  onClick={() => handleThreadMove('inbox', 'Moved to Inbox')}
+                                  onClick={() => handleThreadMove('inbox')}
                                   className="h-8 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-950 flex items-center gap-1.5 transition-colors"
                                   title="Move to inbox"
                                 >
@@ -4373,7 +4296,7 @@ export function JmapWebmailClient({
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => handleThreadMove('archive', 'Archived')}
+                                  onClick={() => handleThreadMove('archive')}
                                   className="h-8 w-8 text-slate-600 hover:bg-slate-50 hover:text-slate-950 flex items-center justify-center transition-colors"
                                   title="Archive"
                                   aria-label="Archive"
@@ -4439,7 +4362,7 @@ export function JmapWebmailClient({
                             {selectedEmail.folder === 'spam' ? (
                               <button
                                 type="button"
-                                onClick={() => handleThreadMove('inbox', 'Moved to Inbox')}
+                                onClick={() => handleThreadMove('inbox')}
                                 className="h-8 px-2.5 bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 flex items-center gap-1.5 transition-colors"
                                 title="Mark as not spam"
                               >
@@ -4449,7 +4372,7 @@ export function JmapWebmailClient({
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleThreadMove('spam', 'Reported as spam')}
+                                onClick={() => handleThreadMove('spam')}
                                 className="h-8 w-8 text-slate-600 hover:bg-amber-50 hover:text-amber-700 flex items-center justify-center transition-colors"
                                 title="Report spam"
                                 aria-label="Report spam"
@@ -4461,7 +4384,7 @@ export function JmapWebmailClient({
                             {/* Trash */}
                             <button
                               type="button"
-                              onClick={() => handleThreadMove('trash', 'Moved conversation to trash')}
+                              onClick={() => handleThreadMove('trash')}
                               className="h-8 w-8 text-slate-600 hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition-colors"
                               title="Delete conversation"
                               aria-label="Delete conversation"
@@ -4515,7 +4438,7 @@ export function JmapWebmailClient({
                         ) : selectedEmail.folder === 'trash' ? (
                           <>
                             <DropdownMenuItem
-                              onClick={() => handleThreadMove('inbox', 'Restored from trash')}
+                              onClick={() => handleThreadMove('inbox')}
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
                               <RotateCcw className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
@@ -4615,7 +4538,7 @@ export function JmapWebmailClient({
                             {selectedEmail.folder === 'spam' ? (
                               <DropdownMenuItem
                                 onClick={() =>
-                                  handleThreadMove('inbox', 'Moved to Inbox')
+                                  handleThreadMove('inbox')
                                 }
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
                               >
@@ -4624,7 +4547,7 @@ export function JmapWebmailClient({
                               </DropdownMenuItem>
                             ) : (
                               <DropdownMenuItem
-                                onClick={() => handleThreadMove('spam', 'Reported as spam')}
+                                onClick={() => handleThreadMove('spam')}
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
                               >
                                 <AlertOctagon className="w-3.5 h-3.5 text-amber-600 transition-colors" />
@@ -4658,7 +4581,7 @@ export function JmapWebmailClient({
 
                             {selectedEmail.folder === 'archive' ? (
                               <DropdownMenuItem
-                                onClick={() => handleThreadMove('inbox', 'Moved to inbox')}
+                                onClick={() => handleThreadMove('inbox')}
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                               >
                                 <Inbox className="w-3.5 h-3.5 text-slate-500 transition-colors" />
@@ -4666,7 +4589,7 @@ export function JmapWebmailClient({
                               </DropdownMenuItem>
                             ) : (
                               <DropdownMenuItem
-                                onClick={() => handleThreadMove('archive', 'Archived')}
+                                onClick={() => handleThreadMove('archive')}
                                 className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                               >
                                 <Archive className="w-3.5 h-3.5 text-slate-500 transition-colors" />
@@ -4676,7 +4599,7 @@ export function JmapWebmailClient({
 
                             <DropdownMenuItem
                               onClick={() =>
-                                handleThreadMove('trash', 'Moved conversation to trash')
+                                handleThreadMove('trash')
                               }
                               className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                             >
@@ -4704,7 +4627,7 @@ export function JmapWebmailClient({
                       <button
                         type="button"
                         onClick={() =>
-                          handleThreadMove('inbox', 'Moved to Inbox')
+                          handleThreadMove('inbox')
                         }
                         className="px-2.5 py-1 rounded-md bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 font-semibold transition-colors"
                       >
@@ -4784,7 +4707,7 @@ export function JmapWebmailClient({
                       <button
                         type="button"
                         onClick={() =>
-                          handleThreadMove('inbox', 'Moved to Inbox')
+                          handleThreadMove('inbox')
                         }
                         className="px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-semibold transition-colors"
                       >
@@ -5137,7 +5060,7 @@ export function JmapWebmailClient({
                                           confirmPermanentDelete([threadMsg.id]);
                                           return;
                                         }
-                                        void moveMessageWithFeedback(threadMsg, 'trash', 'Moved to Trash');
+                                        void moveMessageWithFeedback(threadMsg, 'trash');
                                       }}
                                       className="text-xs cursor-pointer gap-2 py-1.5 text-red-600"
                                     >
@@ -5792,7 +5715,7 @@ export function JmapWebmailClient({
 
       {/* Email Security Details Modal */}
       <SecurityDetailsModal
-        email={securityEmail}
+        email={activeMailboxEmails.find(message => message.id === securityEmail?.id) ?? securityEmail}
         isOpen={isSecurityModalOpen}
         onClose={() => {
           setIsSecurityModalOpen(false);

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { issueMailTransfer } from '@/lib/mail-transfer-ticket';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import {
   buildJmapBlobUrl,
   getJmapSessionMetadata,
@@ -10,7 +10,7 @@ import {
 } from '@/lib/mail-server-client';
 
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 

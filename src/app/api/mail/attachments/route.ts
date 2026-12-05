@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { issueMailTransfer } from '@/lib/mail-transfer-ticket';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import {
   buildJmapBlobUrl,
   getJmapSessionMetadata,
@@ -101,28 +101,8 @@ async function inspectImageStream(body: ReadableStream<Uint8Array>) {
   return { type: inlineImageType(prefix), body: rest };
 }
 
-export async function PUT(req: NextRequest) {
-  const auth = requireSession(req);
-  if (!auth.ok) return auth.response;
-  try {
-    const file = await req.json();
-    if (typeof file?.name !== 'string' || !Number.isSafeInteger(file?.size) || file.size < 0 ||
-        file.size > MAX_ATTACHMENT_BYTES) {
-      return NextResponse.json({ ok: false, error: 'Invalid attachment size or name.' }, { status: 400 });
-    }
-    const type = typeof file.type === 'string' && /^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/i.test(file.type)
-      ? file.type : 'application/octet-stream';
-    if (!process.env.REVLET_MAIL_TRANSFER_URL) return NextResponse.json({ ok: true, transfer: null });
-    const accountId = await resolveStalwartAccountIdForSession(auth.session);
-    const transfer = issueMailTransfer({ operation: 'upload', accountId, name: safeFilename(file.name), type, size: file.size });
-    return NextResponse.json({ ok: true, transfer: transfer && { url: transfer.url.toString(), token: transfer.token } });
-  } catch {
-    return NextResponse.json({ ok: false, error: 'Could not authorize the upload.' }, { status: 503 });
-  }
-}
-
 export async function POST(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -218,7 +198,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -279,7 +259,7 @@ export async function GET(req: NextRequest) {
         'Content-Type': allowInline ? preview.type! : 'application/octet-stream',
         'Content-Disposition': `${allowInline ? 'inline' : 'attachment'}; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`,
         'X-Content-Type-Options': 'nosniff',
-        'X-Frame-Options': 'DENY',
+        'X-Frame-Options': allowInline && preview.type === 'application/pdf' ? 'SAMEORIGIN' : 'DENY',
         'Content-Security-Policy': allowInline && preview.type === 'application/pdf'
           ? "default-src 'none'; frame-ancestors 'self'"
           : "default-src 'none'; sandbox",

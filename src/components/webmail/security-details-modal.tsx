@@ -20,6 +20,18 @@ interface SecurityDetailsModalProps {
 
 export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetailsModalProps) {
   if (!email) return null;
+  if (email.isSummaryOnly) {
+    return (
+      <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Message security</DialogTitle>
+            <DialogDescription role="status">Authentication details are available after the full message loads.</DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   const security = email.securityDetails || {
     spf: 'NONE',

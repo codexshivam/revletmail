@@ -101,7 +101,7 @@ export function SieveRuleBuilderModal({
   }, [isOpen, initialCriteria]);
 
   const savingRef = React.useRef(false);
-  const saveRules = async (newRules: VisualSieveRule[], triggerApply = false) => {
+  const saveRules = async (newRules: VisualSieveRule[], applyRuleId?: string) => {
     if (savingRef.current || !rulesKey) return false;
     savingRef.current = true;
     try {
@@ -110,14 +110,15 @@ export function SieveRuleBuilderModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sieveRules: newRules }),
       });
-      if (!res.ok) throw new Error('Could not save filter.');
+      const result = await res.json().catch(() => null);
+      if (!res.ok || !result?.ok) throw new Error(result?.error || 'Could not save filter.');
       setRules(newRules);
       try { localStorage.setItem(rulesKey, JSON.stringify(newRules)); } catch {}
       window.dispatchEvent(new Event('revlet_settings_updated'));
-      if (triggerApply) window.dispatchEvent(new Event('revlet_sieve_run_now'));
+      if (applyRuleId) window.dispatchEvent(new CustomEvent('revlet_sieve_run_now', { detail: applyRuleId }));
       return true;
-    } catch {
-      toast({ title: 'Could not save filter', description: 'Try again.', variant: 'destructive' });
+    } catch (error) {
+      toast({ title: 'Could not save filter', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
       return false;
     } finally {
       savingRef.current = false;
@@ -138,7 +139,7 @@ export function SieveRuleBuilderModal({
 
   const handleToggleRule = async (id: string, active: boolean) => {
     const updated = rules.map((r) => (r.id === id ? { ...r, is_active: active } : r));
-    await saveRules(updated, active);
+    await saveRules(updated);
   };
 
   const handleEditRule = (rule: VisualSieveRule) => {
@@ -187,10 +188,10 @@ export function SieveRuleBuilderModal({
             }
           : r
       );
-      if (!await saveRules(updated, applyToExisting)) return;
+      if (!await saveRules(updated, applyToExisting ? editingRuleId : undefined)) return;
       toast({
         title: 'Filter rule updated',
-        description: `Rule "${name.trim()}" saved${applyToExisting ? ' and applied to matching Inbox mail' : ''}.`,
+        description: `Rule "${name.trim()}" saved.`,
       });
       resetForm();
       return;
@@ -208,11 +209,11 @@ export function SieveRuleBuilderModal({
     };
 
     const updated = [...rules, newRule];
-    if (!await saveRules(updated, applyToExisting)) return;
+    if (!await saveRules(updated, applyToExisting ? newRule.id : undefined)) return;
     resetForm();
     toast({
       title: 'Filter rule created',
-      description: `Rule "${newRule.name}" is now active${applyToExisting ? ' and applied to matching Inbox mail' : ''}.`,
+      description: `Rule "${newRule.name}" is now active.`,
     });
   };
 
@@ -270,15 +271,11 @@ export function SieveRuleBuilderModal({
                     if (typeof window !== 'undefined') {
                       window.dispatchEvent(new Event('revlet_sieve_run_now'));
                     }
-                    toast({
-                      title: 'Filters applied',
-                      description: 'Evaluated active rules against Inbox messages.',
-                    });
                   }}
                   className="h-8 text-xs font-medium border-slate-300 text-slate-700 hover:bg-slate-100 gap-1.5"
                 >
                   <Play className="w-3 h-3 text-emerald-600" />
-                  Run on Inbox
+                  Run on loaded Inbox mail
                 </Button>
               )}
               {!isCreating && (
@@ -421,14 +418,14 @@ export function SieveRuleBuilderModal({
                     onChange={(e) => setApplyToExisting(e.target.checked)}
                     className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
                   />
-                  <span>Also apply filter to matching conversations in Inbox</span>
+                  <span>Also apply this filter to loaded Inbox mail</span>
                 </label>
                 <Button
                   size="sm"
                   type="submit"
                   className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium"
                 >
-                  {editingRuleId ? 'Update & Apply Rule' : 'Save & Apply Rule'}
+                  {editingRuleId ? 'Update filter' : 'Save filter'}
                 </Button>
               </div>
             </form>

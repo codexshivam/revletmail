@@ -34,6 +34,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ArrowUpRight,
   FileText,
   Edit3,
   Smartphone,
@@ -167,6 +168,7 @@ export function GmailSettingsModal({
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [mobileView, setMobileView] = useState<'menu' | 'detail'>('menu');
+  const panelRef = useRef<HTMLDivElement>(null);
 
   // Persist active tab in sessionStorage so reloads reopen the last tab
   const settingsTabStorageKey = `revletmail_settings_tab:${currentUser?.userId || currentUser?.email || 'default'}`;
@@ -782,133 +784,105 @@ export function GmailSettingsModal({
     },
   ];
 
-  const activeSectionMeta =
-    settingsSections.find((s) => s.id === activeTab) || settingsSections[0];
+  const activeSectionMeta = settingsSections.find(section => section.id === activeTab) ?? settingsSections[0];
+  const canSaveSettings = generalDirty || identityDirty || filtersDirty;
+  const showSave = canSaveSettings || activeTab === 'general' || activeTab === 'accounts' || activeTab === 'filters';
+  const passwordTab = activeTab === 'password';
+  const busy = isSaving || isUpdatingPassword;
+  const privacyLinks = [
+    { label: 'Privacy policy', detail: 'How RevletMail handles your data', href: 'https://revlet.me/privacy/' },
+    { label: 'Terms of service', detail: 'Terms for using RevletMail', href: 'https://revlet.me/terms/' },
+    { label: 'Cookie policy', detail: 'Cookies and similar technologies', href: 'https://revlet.me/cookies/' },
+    { label: 'Data requests', detail: 'Request access, export, or erasure', href: 'https://app.revlet.me/management/settings#privacy' },
+    { label: 'Privacy contact', detail: 'revlet@shivm.co', href: 'mailto:revlet@shivm.co' },
+  ];
+
+  useEffect(() => {
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+  }, [activeTab, isOpen]);
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && requestClose()}>
-      <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-xl sm:border sm:border-slate-200 sm:shadow-xl flex flex-col p-0 overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-slate-900 sm:py-0 [&>button]:hidden">
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 sm:px-6">
-          {mobileView === 'detail' && (
-            <button type="button" aria-label="Back to settings" onClick={() => {
-              if (!dirtyByTab[activeTab] || window.confirm('This tab has unsaved edits. Go back and keep editing later?')) setMobileView('menu');
-            }}
-              className="-ml-2 grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 sm:hidden">
-              <ChevronLeft size={18} aria-hidden="true" />
-            </button>
-          )}
-          <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate font-headline text-base font-bold tracking-tight text-slate-950">
-              <span className="sm:hidden">{mobileView === 'detail' ? activeSectionMeta.label : 'Settings'}</span>
-              <span className="hidden sm:inline">Settings</span>
-            </DialogTitle>
-            <p className="hidden text-xs text-slate-500 sm:block truncate">
-              {activeSectionMeta.description}
-            </p>
+    <Dialog open={isOpen} onOpenChange={open => { if (!open) requestClose(); }}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="inset-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-white p-0 pt-[env(safe-area-inset-top)] text-zinc-950 shadow-none motion-reduce:animate-none sm:rounded-none lg:inset-auto lg:left-1/2 lg:top-1/2 lg:h-[min(820px,calc(100dvh-64px))] lg:w-[calc(100vw-64px)] lg:max-w-[1120px] lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-2xl lg:border lg:border-zinc-200 lg:pt-0 lg:shadow-2xl [&>button]:hidden"
+      >
+        <header className="flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            {mobileView === 'detail' && (
+              <Button type="button" size="icon" variant="ghost" aria-label="Back to settings sections"
+                className="-ml-2 size-11 shrink-0 lg:hidden"
+                onClick={() => {
+                  if (!dirtyByTab[activeTab] || window.confirm('Go back and keep these unsaved edits?')) setMobileView('menu');
+                }}>
+                <ChevronLeft aria-hidden="true" />
+              </Button>
+            )}
+            <span aria-hidden="true" className={cn('size-9 shrink-0 place-items-center rounded-lg bg-zinc-100 text-zinc-700', mobileView === 'detail' ? 'hidden lg:grid' : 'grid')}>
+              <Settings className="size-4" />
+            </span>
+            <DialogTitle className="min-w-0 text-lg font-semibold tracking-tight">RevletMail settings</DialogTitle>
           </div>
-          <button type="button" onClick={requestClose} aria-label="Close settings"
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors">
-            <X size={17} aria-hidden="true" />
-          </button>
-        </div>
+          <Button type="button" size="icon" variant="ghost" aria-label="Close settings" className="size-11 shrink-0" onClick={requestClose}>
+            <X aria-hidden="true" />
+          </Button>
+        </header>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
-          {mobileView === 'menu' && (
-            <nav aria-label="Settings sections" className="flex-1 overflow-y-auto overscroll-contain bg-slate-50 px-3 py-2 sm:hidden">
-              {settingsSections.reduce((groups: Array<{ group: 'preferences' | 'security'; sections: typeof settingsSections }>, section) => {
-                if (!groups.some((g) => g.group === section.group)) {
-                  groups.push({ group: section.group, sections: [section] });
-                } else {
-                  const g = groups.find((g) => g.group === section.group)!;
-                  g.sections.push(section);
-                }
-                return groups;
-              }, []).map(({ group, sections }) => (
-                <div key={group}>
-                  <div className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    {group === 'preferences' ? 'Preferences' : 'Security'}
-                  </div>
-                  {sections.map((section) => (
-                    <button key={section.id} type="button"
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <nav aria-label="Settings sections" className={cn(
+            'min-h-0 w-full shrink-0 overflow-y-auto overscroll-contain bg-zinc-50 px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 lg:block lg:w-60 lg:border-r lg:border-zinc-200 lg:px-3',
+            mobileView === 'detail' && 'hidden',
+          )}>
+            {(['preferences', 'security'] as const).map(group => (
+              <div key={group} className="mb-6 last:mb-0">
+                <h2 className="mb-2 px-2 text-xs font-semibold text-zinc-600">
+                  {group === 'preferences' ? 'Mail preferences' : 'Account & security'}
+                </h2>
+                <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white lg:space-y-1 lg:divide-y-0 lg:overflow-visible lg:border-0 lg:bg-transparent">
+                  {settingsSections.filter(section => section.group === group).map(section => (
+                    <button key={section.id} type="button" aria-current={activeTab === section.id ? 'true' : undefined}
                       onClick={() => switchTab(section.id)}
-                      className="flex min-h-14 w-full items-center gap-3 border-b border-slate-200/80 px-2 py-2.5 text-left transition-colors active:bg-slate-100">
-                      <section.icon className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />
+                      className={cn(
+                        'group flex min-h-16 w-full items-center gap-3 px-3 py-2.5 text-left text-zinc-800 transition-colors hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500 motion-reduce:transition-none lg:min-h-10 lg:rounded-lg lg:py-2',
+                        activeTab === section.id && 'lg:bg-zinc-900 lg:text-white lg:hover:bg-zinc-800',
+                      )}>
+                      <section.icon className="size-4 shrink-0" aria-hidden="true" />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold text-slate-950">{section.label}</span>
-                        <span className="mt-0.5 block text-xs text-slate-500">{section.description}</span>
+                        <span className="block text-sm font-medium leading-snug">{section.label}</span>
+                        <span className="mt-1 block text-xs leading-relaxed text-zinc-600 lg:hidden">{section.description}</span>
                       </span>
-                      <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" aria-hidden="true" />
+                      {dirtyByTab[section.id] && <span className="size-2 shrink-0 rounded-full bg-current"><span className="sr-only">Unsaved changes</span></span>}
+                      <ChevronRight className="size-4 shrink-0 text-zinc-400 lg:hidden" aria-hidden="true" />
                     </button>
                   ))}
-                  <div className="h-[1px] bg-slate-200 mb-1 mt-2" />
                 </div>
-              ))}
-            </nav>
-          )}
-
-        {/* Desktop Left Sidebar Navigation — matches app.revlet.me RecursiveSidebar */}
-          <nav
-            aria-label="Settings sections"
-            className="hidden sm:flex sm:w-60 sm:shrink-0 sm:flex-col border-r border-slate-200 bg-slate-50 p-3 space-y-0.5 overflow-y-auto custom-scrollbar select-none"
-          >
-            {settingsSections.reduce((groups: Array<{ group: 'preferences' | 'security'; sections: typeof settingsSections }>, section) => {
-              if (!groups.some((g) => g.group === section.group)) {
-                groups.push({ group: section.group, sections: [section] });
-              } else {
-                const g = groups.find((g) => g.group === section.group)!;
-                g.sections.push(section);
-              }
-              return groups;
-            }, []).map(({ group, sections }) => (
-              <div key={group}>
-                <div className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  {group === 'preferences' ? 'Preferences' : 'Security'}
-                </div>
-                {sections.map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => switchTab(tab.id as SettingsTab)}
-                      className={cn(
-                        'group w-full h-[34px] px-2.5 rounded-lg text-left text-xs transition-all duration-150 active:scale-[0.98] flex items-center gap-2.5',
-                        isActive
-                          ? 'bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs'
-                          : 'text-slate-700 font-medium hover:text-slate-950 hover:bg-slate-100 border border-transparent'
-                      )}
-                    >
-                      <tab.icon className={cn('w-4 h-4 shrink-0 transition-all duration-150 group-hover:scale-110', isActive ? 'text-slate-950 stroke-[2]' : 'text-slate-500 group-hover:text-slate-700')} />
-                      <span className="truncate">{tab.label}</span>
-                    </button>
-                  );
-                })}
-                <div className="h-[1px] bg-slate-200 mb-1 mt-2" />
               </div>
             ))}
           </nav>
 
-          {/* Main Tab Content */}
-          <div
-            className={cn(
-              'flex-1 min-w-0 overflow-y-auto overscroll-contain bg-slate-50/40 px-4 sm:px-6 py-4 sm:py-6 text-xs sm:text-sm text-slate-800 space-y-6 custom-scrollbar',
-              mobileView === 'menu' ? 'hidden sm:block' : 'block'
-            )}
-          >
+          <div className={cn('min-w-0 flex-1 flex-col', mobileView === 'menu' ? 'hidden lg:flex' : 'flex')}>
+            <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-zinc-50/60">
+              <section aria-labelledby="mail-settings-section-title" className="mx-auto max-w-3xl space-y-5 px-4 py-5 text-sm text-zinc-800 sm:px-6 lg:px-8 lg:py-7">
+                <div className="border-b border-zinc-200 pb-4">
+                  <h2 id="mail-settings-section-title" className="text-xl font-semibold leading-tight tracking-tight text-zinc-950 sm:text-2xl">
+                    {activeSectionMeta.label}
+                  </h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-zinc-600">{activeSectionMeta.description}</p>
+                </div>
           {/* 1. GENERAL TAB */}
           {activeTab === 'general' && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-5 divide-y divide-slate-100 max-w-2xl">
+            <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-5 divide-y divide-slate-100 max-w-none">
               {/* Maximum Page Size */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
                 <Label htmlFor="mail-page-size" className="text-xs font-semibold text-slate-900">Maximum conversations per page</Label>
-                <div className="sm:col-span-2 flex items-center gap-2.5">
+                <div className="md:col-span-2 flex items-center gap-2.5">
                   <div className="relative inline-flex items-center">
                     <select
                       id="mail-page-size"
                       aria-describedby="mail-page-size-help"
                       value={pageSize}
                       onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
+                      className="h-10 max-w-full pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
                     >
                       {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
                     </select>
@@ -919,14 +893,14 @@ export function GmailSettingsModal({
               </div>
 
               {/* Undo Send */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center pt-5">
                 <div className="text-xs font-semibold text-slate-900">Undo Send</div>
-                <div className="sm:col-span-2 flex items-center gap-3">
+                <div className="md:col-span-2 flex items-center gap-3">
                   <div className="relative inline-flex items-center">
                     <select
                       value={undoSendSeconds}
                       onChange={(e) => setUndoSendSeconds(e.target.value)}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
+                      className="h-10 max-w-full pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
                     >
                       <option value="5">5 seconds</option>
                       <option value="10">10 seconds</option>
@@ -942,9 +916,9 @@ export function GmailSettingsModal({
               </div>
 
               {/* Default Reply Behavior */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center pt-5">
                 <div className="text-xs font-semibold text-slate-900">Default reply behavior</div>
-                <div className="sm:col-span-2 flex items-center gap-6 text-xs">
+                <div className="md:col-span-2 flex items-center gap-6 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="radio"
@@ -971,12 +945,12 @@ export function GmailSettingsModal({
               </div>
 
               {/* Conversation View & Sort */}
-              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+              <div className="pt-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
                 <div>
                   <div className="text-xs font-semibold text-slate-900">Conversation view</div>
                   <div className="text-[11px] text-slate-500">Group related replies into threads</div>
                 </div>
-                <div className="sm:col-span-2 space-y-2.5 text-xs">
+                <div className="md:col-span-2 space-y-2.5 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -999,12 +973,12 @@ export function GmailSettingsModal({
               </div>
 
               {/* Keyboard Shortcuts */}
-              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+              <div className="pt-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
                 <div>
                   <div className="text-xs font-semibold text-slate-900">Keyboard shortcuts</div>
                   <div className="text-[11px] text-slate-500">Navigate and act with single keys</div>
                 </div>
-                <div className="sm:col-span-2 space-y-2 text-xs">
+                <div className="md:col-span-2 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center gap-5">
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
@@ -1044,12 +1018,12 @@ export function GmailSettingsModal({
               </div>
 
               {/* Desktop Notifications */}
-              <div className="pt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+              <div className="pt-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
                 <div>
                   <div className="text-xs font-semibold text-slate-900">Desktop notifications</div>
                   <div className="text-[11px] text-slate-500">Browser alerts for new incoming mail</div>
                 </div>
-                <div className="sm:col-span-2 flex flex-wrap items-center gap-3 text-xs">
+                <div className="md:col-span-2 flex flex-wrap items-center gap-3 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -1083,8 +1057,8 @@ export function GmailSettingsModal({
 
           {/* 2. ACCOUNTS & SIGNATURES TAB */}
           {activeTab === 'accounts' && (
-            <div className="space-y-6 max-w-3xl">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-6 divide-y divide-slate-100">
+            <div className="space-y-4">
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-6 divide-y divide-slate-100">
                 <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
@@ -1097,7 +1071,7 @@ export function GmailSettingsModal({
                     <select
                       value={selectedIdentityId}
                       onChange={(e) => handleIdentityChange(e.target.value)}
-                      className="h-8 pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-zinc-900 cursor-pointer shadow-2xs truncate"
+                      className="h-10 max-w-full pl-3 pr-9 appearance-none rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-zinc-900 cursor-pointer shadow-2xs truncate"
                     >
                       {sortedJmapIdentities.map((id) => (
                         <option key={id.id} value={id.id}>
@@ -1119,7 +1093,7 @@ export function GmailSettingsModal({
                     value={signatureName}
                     onChange={(e) => setSignatureName(e.target.value)}
                     placeholder="e.g. John Doe"
-                    className="h-8 text-xs bg-white"
+                    className="h-10 bg-white"
                   />
                 </div>
 
@@ -1176,8 +1150,8 @@ export function GmailSettingsModal({
 
           {/* 3. SNIPPETS & TEMPLATES TAB */}
           {activeTab === 'snippets' && (
-            <div className="space-y-6 max-w-3xl">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-6 divide-y divide-slate-100">
+            <div className="space-y-4">
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-6 divide-y divide-slate-100">
                 <div className="flex items-center justify-between">
                 <div>
                   <h3 className="font-bold text-slate-900 text-sm">Custom Snippets &amp; Templates</h3>
@@ -1215,7 +1189,7 @@ export function GmailSettingsModal({
                     value={snippetTitle}
                     onChange={(e) => setSnippetTitle(e.target.value)}
                     placeholder="e.g. Follow-up on Inquiry"
-                    className="h-8 text-xs bg-white"
+                    className="h-10 bg-white"
                   />
                 </div>
 
@@ -1446,7 +1420,7 @@ export function GmailSettingsModal({
           {/* 7. PASSWORD TAB */}
           {activeTab === 'password' && (
             <div className="space-y-6 max-w-xl">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-5 divide-y divide-slate-100">
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-5 divide-y divide-slate-100">
                 <div className="space-y-1">
                 <h3 className="font-bold text-slate-900 text-sm">Change Mailbox Password</h3>
                 <p className="text-[11px] text-slate-500">
@@ -1477,7 +1451,7 @@ export function GmailSettingsModal({
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       placeholder="Enter current password"
-                      className="h-8 text-xs bg-white pr-9"
+                      className="h-10 bg-white pr-9"
                     />
                     <button
                       type="button"
@@ -1497,7 +1471,7 @@ export function GmailSettingsModal({
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Minimum 8 characters"
-                      className="h-8 text-xs bg-white pr-9"
+                      className="h-10 bg-white pr-9"
                     />
                     <button
                       type="button"
@@ -1530,7 +1504,7 @@ export function GmailSettingsModal({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter new password"
-                      className="h-8 text-xs bg-white pr-9"
+                      className="h-10 bg-white pr-9"
                     />
                     <button
                       type="button"
@@ -1549,8 +1523,8 @@ export function GmailSettingsModal({
 
           {/* 4. FILTERS & BLOCKED SENDERS TAB */}
           {activeTab === 'filters' && (
-            <div className="space-y-6 max-w-3xl">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-6 divide-y divide-slate-100">
+            <div className="space-y-4">
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-6 divide-y divide-slate-100">
                 {/* Blocked Senders Section */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -1568,9 +1542,9 @@ export function GmailSettingsModal({
                     value={newBlockedSender}
                     onChange={(e) => setNewBlockedSender(e.target.value)}
                     placeholder="Enter email to block (e.g. spammer@example.com)..."
-                    className="h-8 text-xs bg-white flex-1"
+                    className="h-10 min-w-0 flex-1 bg-white"
                   />
-                  <Button type="submit" size="sm" className="h-8 px-3 text-xs gap-1.5 bg-slate-900 hover:bg-slate-800 text-white">
+                  <Button type="submit" size="sm" className="h-10 shrink-0 px-3 gap-1.5 bg-slate-900 hover:bg-slate-800 text-white">
                     <Plus className="w-3.5 h-3.5" />
                     Block
                   </Button>
@@ -1634,14 +1608,8 @@ export function GmailSettingsModal({
 
           {/* 5. APP PASSWORDS TAB */}
           {activeTab === 'app-passwords' && (
-            <div className="space-y-6 max-w-2xl">
-              <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
-                <div className="space-y-1">
-                  <h3 className="font-bold text-slate-900 text-sm">App Passwords</h3>
-                  <p className="text-[11px] text-slate-500">
-                    Create device passwords to sign in to IMAP, POP3 and SMTP clients (e.g. Apple Mail, Outlook, Thunderbird).
-                  </p>
-                </div>
+            <div className="space-y-6 max-w-none">
+              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
                 {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
               </div>
             </div>
@@ -1649,7 +1617,7 @@ export function GmailSettingsModal({
 
           {/* 6. SIGN-IN SECURITY TAB */}
           {activeTab === 'signin-security' && (
-            <div className="space-y-5 max-w-2xl">
+            <div className="space-y-5 max-w-none">
               {mfaLoading ? (
                 <div className="space-y-4">
                   {Array.from({ length: 3 }).map((_, idx) => (
@@ -2182,7 +2150,7 @@ export function GmailSettingsModal({
                   )}
                 </div>
                 {mfaBackupCodes && mfaBackupCodes.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-xs text-slate-800">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 break-all p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-xs text-slate-800">
                     {mfaBackupCodes.map((code) => (
                       <div key={code} className="px-2 py-1 rounded bg-white border border-slate-200 text-center select-all">
                         {code}
@@ -2219,134 +2187,55 @@ export function GmailSettingsModal({
               )}
             </div>
           )}
+                {activeTab === 'data-privacy' && (
+                  <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                    {privacyLinks.map(link => (
+                      <a key={link.href} href={link.href}
+                        target={link.href.startsWith('https:') ? '_blank' : undefined} rel="noreferrer"
+                        className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500">
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium text-zinc-950">{link.label}</span>
+                          <span className="mt-1 block break-words text-xs text-zinc-600">{link.detail}</span>
+                        </span>
+                        <ArrowUpRight className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+            {(showSave || passwordTab || hasUnsavedChanges) && (
+              <footer className="shrink-0 border-t border-zinc-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:pb-3">
+                <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-end gap-2">
+                  {hasUnsavedChanges && (
+                    <p role="status" className="mr-auto min-w-0 py-1 text-xs font-medium text-zinc-600">
+                      Unsaved changes
+                    </p>
+                  )}
+                  <Button type="button" variant="outline" onClick={requestClose} disabled={busy} className="h-10 shrink-0">
+                    {hasUnsavedChanges ? 'Cancel' : 'Close'}
+                  </Button>
+                  {passwordTab ? (
+                    <Button type="button" onClick={() => void handleUpdatePassword()} loading={isUpdatingPassword} disabled={busy || !passwordDirty} className="h-10 shrink-0">
+                      {isUpdatingPassword ? 'Updating…' : 'Update password'}
+                    </Button>
+                  ) : showSave ? (
+                    <Button type="button" onClick={handleSaveAll} loading={isSaving} disabled={busy || !canSaveSettings} className="h-10 shrink-0">
+                      {isSaving ? 'Saving…' : 'Save changes'}
+                    </Button>
+                  ) : null}
+                </div>
+              </footer>
+            )}
           </div>
         </div>
-
         {security.dialog}
         <StepUpMfaModal
           isOpen={isStepUpOpen}
           onClose={() => setIsStepUpOpen(false)}
           actionLabel="Verify it’s you to download the activity log."
-          onVerified={(token) => {
-            void downloadSiemNdjson(token);
-          }}
+          onVerified={token => { void downloadSiemNdjson(token); }}
         />
-
-        {/* Footer */}
-        <div
-          className={cn(
-            'px-4 sm:px-6 py-3 sm:py-3.5 border-t border-slate-200 bg-slate-50 shrink-0',
-            mobileView === 'menu' ? 'hidden sm:flex' : 'flex'
-          )}
-        >
-          <div className="flex-1 text-xs text-slate-500 space-y-1">
-            <a
-              href="https://revlet.me/privacy/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-slate-600 hover:text-slate-900 underline"
-            >
-              Privacy Policy
-            </a>
-            <a
-              href="https://revlet.me/terms/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-slate-600 hover:text-slate-900 underline"
-            >
-              Terms of Service
-            </a>
-            <a
-              href="https://revlet.me/cookies/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-slate-600 hover:text-slate-900 underline"
-            >
-              Cookie Policy
-            </a>
-            <a
-              href="https://app.revlet.me/management/settings#privacy"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-slate-600 hover:text-slate-900 underline"
-            >
-              Data Subject Rights (DSAR)
-            </a>
-          {activeTab === 'data-privacy' && (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-slate-200/80 bg-white p-4 space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900">Legal &amp; Privacy Documents</h3>
-                <p className="text-xs text-slate-500">
-                  Review how RevletMail handles your data, or submit a data access, export, or deletion request.
-                </p>
-                <div className="flex flex-col gap-2 text-xs">
-                  <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
-                    Privacy Policy
-                  </a>
-                  <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
-                    Terms of Service
-                  </a>
-                  <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
-                    Cookie Policy
-                  </a>
-                  <a href="https://app.revlet.me/management/settings#privacy" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
-                    Privacy &amp; Data Requests (Export / Erasure)
-                  </a>
-                  <a href="mailto:revlet@shivm.co" className="text-slate-700 hover:text-slate-950 underline">
-                    Privacy Contact (revlet@shivm.co)
-                  </a>
-                </div>
-              </div>
-            </div>
-          )}
-
-            <a
-              href="mailto:revlet@shivm.co"
-              className="text-slate-600 hover:text-slate-900 underline"
-            >
-              Privacy Contact
-            </a>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={requestClose}
-              className="h-8 px-3.5 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-950 rounded-lg shadow-2xs"
-            >
-              Cancel
-            </Button>
-            {activeTab === 'password' ? (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => handleUpdatePassword()}
-                disabled={isUpdatingPassword}
-                className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs flex items-center gap-1.5"
-              >
-                {isUpdatingPassword ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Updating Password...</span>
-                  </>
-                ) : (
-                  'Update Password'
-                )}
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleSaveAll}
-                disabled={isSaving}
-                className="h-8 px-5 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-semibold rounded-lg shadow-xs"
-              >
-                {isSaving ? 'Saving...' : 'Save Changes'}
-              </Button>
-            )}
-          </div>
-        </div>
       </DialogContent>
     </Dialog>
   );

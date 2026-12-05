@@ -5,12 +5,6 @@ export async function uploadMailAttachment(
   signal: AbortSignal,
   onProgress?: (percentage: number) => void,
 ): Promise<JmapAttachment> {
-  const authorization = await fetch('/api/mail/attachments', {
-    method: 'PUT', signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: file.name, type: file.type, size: file.size }),
-  });
-  if (!authorization.ok) throw new Error('Could not authorize the attachment. Check its size and retry.');
-  const { transfer } = await authorization.json() as { transfer: { url: string; token: string } | null };
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);
@@ -18,16 +12,12 @@ export async function uploadMailAttachment(
     }
     const request = new XMLHttpRequest();
     const abort = () => request.abort();
-    request.open(transfer ? 'PUT' : 'POST', transfer?.url || '/api/mail/attachments');
+    request.open('POST', '/api/mail/attachments');
     request.responseType = 'json';
     request.timeout = 90000;
     request.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    if (transfer) {
-      request.setRequestHeader('Authorization', `Bearer ${transfer.token}`);
-    } else {
-      request.setRequestHeader('X-Revlet-File-Name', encodeURIComponent(file.name));
-      request.setRequestHeader('X-Revlet-File-Size', String(file.size));
-    }
+    request.setRequestHeader('X-Revlet-File-Name', encodeURIComponent(file.name));
+    request.setRequestHeader('X-Revlet-File-Size', String(file.size));
     signal.addEventListener('abort', abort, { once: true });
     request.onloadend = () => signal.removeEventListener('abort', abort);
     request.upload.onprogress = (event) => {

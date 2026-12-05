@@ -6,6 +6,7 @@ import React, { createContext, useContext, useState, useMemo, useCallback, useEf
 import { DEFAULT_MAIL_PAGE_SIZE, readMailPageCursor, normalizeMailPageSize } from '@/lib/mail-pagination';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 import { toast } from '@/hooks/use-toast';
+import { ToastAction } from '@/components/ui/toast';
 import {
   broadcastAuthClear,
   clearAllPrivateClientStorage,
@@ -206,6 +207,8 @@ interface RevletMailContextValue {
     emailIds: string[],
     action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'destroy'
   ) => Promise<boolean>;
+  undoLastAction: () => Promise<void>;
+  dismissUndo: () => void;
   permanentlyDeleteEmails: (emailIds: string[]) => Promise<boolean>;
   sendOutboundEmail: (input: {
     fromIdentityId: string;
@@ -378,6 +381,23 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const folderAbortRef = React.useRef<AbortController | null>(null);
   const searchAbortRef = React.useRef<AbortController | null>(null);
   const prefetchBodyCacheRef = React.useRef(new Map<string, Promise<JmapEmail[]>>());
+
+  // Only the most recent confirmed action can be undone.
+  const undoStackRef = React.useRef<{
+    ids: string[];
+    prevValues: Map<string, JmapEmail>;
+    action: 'move' | 'star' | 'unstar' | 'read' | 'unread';
+    generation: number;
+  } | null>(null);
+  const undoDismissRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dismissUndo = useCallback(() => {
+    if (undoDismissRef.current) {
+      clearTimeout(undoDismissRef.current);
+      undoDismissRef.current = null;
+    }
+    undoStackRef.current = null;
+  }, []);
 
   const applyPendingMutations = useCallback((incoming: JmapEmail[]): JmapEmail[] => {
     const now = Date.now();
@@ -678,13 +698,14 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   }, [loadFolderEmails]);
 
   // Apply JMAP Email/changes deltas by ID without re-downloading the entire inbox
-  const syncEmailDeltas = useCallback(async () => {
+  // Returns true if delta sync succeeded, false if it failed (caller should fall back to full fetch)
+  const syncEmailDeltas = useCallback(async (): Promise<boolean> => {
     const user = currentUserRef.current;
-    if (!user || user.mfaPending || !user.orgId || !user.userId || !user.email) return;
+    if (!user || user.mfaPending || !user.orgId || !user.userId || !user.email) return false;
     const sinceState = jmapStateRef.current;
     if (!sinceState) {
       await loadFolderEmails(activeFolderRef.current, { force: true });
-      return;
+      return true;
     }
 
     const reqGen = authGenerationRef.current;
@@ -693,9 +714,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         `/api/mail/emails?sinceState=${encodeURIComponent(sinceState)}`,
         { cache: 'no-store' }
       );
-      if (authGenerationRef.current !== reqGen || !res.ok) return;
+      if (authGenerationRef.current !== reqGen || !res.ok) return false;
       const data = await res.json();
-      if (authGenerationRef.current !== reqGen || !data.ok) return;
+      if (authGenerationRef.current !== reqGen || !data.ok) return false;
 
       if (data.folderCounts && typeof data.folderCounts === 'object') {
         setServerFolderCounts(data.folderCounts);
@@ -706,7 +727,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
       if (data.needsFullRefresh) {
         await loadFolderEmails(activeFolderRef.current, { force: true });
-        return;
+        return true;
       }
 
       const created: JmapEmail[] = Array.isArray(data.created)
@@ -718,7 +739,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const destroyed: string[] = Array.isArray(data.destroyed) ? data.destroyed : [];
 
       if (created.length === 0 && updated.length === 0 && destroyed.length === 0) {
-        return;
+        return true;
       }
 
       void clearCachedEmails();
@@ -763,8 +784,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       if (newInboxCount > 0) {
         window.dispatchEvent(new CustomEvent('revlet:mail-arrived', { detail: newInboxCount }));
       }
+      return true;
     } catch {
       // Non-fatal; next reconnect or manual refresh reconciles
+      return false;
     }
   }, [fetchMailbox, applyPendingMutations, loadFolderEmails, notifyNewUnread]);
 
@@ -936,7 +959,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         if (!isCurrent()) return false;
         data = await res.json();
         if (!isCurrent()) return false;
-        if (!res.ok || !data.ok || !Array.isArray(data.emails)) throw new Error('Could not load search results');
+        if (!res.ok || !data.ok || !Array.isArray(data.emails)) {
+          if (res.status === 400 && typeof data.error === 'string') { setMailSyncError(data.error); return false; }
+          throw new Error('Could not load search results');
+        }
         const pageCursor = readMailPageCursor(data, scanPosition);
         if (data.emails.length || !pageCursor.hasMore || pageCursor.nextPosition <= scanPosition || page === 9) break;
         scanPosition = pageCursor.nextPosition;
@@ -1188,11 +1214,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const refreshMailbox = useCallback(async () => {
     setIsEmailsLoading(true);
     try {
-      await Promise.all([fetchLiveEmails(), syncAuthAndDirectory()]);
+      // Try delta sync first (fast path), fall back to full fetch if needed
+      const deltaOk = await syncEmailDeltas();
+      if (!deltaOk) {
+        await fetchLiveEmails();
+      }
+      await syncAuthAndDirectory();
     } finally {
       setIsEmailsLoading(false);
     }
-  }, [fetchLiveEmails, syncAuthAndDirectory]);
+  }, [syncEmailDeltas, fetchLiveEmails, syncAuthAndDirectory]);
 
   // Re-sync directory & shared mailbox delegations when user returns to the tab
   useEffect(() => {
@@ -2245,6 +2276,102 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     [fetchMailbox, emails, fetchLiveEmails]
   );
 
+  const undoLastAction = useCallback(async () => {
+    const undo = undoStackRef.current;
+    if (!undo) return;
+    dismissUndo();
+    const isCurrentSession = () => authGenerationRef.current === undo.generation;
+    if (!isCurrentSession()) return;
+
+    type MailPatch = Partial<Pick<JmapEmail, 'isFlagged' | 'isUnread' | 'folder' | 'snoozedUntil'>>;
+    type Reversal = {
+      action: typeof undo.action;
+      folder?: JmapFolderRole;
+      until?: string;
+      patch: MailPatch;
+      ids: string[];
+    };
+    const groups = new Map<string, Reversal>();
+    for (const id of undo.ids) {
+      const prev = undo.prevValues.get(id);
+      if (!prev) continue;
+
+      let reversal: Omit<Reversal, 'ids'>;
+      if (undo.action === 'move') {
+        const until = prev.folder === 'snoozed' && prev.snoozedUntil
+          && Date.parse(prev.snoozedUntil) > Date.now() ? prev.snoozedUntil : undefined;
+        const folder = prev.folder === 'snoozed' && !until ? 'inbox' : prev.folder;
+        reversal = { action: 'move', folder, until, patch: { folder, snoozedUntil: until ?? null } };
+      } else if (undo.action === 'star' || undo.action === 'unstar') {
+        if (prev.isFlagged === (undo.action === 'star')) continue;
+        reversal = { action: prev.isFlagged ? 'star' : 'unstar', patch: { isFlagged: prev.isFlagged } };
+      } else {
+        if (prev.isUnread === (undo.action === 'unread')) continue;
+        reversal = { action: prev.isUnread ? 'unread' : 'read', patch: { isUnread: prev.isUnread } };
+      }
+
+      const key = JSON.stringify([reversal.action, reversal.folder, reversal.until]);
+      const group = groups.get(key);
+      if (group) group.ids.push(id);
+      else groups.set(key, { ...reversal, ids: [id] });
+    }
+    if (!groups.size) return;
+
+    const restored = new Map<string, MailPatch>();
+    let failed = false;
+    for (const { ids, action, folder, until, patch } of groups.values()) {
+      for (let offset = 0; offset < ids.length; offset += 250) {
+        if (!isCurrentSession()) return;
+        const emailIds = ids.slice(offset, offset + 250);
+        try {
+          const response = await fetchMailbox('/api/mail/emails', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emailIds, action, folder, until }),
+          });
+          const data = await response.json().catch(() => ({}));
+          const confirmed = new Set(Array.isArray(data.updatedIds) ? data.updatedIds : []);
+          for (const id of emailIds) {
+            if (confirmed.has(id)) restored.set(id, patch);
+            else failed = true;
+          }
+          if (!response.ok) failed = true;
+        } catch {
+          failed = true;
+        }
+      }
+    }
+    if (!isCurrentSession()) return;
+
+    if (restored.size) {
+      const timestamp = Date.now();
+      for (const [id, patch] of restored) {
+        pendingMutationsRef.current.set(id, {
+          ...pendingMutationsRef.current.get(id),
+          ...patch,
+          timestamp,
+        });
+      }
+      setEmails(previous => previous.map(email => {
+        const patch = restored.get(email.id);
+        return patch ? { ...email, ...patch } : email;
+      }));
+      void clearCachedEmails();
+      folderPageCursorRef.current.clear();
+      loadedFoldersRef.current.clear();
+    }
+    void fetchLiveEmails();
+    if (failed) {
+      toast({
+        variant: 'destructive',
+        title: restored.size ? 'Some messages could not be undone' : 'Undo failed',
+        description: 'The mailbox is being refreshed.',
+      });
+    } else {
+      toast({ title: 'Undone', description: 'Change reverted.' });
+    }
+  }, [dismissUndo, fetchMailbox, fetchLiveEmails]);
+
   const applyMailboxUpdate = useCallback(async (
     ids: string[],
     action: 'move' | 'destroy' | 'star' | 'unstar' | 'read' | 'unread',
@@ -2256,26 +2383,67 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     const generation = authGenerationRef.current;
     const matchesUser = () => authGenerationRef.current === generation && currentUserRef.current?.email === user?.email
       && currentUserRef.current?.orgId === user?.orgId;
+
+    // Dismiss any pending undo before starting a new action
+    dismissUndo();
+
+    // Capture previous state for undo — store full email objects for complete rollback
+    const prevValues = new Map<string, JmapEmail>();
+    for (const id of ids) {
+      const email = emails.find((e) => e.id === id);
+      if (email) {
+        prevValues.set(id, email);
+      }
+    }
+
+    // Apply optimistic updates immediately
+    setEmails((previous) => previous.flatMap((item) => {
+      if (!prevValues.has(item.id)) return [item];
+      if (action === 'destroy') return [];
+      return [{
+        ...item,
+        ...(folder ? { folder, snoozedUntil: until || null } : {}),
+        ...(action === 'star' || action === 'unstar' ? { isFlagged: action === 'star' } : {}),
+        ...(action === 'read' || action === 'unread' ? { isUnread: action === 'unread' } : {}),
+      }];
+    }));
+
     const updated = new Set<string>();
     let uncertain = false;
     try {
       for (let i = 0; i < ids.length; i += 250) {
         if (!matchesUser()) return false;
+        const emailIds = ids.slice(i, i + 250);
         const res = await fetchMailbox('/api/mail/emails', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ emailIds: ids.slice(i, i + 250), action, folder, until }),
+          body: JSON.stringify({ emailIds, action, folder, until }),
         });
         const data = await res.json().catch(() => ({}));
         if (!matchesUser()) return false;
-        for (const id of data.updatedIds || []) updated.add(id);
-        if (!res.ok && !Array.isArray(data.updatedIds)) uncertain = true;
+
+        const confirmedIds = new Set(Array.isArray(data.updatedIds) ? data.updatedIds : []);
+        for (const id of emailIds) {
+          if (confirmedIds.has(id)) updated.add(id);
+        }
+        if (!res.ok || !confirmedIds.size) uncertain = true;
       }
     } catch (error) {
       console.warn('[mailbox update]', error);
       uncertain = true;
     }
     if (!matchesUser()) return false;
+
+    const rejected = [...prevValues].filter(([id]) => !updated.has(id));
+    if (rejected.length) {
+      setEmails(previous => {
+        const byId = new Map(previous.map(email => [email.id, email]));
+        for (const [id, email] of rejected) byId.set(id, email);
+        return [...byId.values()];
+      });
+    }
+
+    const complete = updated.size === ids.length;
     if (updated.size) {
       const timestamp = Date.now();
       for (const id of updated) {
@@ -2288,30 +2456,68 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           timestamp,
         });
       }
-      setEmails((previous) => previous.flatMap((item) => {
-        if (!updated.has(item.id)) return [item];
-        if (action === 'destroy') return [];
-        return [{
-          ...item,
-          ...(folder ? { folder, snoozedUntil: until || null } : {}),
-          ...(action === 'star' || action === 'unstar' ? { isFlagged: action === 'star' } : {}),
-          ...(action === 'read' || action === 'unread' ? { isUnread: action === 'unread' } : {}),
-        }];
-      }));
       void clearCachedEmails();
       folderPageCursorRef.current.clear();
       loadedFoldersRef.current.clear();
     }
+
+    if (updated.size && action !== 'destroy') {
+      const undoIds = [...updated].filter(id => {
+        const previous = prevValues.get(id);
+        if (!previous) return false;
+        if (action === 'star' || action === 'unstar') return previous.isFlagged !== (action === 'star');
+        if (action === 'read' || action === 'unread') return previous.isUnread !== (action === 'unread');
+        return previous.folder !== folder || (previous.snoozedUntil ?? null) !== (until ?? null);
+      });
+      const undo = { ids: undoIds, prevValues, action, generation };
+      if (undoIds.length) {
+        dismissUndo();
+        undoStackRef.current = undo;
+      }
+
+      const moveTitles: Partial<Record<JmapFolderRole, string>> = {
+        archive: 'Archived', inbox: 'Moved to Inbox', spam: 'Reported as spam',
+        trash: 'Moved to Trash', snoozed: 'Snoozed',
+      };
+      const titles = { star: 'Starred', unstar: 'Stars removed', read: 'Marked as read', unread: 'Marked as unread' };
+      const title = action === 'move' ? (folder && moveTitles[folder]) || 'Moved' : titles[action];
+      const notice = toast({
+        title: complete ? title : 'Some messages could not be updated',
+        variant: complete ? 'default' : 'destructive',
+        description: complete && until
+          ? new Date(until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+          : `${updated.size} of ${ids.length} messages updated`,
+        mailMotion: complete
+          ? folder === 'archive' || folder === 'trash' ? folder
+            : action === 'star' || action === 'unstar' ? 'star' : undefined
+          : undefined,
+        duration: undoIds.length ? 4000 : undefined,
+        action: undoIds.length ? (
+          <ToastAction altText="Undo mailbox change" onClick={() => {
+            if (undoStackRef.current === undo) void undoLastAction();
+          }}>
+            Undo
+          </ToastAction>
+        ) : undefined,
+      });
+      if (undoIds.length) {
+        undoDismissRef.current = setTimeout(() => {
+          if (undoStackRef.current === undo) dismissUndo();
+          notice.dismiss();
+        }, 4000);
+      }
+    } else if (!complete) {
+      toast({
+        variant: 'destructive',
+        title: updated.size ? 'Some messages could not be deleted' : action === 'destroy'
+          ? 'Could not delete messages' : until ? 'Could not snooze messages' : 'Could not update messages',
+        description: 'Try again.',
+      });
+    }
+
     if (updated.size || uncertain) void fetchLiveEmails();
-    if (updated.size === ids.length) return true;
-    toast({
-      variant: 'destructive',
-      title: updated.size ? 'Some messages could not be updated' : action === 'destroy'
-        ? 'Could not delete messages' : until ? 'Could not snooze messages' : 'Could not update messages',
-      description: 'Try again.',
-    });
-    return false;
-  }, [fetchMailbox, fetchLiveEmails, toast]);
+    return complete;
+  }, [fetchMailbox, fetchLiveEmails, emails, dismissUndo, undoLastAction]);
 
   const permanentlyDeleteEmails = useCallback(
     (emailIds: string[]) => applyMailboxUpdate(emailIds, 'destroy'),
@@ -3403,6 +3609,8 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       batchSnoozeEmails,
       unsnoozeEmails,
       batchActionEmails,
+      undoLastAction,
+      dismissUndo,
       permanentlyDeleteEmails,
       sendOutboundEmail,
       simulateInboundEmail,
@@ -3483,6 +3691,8 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       batchSnoozeEmails,
       unsnoozeEmails,
       batchActionEmails,
+      undoLastAction,
+      dismissUndo,
       permanentlyDeleteEmails,
       sendOutboundEmail,
       simulateInboundEmail,
