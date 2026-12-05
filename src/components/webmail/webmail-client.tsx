@@ -86,6 +86,7 @@ import {
   Check,
   CheckCheck,
   Loader2,
+  WifiOff,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -211,12 +212,18 @@ export function JmapWebmailClient({
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security'>('general');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security' | 'data-privacy' | undefined>(undefined);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  useEffect(() => {
+    const reconnect = () => void refreshMailbox();
+    window.addEventListener('online', reconnect);
+    return () => window.removeEventListener('online', reconnect);
+  }, [refreshMailbox]);
 
   const searchTerm = searchQuery.trim();
   useEffect(() => {
@@ -1126,29 +1133,16 @@ export function JmapWebmailClient({
         return;
       }
 
-      // 'j' -> Next email thread
-      if (e.key === 'j') {
+      if (e.key === 'j' || e.key === 'k') {
         e.preventDefault();
-        if (!filteredEmails.length) return;
-        const currentIndex = filteredEmails.findIndex((m) => m.id === selectedEmailId);
-        if (currentIndex === -1 || currentIndex >= filteredEmails.length - 1) {
-          setSelectedEmailId(filteredEmails[0].id);
-        } else {
-          setSelectedEmailId(filteredEmails[currentIndex + 1].id);
-        }
-        return;
-      }
-
-      // 'k' -> Previous email thread
-      if (e.key === 'k') {
-        e.preventDefault();
-        if (!filteredEmails.length) return;
-        const currentIndex = filteredEmails.findIndex((m) => m.id === selectedEmailId);
-        if (currentIndex <= 0) {
-          setSelectedEmailId(filteredEmails[filteredEmails.length - 1].id);
-        } else {
-          setSelectedEmailId(filteredEmails[currentIndex - 1].id);
-        }
+        const rows = Array.from(listScrollRef.current?.querySelectorAll<HTMLElement>('[data-message-row]') ?? []);
+        const length = rows.length;
+        if (!length) return;
+        const index = rows.findIndex(row => row.dataset.messageRow === selectedEmailId);
+        const nextIndex = e.key === 'j' ? (index + 1) % length : index <= 0 ? length - 1 : index - 1;
+        const row = rows[nextIndex];
+        if (row.dataset.messageRow) setSelectedEmailId(row.dataset.messageRow);
+        row.focus();
         return;
       }
 
@@ -1310,8 +1304,8 @@ export function JmapWebmailClient({
 
     const handleOpenSettingsTab = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
-      if (detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'app-passwords', 'signin-security'].includes(detail)) {
-        setSettingsInitialTab(detail as 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security');
+      if (!isSettingsModalOpen && detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'app-passwords', 'signin-security', 'data-privacy'].includes(detail)) {
+        setSettingsInitialTab(detail as 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security' | 'data-privacy');
       }
       setIsSettingsModalOpen(true);
     };
@@ -1322,7 +1316,7 @@ export function JmapWebmailClient({
       window.removeEventListener('revlet_settings_updated', syncFromSettings);
       window.removeEventListener('revlet_open_settings_tab', handleOpenSettingsTab);
     };
-  }, []);
+  }, [isSettingsModalOpen]);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [requestedPage, setRequestedPage] = useState<{ view: string; page: number } | null>(null);
@@ -1533,6 +1527,15 @@ export function JmapWebmailClient({
       }).catch(() => fetchedThreadsRef.current.delete(key));
     }
   }, [selectedEmail, activeMailboxEmails, loadFullThread]);
+
+  useEffect(() => {
+    if (!selectedEmailId) return;
+    const index = filteredEmails.findIndex(email => email.id === selectedEmailId);
+    if (index < 0) return;
+    for (const adjacent of [filteredEmails[index - 1], filteredEmails[index + 1]]) {
+      if (adjacent?.isSummaryOnly) void loadFullThread(adjacent.threadId, adjacent.id, { prefetch: true });
+    }
+  }, [selectedEmailId, filteredEmails, loadFullThread]);
 
   // Route is the single source of truth for folder, thread, and compose-draft destinations.
   // Deliberate user actions push history entries; state changes NEVER auto-push URLs.
@@ -2966,7 +2969,7 @@ export function JmapWebmailClient({
           <button
             type="button"
             onClick={() => {
-              setSettingsInitialTab('general');
+              setSettingsInitialTab(undefined);
               setIsSettingsModalOpen(true);
               if (isMobileDrawer) setIsMobileDrawerOpen(false);
             }}
@@ -3008,7 +3011,7 @@ export function JmapWebmailClient({
   };
 
   return (
-    <div onClickCapture={animateButtonIcon} className="flex h-screen h-[100dvh] w-full overflow-hidden bg-zinc-50 pt-[env(safe-area-inset-top)] text-zinc-950 antialiased">
+    <div onClickCapture={animateButtonIcon} className="relative flex h-screen h-[100dvh] w-full overflow-hidden bg-zinc-50 pt-[env(safe-area-inset-top)] text-zinc-950 antialiased">
       {security.dialog}
       {/* Desktop folders */}
       <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50">
@@ -3172,7 +3175,7 @@ export function JmapWebmailClient({
                     ) : searchFailed ? (
                       <div className="flex items-center justify-between gap-2 px-4 py-2 text-sm text-zinc-700">
                         Could not search mail
-                        <button type="button" className="min-h-11 px-2 font-medium underline" onClick={() => setSearchRetry((value) => value + 1)}>Try again</button>
+                        <button type="button" className="min-h-11 shrink-0 px-2 font-medium underline" onClick={() => setSearchRetry((value) => value + 1)}>Try again</button>
                       </div>
                     ) : filteredEmails.length === 0 ? (
                       <p role="status" className="px-4 py-3 text-sm text-zinc-600">No matching messages</p>
@@ -3486,8 +3489,11 @@ export function JmapWebmailClient({
 
         {isOffline && (
           <div role="status" className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-4 text-sm">
-            <span>You’re offline</span>
-            <button type="button" className="min-h-11 px-2 font-medium underline underline-offset-4" onClick={() => void handleManualRefresh()}>
+            <span className="flex min-w-0 items-center gap-2">
+              <WifiOff className="size-4 shrink-0" aria-hidden="true" />
+              You’re offline. Reconnect to refresh your mailbox.
+            </span>
+            <button type="button" className="min-h-11 shrink-0 px-2 font-medium underline underline-offset-4" onClick={() => void handleManualRefresh()}>
               Try again
             </button>
           </div>
@@ -3788,21 +3794,16 @@ export function JmapWebmailClient({
             {(isEmailsLoading || isRefreshing || (trimmedSearch && isSearchingServer)) && !paginatedEmails.length ? (
               <div aria-label="Loading messages" role="status" className="divide-y divide-zinc-200/60">
                 <span className="sr-only">Loading messages…</span>
-                {Array.from({ length: 8 }).map((_, i) => (
-                  <div key={i} className="px-3.5 py-3 flex gap-2.5 items-start bg-white">
-                    <div className="pt-1 shrink-0">
-                      <div className="h-3.5 w-3.5 rounded bg-slate-200" />
-                    </div>
-                    <div className="flex-1 min-w-0 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="h-3.5 w-28 bg-slate-200 rounded" />
-                        <div className="flex items-center gap-1.5">
-                          <div className="h-3.5 w-3.5 rounded bg-slate-200" />
-                          <div className="h-3 w-12 rounded bg-slate-200" />
-                        </div>
+                {Array.from({ length: 10 }, (_, i) => (
+                  <div key={i} aria-hidden="true" className="flex h-[68px] gap-2.5 bg-white px-4 py-3 motion-safe:animate-pulse">
+                    <div className="mt-0.5 size-3.5 shrink-0 rounded bg-zinc-200/70" />
+                    <div className="grid min-w-0 flex-1 content-between">
+                      <div className="flex justify-between gap-3">
+                        <div className="h-3 w-28 max-w-[60%] rounded bg-zinc-200/70" />
+                        <div className="h-2.5 w-12 shrink-0 rounded bg-zinc-200/70" />
                       </div>
-                      <div className="h-3 w-3/4 bg-slate-200 rounded" />
-                      <div className="h-2.5 w-1/2 bg-slate-100 rounded" />
+                      <div className="h-3 w-48 max-w-[85%] rounded bg-zinc-200/70" />
+                      <div className="h-2.5 w-64 max-w-full rounded bg-zinc-100" />
                     </div>
                   </div>
                 ))}
@@ -3871,6 +3872,7 @@ export function JmapWebmailClient({
                       <li
                         key={email.id}
                         data-message-row={email.id}
+                        tabIndex={-1}
                         draggable={!isReadOnlySharedView && !isDraft && !checkedIds.size}
                         onDragStart={(event) => {
                           event.dataTransfer.setData('text/plain', email.id);
@@ -3878,7 +3880,7 @@ export function JmapWebmailClient({
                         }}
                         onClick={openMessage}
                         className={cn(
-                          'group relative px-3.5 py-3.5 cursor-pointer transition-colors text-left flex gap-2.5',
+                          'group relative px-3.5 py-3.5 cursor-pointer transition-colors text-left flex gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/70 focus-visible:ring-inset',
                           isSelected
                             ? 'bg-zinc-100/90'
                             : isChecked
@@ -4150,8 +4152,11 @@ export function JmapWebmailClient({
                   </Button>
                 </div>
               </div>
-            ) : (routeThreadStatus === 'loading' || (selectedEmailId && (isEmailsLoading || isRefreshing))) && !selectedEmail ? (
-              <div className="flex-1 flex flex-col p-5 max-w-4xl space-y-4 motion-safe:animate-pulse">
+            ) : (
+              (!selectedEmail && (routeThreadStatus === 'loading' || (selectedEmailId && (isEmailsLoading || isRefreshing)))) ||
+              (selectedEmail?.isSummaryOnly && loadingThreadId === (selectedEmail.threadId || selectedEmail.id))
+            ) ? (
+              <div role="status" aria-label="Loading message" className="flex flex-1 flex-col space-y-4 p-5 motion-safe:animate-pulse">
                 <div className="space-y-2 pb-4 border-b border-zinc-200">
                   <div className="h-6 w-2/3 bg-slate-200 rounded" />
                   <div className="h-4 w-1/3 bg-slate-100 rounded" />
@@ -4159,15 +4164,17 @@ export function JmapWebmailClient({
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-full bg-slate-200" />
                   <div className="space-y-1.5 flex-1">
-                    <div className="h-4 w-40 bg-slate-200 rounded" />
-                    <div className="h-3 w-56 bg-slate-100 rounded" />
+                    <div className="h-4 w-40 max-w-full rounded bg-zinc-200" />
+                    <div className="h-3 w-56 max-w-full rounded bg-zinc-100" />
                   </div>
                 </div>
                 <div className="space-y-2.5 pt-4">
                   <div className="h-3.5 w-full bg-slate-100 rounded" />
-                  <div className="h-3.5 w-5/6 bg-slate-100 rounded" />
-                  <div className="h-3.5 w-4/6 bg-slate-100 rounded" />
-                  <div className="h-3.5 w-3/4 bg-slate-100 rounded" />
+                  <div className="h-3.5 w-11/12 bg-slate-100 rounded" />
+                  <div className="h-3.5 w-full bg-slate-100 rounded" />
+                  <div className="h-3.5 w-4/5 bg-slate-100 rounded" />
+                  <div className="h-3.5 w-full bg-slate-100 rounded" />
+                  <div className="h-3.5 w-2/3 bg-slate-100 rounded" />
                 </div>
               </div>
             ) : !selectedEmail ? (
@@ -4835,8 +4842,7 @@ export function JmapWebmailClient({
                           expandedThreadIds.has(m.id)
                         );
                         if (allExpanded) {
-                          const latestId = activeThreadEmails[activeThreadEmails.length - 1].id;
-                          setExpandedThreadIds(new Set([latestId]));
+                          setExpandedThreadIds(new Set());
                         } else {
                           setExpandedThreadIds(new Set(activeThreadEmails.map((m) => m.id)));
                         }
@@ -5511,7 +5517,7 @@ export function JmapWebmailClient({
         initialTab={settingsInitialTab}
         onClose={() => {
           setIsSettingsModalOpen(false);
-          setSettingsInitialTab('general');
+          setSettingsInitialTab(undefined);
         }}
         onOpenRules={() => setIsRulesModalOpen(true)}
       />

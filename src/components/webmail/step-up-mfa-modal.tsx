@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -71,6 +71,10 @@ export function StepUpMfaModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const totpInputRef = useRef<HTMLInputElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
@@ -96,14 +100,74 @@ export function StepUpMfaModal({
       .catch(() => {});
   }, [isOpen]);
 
-  const verifyTotp = async () => {
+  // Auto-focus the active input when modal opens or tab changes
+  useEffect(() => {
+    if (!isOpen) return;
+    const focusInput = () => {
+      if (tab === 'totp') totpInputRef.current?.focus();
+      else if (tab === 'email') emailInputRef.current?.focus();
+      else if (tab === 'backup') backupInputRef.current?.focus();
+    };
+    focusInput();
+  }, [isOpen, tab, emailSent]);
+
+  const handleTotpPaste = (e: React.ClipboardEvent) => {
+    e.preventDefault();
+    const pasteData = e.clipboardData.getData('text');
+    const digits = pasteData.replace(/\D/g, '');
+    if (digits.length === 6) {
+      setTotpCode(digits);
+      void verifyTotp(digits);
+    } else {
+      setTotpCode(digits.slice(0, 6));
+    }
+  };
+
+  const handleEmailPaste = (e: React.ClipboardEvent) => {
+    e.preventDefault();
+    const pasteData = e.clipboardData.getData('text');
+    const digits = pasteData.replace(/\D/g, '');
+    if (digits.length === 6) {
+      setEmailCode(digits);
+      void verifyEmailCode(digits);
+    } else {
+      setEmailCode(digits.slice(0, 6));
+    }
+  };
+
+  const handleBackupPaste = (e: React.ClipboardEvent) => {
+    e.preventDefault();
+    const pasteData = e.clipboardData.getData('text');
+    const cleaned = pasteData.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleaned.length === 8) {
+      setBackupCode(cleaned);
+      void verifyBackupCode(cleaned);
+    } else {
+      setBackupCode(cleaned.slice(0, 8));
+    }
+  };
+
+  const handleTotpKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.repeat) void verifyTotp();
+  };
+
+  const handleEmailKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.repeat) void verifyEmailCode();
+  };
+
+  const handleBackupKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.repeat) void verifyBackupCode();
+  };
+
+  const verifyTotp = async (code = totpCode) => {
+    if (submitting || code.length !== 6) return;
     setSubmitting(true);
     setError(null);
     try {
       const res = await fetch('/api/auth/mfa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'step_up_verify', method: 'totp', code: totpCode }),
+        body: JSON.stringify({ action: 'step_up_verify', method: 'totp', code }),
       });
       const d = await res.json();
       if (!res.ok || !d.ok) throw new Error(d.error || 'Verification failed');
@@ -190,14 +254,15 @@ export function StepUpMfaModal({
     }
   };
 
-  const verifyEmailCode = async () => {
+  const verifyEmailCode = async (code = emailCode) => {
+    if (submitting || code.length !== 6) return;
     setSubmitting(true);
     setError(null);
     try {
       const res = await fetch('/api/auth/mfa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'step_up_verify', method: 'secondary_email', code: emailCode }),
+        body: JSON.stringify({ action: 'step_up_verify', method: 'secondary_email', code }),
       });
       const d = await res.json();
       if (!res.ok || !d.ok) throw new Error(d.error || 'Invalid email code');
@@ -210,14 +275,15 @@ export function StepUpMfaModal({
     }
   };
 
-  const verifyBackupCode = async () => {
+  const verifyBackupCode = async (code = backupCode) => {
+    if (submitting || code.length !== 8) return;
     setSubmitting(true);
     setError(null);
     try {
       const res = await fetch('/api/auth/mfa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'step_up_verify', method: 'backup_code', code: backupCode }),
+        body: JSON.stringify({ action: 'step_up_verify', method: 'backup_code', code }),
       });
       const d = await res.json();
       if (!res.ok || !d.ok) throw new Error(d.error || 'Invalid backup code');
@@ -241,7 +307,7 @@ export function StepUpMfaModal({
           <DialogDescription className="text-xs">{actionLabel}</DialogDescription>
         </DialogHeader>
 
-        <Tabs value={tab} onValueChange={(v) => setTab(v as any)}>
+        <Tabs value={tab} onValueChange={v => { if (!submitting) { setError(null); setTab(v as typeof tab); } }}>
           <TabsList className="grid grid-cols-4 w-full">
             <TabsTrigger value="totp" className="text-[11px] gap-1 px-1.5">
               <Smartphone className="w-3 h-3" /> App
@@ -257,7 +323,7 @@ export function StepUpMfaModal({
             </TabsTrigger>
           </TabsList>
 
-          {error && (
+          {error && (tab === 'passkey' || (tab === 'email' && !emailSent)) && (
             <div role="alert" className="mt-3 p-2.5 rounded bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
@@ -271,16 +337,26 @@ export function StepUpMfaModal({
               <>
                 <Label className="text-xs">6-digit code</Label>
                 <Input
+                  ref={totpInputRef}
+                  autoFocus={tab === 'totp'}
                   value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
+                  onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                  onPaste={handleTotpPaste}
+                  onKeyDown={handleTotpKeyDown}
                   placeholder="123456"
                   aria-label="6-digit code"
+                  aria-describedby={error && tab === 'totp' ? 'totp-error' : undefined}
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   maxLength={6}
                   className="font-mono text-center"
                 />
-                <Button type="button" onClick={verifyTotp} disabled={submitting} className="w-full">
+                {error && tab === 'totp' && (
+                  <p id="totp-error" className="mt-1 text-xs text-red-700" role="alert">
+                    {error}
+                  </p>
+                )}
+                <Button type="button" onClick={() => void verifyTotp()} disabled={submitting || totpCode.length !== 6} className="w-full">
                   {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Verify
                 </Button>
               </>
@@ -307,16 +383,26 @@ export function StepUpMfaModal({
             ) : (
               <>
                 <Input
+                  ref={emailInputRef}
+                  autoFocus={tab === 'email'}
                   value={emailCode}
-                  onChange={(e) => setEmailCode(e.target.value)}
+                  onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, ''))}
+                  onPaste={handleEmailPaste}
+                  onKeyDown={handleEmailKeyDown}
                   placeholder="6-digit code"
                   aria-label="6-digit email code"
+                  aria-describedby={error && tab === 'email' ? 'email-error' : undefined}
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   maxLength={6}
                   className="font-mono text-center"
                 />
-                <Button type="button" onClick={verifyEmailCode} disabled={submitting} className="w-full">
+                {error && tab === 'email' && (
+                  <p id="email-error" className="mt-1 text-xs text-red-700" role="alert">
+                    {error}
+                  </p>
+                )}
+                <Button type="button" onClick={() => void verifyEmailCode()} disabled={submitting || emailCode.length !== 6} className="w-full">
                   Verify code
                 </Button>
               </>
@@ -330,14 +416,24 @@ export function StepUpMfaModal({
               <>
                 <Label className="text-xs">Backup code ({backupRemaining} remaining)</Label>
                 <Input
+                  ref={backupInputRef}
+                  autoFocus={tab === 'backup'}
                   value={backupCode}
-                  onChange={(e) => setBackupCode(e.target.value)}
+                  onChange={(e) => setBackupCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                  onPaste={handleBackupPaste}
+                  onKeyDown={handleBackupKeyDown}
                   placeholder="XXXX-XXXX"
                   aria-label="Backup code"
+                  aria-describedby={error && tab === 'backup' ? 'backup-error' : undefined}
                   maxLength={9}
                   className="font-mono text-center uppercase"
                 />
-                <Button type="button" onClick={verifyBackupCode} disabled={submitting} className="w-full">
+                {error && tab === 'backup' && (
+                  <p id="backup-error" className="mt-1 text-xs text-red-700" role="alert">
+                    {error}
+                  </p>
+                )}
+                <Button type="button" onClick={() => void verifyBackupCode()} disabled={submitting || backupCode.length < 8} className="w-full">
                   {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Verify code
                 </Button>
               </>

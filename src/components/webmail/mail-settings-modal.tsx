@@ -60,6 +60,7 @@ interface GmailSettingsModalProps {
 }
 
 type SettingsTab = 'general' | 'accounts' | 'snippets' | 'filters' | 'app-passwords' | 'signin-security' | 'password' | 'data-privacy';
+const SETTINGS_TABS = ['general', 'accounts', 'snippets', 'filters', 'app-passwords', 'signin-security', 'password', 'data-privacy'];
 
 export function GmailSettingsModal({
   isOpen,
@@ -166,6 +167,9 @@ export function GmailSettingsModal({
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [mobileView, setMobileView] = useState<'menu' | 'detail'>('menu');
+
+  // Persist active tab in sessionStorage so reloads reopen the last tab
+  const settingsTabStorageKey = `revletmail_settings_tab:${currentUser?.userId || currentUser?.email || 'default'}`;
 
   // General Settings State
   const [pageSize, setPageSize] = useState(() => normalizeMailPageSize(userSettings?.pageSize));
@@ -316,13 +320,67 @@ export function GmailSettingsModal({
     setSnippets([]);
   };
 
+  const generalDirty = pageSize !== normalizeMailPageSize(userSettings?.pageSize)
+    || undoSendSeconds !== String(userSettings?.undoSendSeconds ?? 5)
+    || defaultReplyBehavior !== (userSettings?.defaultReplyMode || 'reply')
+    || keyboardShortcuts !== (userSettings?.keyboardShortcuts ?? true)
+    || conversationView !== (userSettings?.conversationView ?? true)
+    || newestOnTop !== (userSettings?.newestOnTop ?? false)
+    || desktopNotifications !== (userSettings?.desktopNotifications ?? false);
+  const identityDirty = sortedJmapIdentities.some(identity => {
+    const draft = identity.id === selectedIdentityId
+      ? { displayName: signatureName, signatureHtml } : identityDrafts[identity.id];
+    if (!draft) return false;
+    const email = identity.email.toLowerCase();
+    const savedName = typeof window !== 'undefined' ? localStorage.getItem(`revlet_display_name_${email}`) : null;
+    const savedSignature = typeof window !== 'undefined' ? localStorage.getItem(`revlet_signature_${email}`) : null;
+    return draft.displayName !== (savedName ?? identity.name ?? '')
+      || draft.signatureHtml !== (savedSignature ?? identity.htmlSignature ?? '');
+  });
+  const savedSnippet = snippets.find(snippet => snippet.id === editingSnippetId);
+  const snippetDirty = snippetTitle !== (savedSnippet?.title ?? '') || snippetBody !== (savedSnippet?.body ?? '');
+  const filtersDirty = JSON.stringify(blockedSenders) !== JSON.stringify(userSettings?.blockedSenders ?? []);
+  const passwordDirty = Boolean(currentPassword || newPassword || confirmPassword);
+  const dirtyByTab: Partial<Record<SettingsTab, boolean>> = {
+    general: generalDirty, accounts: identityDirty, snippets: snippetDirty, filters: filtersDirty, password: passwordDirty,
+  };
+  const hasUnsavedChanges = Object.values(dirtyByTab).some(Boolean);
+
   useEffect(() => {
-    if (isOpen) {
-      const targetTab = initialTab || 'general';
-      setActiveTab(targetTab);
-      setMobileView(initialTab && initialTab !== 'general' ? 'detail' : 'menu');
-    }
-  }, [isOpen, initialTab]);
+    if (!isOpen) return;
+    let target = initialTab ?? 'general';
+    try {
+      const saved = sessionStorage.getItem(settingsTabStorageKey);
+      if (!initialTab && saved && SETTINGS_TABS.includes(saved)) target = saved as SettingsTab;
+    } catch {}
+    setActiveTab(target);
+    setMobileView(target === 'general' ? 'menu' : 'detail');
+  }, [isOpen, initialTab, settingsTabStorageKey]);
+
+  const switchTab = (next: SettingsTab) => {
+    if (next !== activeTab && dirtyByTab[activeTab] && !window.confirm('This tab has unsaved edits. Switch tabs and keep editing later?')) return;
+    setActiveTab(next);
+    setMobileView('detail');
+    try { sessionStorage.setItem(settingsTabStorageKey, next); } catch {}
+  };
+
+  const requestClose = () => {
+    if (hasUnsavedChanges && !window.confirm('Discard unsaved settings changes?')) return;
+    setEditingSnippetId(null);
+    setSnippetTitle('');
+    setSnippetBody('');
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!isOpen || !hasUnsavedChanges) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedChanges, isOpen]);
 
   useEffect(() => {
     if (activeTab === 'snippets' && snippetEditorRef.current) {
@@ -334,16 +392,15 @@ export function GmailSettingsModal({
   }, [activeTab, editingSnippetId]);
 
   useEffect(() => {
-    void loadSnippets();
-    const handleOpenTab = (e: any) => {
-      if (e.detail && ['general', 'accounts', 'snippets', 'filters', 'app-passwords', 'signin-security', 'password'].includes(e.detail)) {
-        setActiveTab(e.detail as SettingsTab);
-        setMobileView('detail');
+    const handleOpenTab = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (isOpen && detail && SETTINGS_TABS.includes(detail)) {
+        switchTab(detail as SettingsTab);
       }
     };
     window.addEventListener('revlet_open_settings_tab', handleOpenTab);
     return () => window.removeEventListener('revlet_open_settings_tab', handleOpenTab);
-  }, []);
+  });
 
   const handleSaveSnippet = async () => {
     const cleanedBody = sanitizeEmailHtml(snippetBody).trim();
@@ -729,11 +786,13 @@ export function GmailSettingsModal({
     settingsSections.find((s) => s.id === activeTab) || settingsSections[0];
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && requestClose()}>
       <DialogContent className="fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 w-screen h-[100dvh] max-w-none max-h-none rounded-none border-0 shadow-none sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[92vw] sm:max-w-5xl sm:h-[82vh] sm:max-h-[82vh] sm:rounded-xl sm:border sm:border-slate-200 sm:shadow-xl flex flex-col p-0 overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-slate-900 sm:py-0 [&>button]:hidden">
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 sm:px-6">
           {mobileView === 'detail' && (
-            <button type="button" aria-label="Back to settings" onClick={() => setMobileView('menu')}
+            <button type="button" aria-label="Back to settings" onClick={() => {
+              if (!dirtyByTab[activeTab] || window.confirm('This tab has unsaved edits. Go back and keep editing later?')) setMobileView('menu');
+            }}
               className="-ml-2 grid size-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 sm:hidden">
               <ChevronLeft size={18} aria-hidden="true" />
             </button>
@@ -747,7 +806,7 @@ export function GmailSettingsModal({
               {activeSectionMeta.description}
             </p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close settings"
+          <button type="button" onClick={requestClose} aria-label="Close settings"
             className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors">
             <X size={17} aria-hidden="true" />
           </button>
@@ -771,7 +830,7 @@ export function GmailSettingsModal({
                   </div>
                   {sections.map((section) => (
                     <button key={section.id} type="button"
-                      onClick={() => { setActiveTab(section.id); setMobileView('detail'); }}
+                      onClick={() => switchTab(section.id)}
                       className="flex min-h-14 w-full items-center gap-3 border-b border-slate-200/80 px-2 py-2.5 text-left transition-colors active:bg-slate-100">
                       <section.icon className="w-4 h-4 shrink-0 text-slate-500" aria-hidden="true" />
                       <span className="min-w-0 flex-1">
@@ -811,7 +870,7 @@ export function GmailSettingsModal({
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setActiveTab(tab.id as SettingsTab)}
+                      onClick={() => switchTab(tab.id as SettingsTab)}
                       className={cn(
                         'group w-full h-[34px] px-2.5 rounded-lg text-left text-xs transition-all duration-150 active:scale-[0.98] flex items-center gap-2.5',
                         isActive
@@ -2253,7 +2312,7 @@ export function GmailSettingsModal({
               type="button"
               variant="outline"
               size="sm"
-              onClick={onClose}
+              onClick={requestClose}
               className="h-8 px-3.5 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-100 hover:text-slate-950 rounded-lg shadow-2xs"
             >
               Cancel

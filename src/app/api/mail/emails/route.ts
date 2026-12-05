@@ -646,6 +646,7 @@ function buildJmapSearchFilter(
           : qResponse.ids.length >= limit),
       state: typeof getResponse?.state === 'string' ? getResponse.state : null,
       folderCounts,
+      mailboxes,
       folder: effectiveFolder,
       mode: isSummaryMode ? 'summary' : 'full',
     });

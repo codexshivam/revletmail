@@ -150,6 +150,8 @@ export function FloatingComposeModal() {
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
   const [isSending, setIsSending] = useState(false);
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [uploadAnnouncement, setUploadAnnouncement] = useState('');
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [quotedText, setQuotedText] = useState(composeState.quotedText || '');
   const [showQuotedText, setShowQuotedText] = useState(false);
@@ -324,6 +326,8 @@ export function FloatingComposeModal() {
         lastSavedSigRef.current = '';
         setDraftStatus('idle');
       }
+      setLastSavedAt(null);
+      setUploadAnnouncement('');
       draftSaveAbortedRef.current = false;
     }
     // A save can replace the backing draft ID while the user is typing.
@@ -350,7 +354,7 @@ export function FloatingComposeModal() {
   }, [sortedJmapIdentities, composeState.fromIdentityId]);
 
   const triggerSaveDraft = useCallback(
-    async (isManual = false): Promise<boolean> => {
+    async (isManual = false, closing = false): Promise<boolean | null> => {
       if (draftSaveAbortedRef.current) return true;
       // If an autosave is already running, wait for it to finish before checking whether newer edits exist.
       if (isSavingDraftRef.current && inFlightDraftPromiseRef.current) {
@@ -398,9 +402,11 @@ export function FloatingComposeModal() {
         attachments: (cur.attachments || []).map((a) => a.blobId || a.name),
       });
       if (!isManual && lastSavedSigRef.current === currentSig) {
+        setDraftStatus('saved');
         return true;
       }
 
+      if (closing && !window.confirm('Save this draft and close compose?')) return null;
       isSavingDraftRef.current = true;
       setDraftStatus('saving');
       let savePromise: Promise<string | null> | null = null;
@@ -426,6 +432,7 @@ export function FloatingComposeModal() {
             if (!draftSaveAbortedRef.current) {
               updateComposeState({ draftId: res.draftId });
               setDraftStatus('saved');
+              setLastSavedAt(new Date());
               if (isManual) {
                 toast({ title: 'Draft saved' });
               }
@@ -458,7 +465,7 @@ export function FloatingComposeModal() {
     [recipientInput, ccInput, bccInput, saveDraft, toast, quotedText, updateComposeState]
   );
 
-  // Auto-save debounce (1800ms) on compose edits
+  // Auto-save debounce (1500ms) on compose edits
   useEffect(() => {
     if (!composeState.isOpen) return;
 
@@ -474,7 +481,7 @@ export function FloatingComposeModal() {
       Boolean(composeState.bodyHtml && composeState.bodyHtml.trim()) ||
       attachments.length > 0;
 
-    if (!hasAnyContent && !composeState.draftId) {
+    if (!hasAnyContent && !latestDraftRef.current.draftId) {
       setDraftStatus('idle');
       return;
     }
@@ -483,9 +490,10 @@ export function FloatingComposeModal() {
       clearTimeout(debounceTimerRef.current);
     }
 
+    setDraftStatus(status => status === 'saved' ? 'idle' : status);
     debounceTimerRef.current = setTimeout(() => {
-      triggerSaveDraft(false);
-    }, 1800);
+      void triggerSaveDraft(false);
+    }, 1500);
 
     return () => {
       if (debounceTimerRef.current) {
@@ -494,7 +502,6 @@ export function FloatingComposeModal() {
     };
   }, [
     composeState.isOpen,
-    composeState.draftId,
     composeState.fromIdentityId,
     composeState.subject,
     composeState.bodyText,
@@ -653,33 +660,17 @@ export function FloatingComposeModal() {
       toast({ title: 'Wait for your files to finish uploading before closing.' });
       return;
     }
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
+    const saved = await triggerSaveDraft(false, true);
+    if (saved === null) return;
+    if (!saved) {
+      toast({
+        title: 'Could not save draft',
+        description: 'Your message is still open.',
+        variant: 'destructive',
+      });
+      return;
     }
-    const cur = latestDraftRef.current;
-    const hasContent =
-      cur.to.length > 0 ||
-      cur.cc.length > 0 ||
-      cur.bcc.length > 0 ||
-      recipientInput.trim().length > 0 ||
-      ccInput.trim().length > 0 ||
-      bccInput.trim().length > 0 ||
-      cur.subject.trim().length > 0 ||
-      cur.bodyText.trim().length > 0 ||
-      quotedText.trim().length > 0 ||
-      attachments.length > 0;
-
-    if (hasContent) {
-      const saved = await triggerSaveDraft(false);
-      if (saved === false) {
-        toast({
-          title: 'Could not save draft',
-          description: 'Your message is still open.',
-          variant: 'destructive',
-        });
-        return;
-      }
-    }
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     setRecipientInput('');
     setCcInput('');
     setBccInput('');
@@ -833,6 +824,7 @@ export function FloatingComposeModal() {
       const nextAttachments = [...latestDraftRef.current.attachments, attachment];
       latestDraftRef.current.attachments = nextAttachments;
       setAttachments(nextAttachments);
+      setUploadAnnouncement(`Attachment uploaded. ${nextAttachments.length} attached.`);
       updateComposeState({ attachments: nextAttachments });
       if (file.size < rawFile.size) {
         toast({ title: file.name, description: `${formatBytesCompact(rawFile.size)} reduced to ${formatBytesCompact(file.size)}` });
@@ -936,6 +928,7 @@ export function FloatingComposeModal() {
         const nextAttachments = [...latestDraftRef.current.attachments, att];
         latestDraftRef.current.attachments = nextAttachments;
         setAttachments(nextAttachments);
+        setUploadAnnouncement(`Attachment uploaded. ${nextAttachments.length} attached.`);
         updateComposeState({ attachments: nextAttachments });
         const previewUrl = `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&type=${encodeURIComponent(att.type)}&inline=1`;
         const el = editorRef.current;
@@ -1595,12 +1588,7 @@ export function FloatingComposeModal() {
                               );
                               e.dataTransfer.effectAllowed = 'move';
                             }}
-                            onDoubleClick={() => {
-                              removeChipFromField(cfg.field, email);
-                              cfg.setValue(email);
-                              setTimeout(() => cfg.inputRef.current?.focus(), 0);
-                            }}
-                            title={`${email}${valid ? ' (double-click to edit, drag to move)' : ' (invalid email address)'}`}
+                            title={email}
                             className={cn(
                               'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing select-none',
                               valid
@@ -1608,9 +1596,14 @@ export function FloatingComposeModal() {
                                 : 'bg-red-50 text-red-800 border-red-300'
                             )}
                           >
-                            <span className="text-[11px] truncate max-w-[200px]">
+                            <button type="button" aria-label={`Edit ${email}`} className="max-w-[200px] truncate text-[11px] hover:underline"
+                              onClick={() => {
+                                removeChipFromField(cfg.field, email);
+                                cfg.setValue(email);
+                                cfg.inputRef.current?.focus();
+                              }}>
                               {chipLabel}
-                            </span>
+                            </button>
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1871,12 +1864,12 @@ export function FloatingComposeModal() {
                 {draftStatus !== 'idle' && (
                   <div className="flex items-center gap-1 text-[11px] font-medium text-zinc-500" role="status">
                     {draftStatus === 'saving' && 'Saving…'}
-                    {draftStatus === 'saved' && (
-                      <>
-                        <Check className="size-3 text-zinc-600" aria-hidden="true" />
-                        <span>Saved</span>
-                      </>
-                    )}
+                {draftStatus === 'saved' && (
+                  <>
+                    <Check className="size-3 text-zinc-600" aria-hidden="true" />
+                    <span>Saved{lastSavedAt ? ` at ${lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</span>
+                  </>
+                )}
                     {draftStatus === 'error' && <span className="text-red-600">Not saved</span>}
                   </div>
                 )}
@@ -2021,6 +2014,7 @@ export function FloatingComposeModal() {
               }}
             />
 
+            <span className="sr-only" role="status">{uploadAnnouncement}</span>
             {(attachments.length > 0 || pendingUploads.length > 0) && (
               <div className="space-y-1.5 pt-2 border-t border-zinc-100">
                 <span className="text-[10px] font-medium text-zinc-400 uppercase tracking-wider">
@@ -2077,9 +2071,26 @@ export function FloatingComposeModal() {
                     >
                       <FileText className="w-3.5 h-3.5 shrink-0" />
                       <span className="font-medium truncate max-w-[160px]">{u.name}</span>
-                      <span className="text-[10px] font-mono">
-                        {u.status === 'uploading' ? (u.percent === undefined ? 'Preparing…' : `${u.percent}%`) : 'Failed'}
-                      </span>
+                      {u.status === 'uploading' ? (
+                        <>
+                          <div className="w-16 h-1.5 shrink-0 rounded-full bg-zinc-200 overflow-hidden">
+                            <div
+                              className="h-full bg-zinc-900 transition-all duration-300"
+                              style={{ width: `${Math.min(100, Math.max(0, u.percent ?? 0))}%` }}
+                              role="progressbar"
+                              aria-valuenow={u.percent}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-label={`Uploading ${u.name}`}
+                            />
+                          </div>
+                          <span className="text-[10px] font-mono">
+                            {u.percent === undefined ? 'Preparing…' : `${u.percent}%`}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[10px] font-mono">{'Failed'}</span>
+                      )}
                       {u.status === 'uploading' && (
                         <button type="button" className="underline" onClick={() => {
                           uploadControllersRef.current.get(u.id)?.abort();
@@ -2158,35 +2169,35 @@ export function FloatingComposeModal() {
                 </div>
               )}
               <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain">
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.bold ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.bold ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bold (Cmd/Ctrl+B)" aria-label="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
                   <Bold className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.italic ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.italic ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Italic (Cmd/Ctrl+I)" aria-label="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
                   <Italic className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.underline ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.underline ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Underline (Cmd/Ctrl+U)" aria-label="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
                   <Underline className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.strikeThrough ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.strikeThrough ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Strikethrough" aria-label="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
                   <Strikethrough className="w-3.5 h-3.5" />
                 </Button>
                 <div className="w-px h-4 bg-zinc-200 mx-1" />
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertUnorderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertUnorderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bulleted list" aria-label="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
                   <List className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertOrderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertOrderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Numbered list" aria-label="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
                   <ListOrdered className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Quote" aria-label="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
                   <Quote className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert link (Cmd/Ctrl+K)" aria-label="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
                   <Link2 className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert inline image" aria-label="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
                   <ImagePlus className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Clear formatting" aria-label="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
                   <RemoveFormatting className="w-3.5 h-3.5" />
                 </Button>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CommandDialog,
   CommandInput,
@@ -8,7 +8,6 @@ import {
   CommandEmpty,
   CommandGroup,
   CommandItem,
-  CommandSeparator,
 } from '@/components/ui/command';
 import { JmapFolderRole } from '@/types/schema';
 import {
@@ -23,7 +22,6 @@ import {
   Plus,
   Sliders,
   Keyboard,
-  ShieldCheck,
   RefreshCw,
   AtSign,
   Settings,
@@ -42,6 +40,38 @@ interface CommandPaletteProps {
   onSelectAlias: (alias: string | null) => void;
 }
 
+const RECENT_COMMANDS_KEY = 'revletmail_command_palette_recent';
+
+interface CommandDef {
+  id: string;
+  label: string;
+  shortcut?: string | null;
+  icon: React.ReactNode;
+  iconClassName?: string;
+  onSelect: () => void;
+  group: 'actions' | 'folders' | 'aliases';
+  folder?: JmapFolderRole | 'scheduled';
+  alias?: string | null;
+  disabled?: boolean;
+}
+
+function fuzzyScore(query: string, text: string): number {
+  const q = query.toLowerCase();
+  const t = text.toLowerCase();
+  if (!q) return 0;
+  if (t.includes(q)) return 100 + q.length - Math.min(t.indexOf(q), 99);
+  let score = 0;
+  let j = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === q[j]) {
+      score += 1;
+      j++;
+      if (j === q.length) break;
+    }
+  }
+  return j === q.length ? score : -1;
+}
+
 export function CommandPalette({
   isOpen,
   onClose,
@@ -54,143 +84,92 @@ export function CommandPalette({
   aliases,
   onSelectAlias,
 }: CommandPaletteProps) {
-  const handleFolderSelect = (folder: JmapFolderRole | 'scheduled') => {
-    onSelectFolder(folder);
-    onClose();
-  };
+  const [searchQuery, setSearchQuery] = useState('');
+  const [recentCommands, setRecentCommands] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(RECENT_COMMANDS_KEY);
+      const stored = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(stored)) return stored.filter(id => typeof id === 'string').slice(0, 3);
+    } catch {}
+    return [];
+  });
 
-  const handleCompose = () => {
-    onOpenCompose();
-    onClose();
-  };
+  const addRecent = useCallback((id: string) => {
+    setRecentCommands((prev) => {
+      const next = [id, ...prev.filter((x) => x !== id)].slice(0, 3);
+      try {
+        localStorage.setItem(RECENT_COMMANDS_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
 
-  const handleRules = () => {
-    onOpenRules();
-    onClose();
-  };
+  const allCommands: CommandDef[] = useMemo(() => [
+    { id: 'compose', label: 'Compose New Message', shortcut: '⌘N', icon: <Plus className="mr-2 h-4 w-4 text-zinc-900" />, iconClassName: 'text-zinc-900', onSelect: () => { onOpenCompose(); onClose(); addRecent('compose'); }, group: 'actions' },
+    { id: 'settings', label: 'Open Settings', shortcut: '⌘,', icon: <Settings className="mr-2 h-4 w-4 text-slate-600" />, iconClassName: 'text-slate-600', onSelect: () => { if (onOpenSettings) { onOpenSettings(); onClose(); } addRecent('settings'); }, group: 'actions', disabled: !onOpenSettings },
+    { id: 'refresh', label: 'Synchronize Mailbox', shortcut: null, icon: <RefreshCw className="mr-2 h-4 w-4 text-emerald-600" />, iconClassName: 'text-emerald-600', onSelect: () => { onRefresh(); onClose(); addRecent('refresh'); }, group: 'actions' },
+    { id: 'rules', label: 'Email Filter Rules', shortcut: null, icon: <Sliders className="mr-2 h-4 w-4 text-purple-600" />, iconClassName: 'text-purple-600', onSelect: () => { onOpenRules(); onClose(); addRecent('rules'); }, group: 'actions' },
+    { id: 'shortcuts', label: 'Keyboard Shortcuts Help', shortcut: '?', icon: <Keyboard className="mr-2 h-4 w-4 text-amber-600" />, iconClassName: 'text-amber-600', onSelect: () => { onOpenShortcuts(); onClose(); addRecent('shortcuts'); }, group: 'actions' },
+    { id: 'inbox', label: 'Inbox', shortcut: null, icon: <Inbox className="mr-2 h-4 w-4 text-zinc-600" />, iconClassName: 'text-zinc-600', onSelect: () => { onSelectFolder('inbox'); onClose(); addRecent('inbox'); }, group: 'folders', folder: 'inbox' },
+    { id: 'starred', label: 'Starred', shortcut: null, icon: <Star className="mr-2 h-4 w-4 text-amber-500" />, iconClassName: 'text-amber-500', onSelect: () => { onSelectFolder('starred'); onClose(); addRecent('starred'); }, group: 'folders', folder: 'starred' },
+    { id: 'snoozed', label: 'Snoozed', shortcut: null, icon: <Clock className="mr-2 h-4 w-4 text-zinc-900" />, iconClassName: 'text-zinc-900', onSelect: () => { onSelectFolder('snoozed'); onClose(); addRecent('snoozed'); }, group: 'folders', folder: 'snoozed' },
+    { id: 'sent', label: 'Sent', shortcut: null, icon: <Send className="mr-2 h-4 w-4 text-zinc-600" />, iconClassName: 'text-zinc-600', onSelect: () => { onSelectFolder('sent'); onClose(); addRecent('sent'); }, group: 'folders', folder: 'sent' },
+    { id: 'scheduled', label: 'Scheduled', shortcut: null, icon: <Clock className="mr-2 h-4 w-4" />, iconClassName: '', onSelect: () => { onSelectFolder('scheduled'); onClose(); addRecent('scheduled'); }, group: 'folders', folder: 'scheduled' },
+    { id: 'drafts', label: 'Drafts', shortcut: null, icon: <FileEdit className="mr-2 h-4 w-4 text-zinc-600" />, iconClassName: 'text-zinc-600', onSelect: () => { onSelectFolder('drafts'); onClose(); addRecent('drafts'); }, group: 'folders', folder: 'drafts' },
+    { id: 'archive', label: 'Archive', shortcut: null, icon: <Archive className="mr-2 h-4 w-4 text-zinc-600" />, iconClassName: 'text-zinc-600', onSelect: () => { onSelectFolder('archive'); onClose(); addRecent('archive'); }, group: 'folders', folder: 'archive' },
+    { id: 'spam', label: 'Spam', shortcut: null, icon: <AlertOctagon className="mr-2 h-4 w-4 text-zinc-600" />, iconClassName: 'text-zinc-600', onSelect: () => { onSelectFolder('spam'); onClose(); addRecent('spam'); }, group: 'folders', folder: 'spam' },
+    { id: 'trash', label: 'Trash', shortcut: null, icon: <Trash2 className="mr-2 h-4 w-4 text-zinc-600" />, iconClassName: 'text-zinc-600', onSelect: () => { onSelectFolder('trash'); onClose(); addRecent('trash'); }, group: 'folders', folder: 'trash' },
+  ], [onOpenCompose, onClose, onOpenSettings, onRefresh, onOpenRules, onOpenShortcuts, onSelectFolder, addRecent]);
 
-  const handleShortcuts = () => {
-    onOpenShortcuts();
-    onClose();
-  };
+  const aliasCommands: CommandDef[] = useMemo(() =>
+    (aliases.length ? [{ id: 'alias-all', label: 'Show all inboxes', icon: <AtSign className="size-4" />, group: 'aliases' as const,
+      onSelect: () => { onSelectAlias(null); onClose(); addRecent('alias-all'); },
+    }] as CommandDef[] : []).concat(aliases.map((alias): CommandDef => ({
+      id: `alias-${alias}`,
+      label: alias,
+      shortcut: null,
+      icon: <AtSign className="mr-2 h-4 w-4 text-zinc-500" />,
+      iconClassName: 'text-zinc-500',
+      onSelect: () => { onSelectAlias(alias); onClose(); addRecent(`alias-${alias}`); },
+      group: 'aliases',
+      alias,
+    }))), [aliases, onSelectAlias, onClose, addRecent]);
 
-  const handleRefresh = () => {
-    onRefresh();
-    onClose();
-  };
+  const commands = [...allCommands, ...aliasCommands].filter(command => !command.disabled);
+  const query = searchQuery.trim();
+  const recent = query ? [] : recentCommands.flatMap(id => commands.filter(command => command.id === id));
+  const matches = query ? commands.map(command => ({
+    command,
+    score: Math.max(fuzzyScore(query, command.label), fuzzyScore(query, command.shortcut ?? '')),
+  })).filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.command.label.localeCompare(b.command.label))
+    .map(item => item.command) : [];
+  const groups = [
+    { heading: 'Recent', items: recent },
+    ...(['actions', 'folders', 'aliases'] as const).map(group => ({
+      heading: { actions: 'Actions', folders: 'Folders', aliases: 'Aliases' }[group],
+      items: commands.filter(command => command.group === group && !recent.includes(command)),
+    })),
+  ];
 
-  const handleAlias = (alias: string | null) => {
-    onSelectAlias(alias);
-    onClose();
-  };
+  useEffect(() => { if (!isOpen) setSearchQuery(''); }, [isOpen]);
+
+  const renderCommand = (command: CommandDef) => (
+    <CommandItem key={command.id} value={command.id} onSelect={command.onSelect}
+      className="group cursor-pointer gap-2 [&_svg]:!mr-0 [&_svg]:!size-4 [&_svg]:!text-current">
+      {command.icon}
+      <span className="min-w-0 truncate">{command.label}</span>
+      {command.shortcut && <kbd className="ml-auto shrink-0 font-mono text-xs opacity-75">{command.shortcut}</kbd>}
+    </CommandItem>
+  );
 
   return (
-    <CommandDialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <CommandInput placeholder="Type a command or jump to folder (Cmd+K)..." />
+    <CommandDialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }} shouldFilter={false}>
+      <CommandInput placeholder="Search commands and folders…" aria-label="Search commands" value={searchQuery} onValueChange={setSearchQuery} />
       <CommandList>
-        <CommandEmpty>No results found.</CommandEmpty>
-
-        {/* Quick Actions */}
-        <CommandGroup heading="Actions">
-          <CommandItem onSelect={handleCompose} className="cursor-pointer">
-            <Plus className="mr-2 h-4 w-4 text-zinc-900 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Compose New Message</span>
-          </CommandItem>
-          {onOpenSettings && (
-            <CommandItem
-              onSelect={() => {
-                onOpenSettings();
-                onClose();
-              }}
-              className="cursor-pointer"
-            >
-              <Settings className="mr-2 h-4 w-4 text-slate-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-              <span>Open Settings</span>
-              <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-zinc-800 group-data-[selected=true]:text-white group-hover:bg-zinc-800 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
-                ⌘,
-              </span>
-            </CommandItem>
-          )}
-          <CommandItem onSelect={handleRefresh} className="cursor-pointer">
-            <RefreshCw className="mr-2 h-4 w-4 text-emerald-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Synchronize Mailbox</span>
-          </CommandItem>
-          <CommandItem onSelect={handleRules} className="cursor-pointer">
-            <Sliders className="mr-2 h-4 w-4 text-purple-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Email Filter Rules</span>
-          </CommandItem>
-          <CommandItem onSelect={handleShortcuts} className="cursor-pointer">
-            <Keyboard className="mr-2 h-4 w-4 text-amber-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Keyboard Shortcuts Help</span>
-            <span className="ml-auto text-[10px] font-mono text-zinc-400 bg-zinc-100 group-data-[selected=true]:bg-zinc-800 group-data-[selected=true]:text-white group-hover:bg-zinc-800 group-hover:text-white px-1.5 py-0.5 rounded transition-colors">
-              ?
-            </span>
-          </CommandItem>
-        </CommandGroup>
-
-        <CommandSeparator />
-
-        {/* Folder Navigation */}
-        <CommandGroup heading="Jump to Folder">
-          <CommandItem onSelect={() => handleFolderSelect('inbox')} className="cursor-pointer">
-            <Inbox className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Inbox</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('starred')} className="cursor-pointer">
-            <Star className="mr-2 h-4 w-4 text-amber-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Starred</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('snoozed')} className="cursor-pointer">
-            <Clock className="mr-2 h-4 w-4 text-zinc-900 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Snoozed</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('sent')} className="cursor-pointer">
-            <Send className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Sent</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('scheduled')} className="cursor-pointer">
-            <Clock className="mr-2 h-4 w-4" />
-            <span>Scheduled</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('drafts')} className="cursor-pointer">
-            <FileEdit className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Drafts</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('archive')} className="cursor-pointer">
-            <Archive className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Archive</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('spam')} className="cursor-pointer">
-            <AlertOctagon className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Spam</span>
-          </CommandItem>
-          <CommandItem onSelect={() => handleFolderSelect('trash')} className="cursor-pointer">
-            <Trash2 className="mr-2 h-4 w-4 text-zinc-600 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-            <span>Trash</span>
-          </CommandItem>
-        </CommandGroup>
-
-        {aliases.length > 0 && (
-          <>
-            <CommandSeparator />
-            <CommandGroup heading="Filter by Alias / Identity">
-              <CommandItem onSelect={() => handleAlias(null)} className="cursor-pointer">
-                <AtSign className="mr-2 h-4 w-4 text-zinc-900 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-                <span>Show All Inboxes (Unified View)</span>
-              </CommandItem>
-              {aliases.map((alias) => (
-                <CommandItem
-                  key={alias}
-                  onSelect={() => handleAlias(alias)}
-                  className="cursor-pointer"
-                >
-                  <AtSign className="mr-2 h-4 w-4 text-zinc-500 group-data-[selected=true]:text-white group-hover:text-white transition-colors" />
-                  <span>{alias}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </>
-        )}
+        <CommandEmpty>No matching commands.</CommandEmpty>
+        {query ? matches.map(renderCommand) : groups.filter(group => group.items.length > 0).map(group => (
+          <CommandGroup key={group.heading} heading={group.heading}>{group.items.map(renderCommand)}</CommandGroup>
+        ))}
       </CommandList>
     </CommandDialog>
   );
