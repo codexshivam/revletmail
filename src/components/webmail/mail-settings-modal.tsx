@@ -59,7 +59,7 @@ interface GmailSettingsModalProps {
   initialTab?: SettingsTab;
 }
 
-type SettingsTab = 'general' | 'accounts' | 'snippets' | 'filters' | 'app-passwords' | 'signin-security' | 'password';
+type SettingsTab = 'general' | 'accounts' | 'snippets' | 'filters' | 'app-passwords' | 'signin-security' | 'password' | 'data-privacy';
 
 export function GmailSettingsModal({
   isOpen,
@@ -714,6 +714,13 @@ export function GmailSettingsModal({
       label: 'Password',
       description: 'Update your RevletMail account password',
       icon: Lock,
+      group: 'security',
+    },
+    {
+      id: 'data-privacy',
+      label: 'Data & Privacy',
+      description: 'Legal documents, data requests, and privacy contact',
+      icon: Shield,
       group: 'security',
     },
   ];
@@ -2206,6 +2213,34 @@ export function GmailSettingsModal({
             >
               Data Subject Rights (DSAR)
             </a>
+          {activeTab === 'data-privacy' && (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-slate-200/80 bg-white p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-900">Legal &amp; Privacy Documents</h3>
+                <p className="text-xs text-slate-500">
+                  Review how RevletMail handles your data, or submit a data access, export, or deletion request.
+                </p>
+                <div className="flex flex-col gap-2 text-xs">
+                  <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
+                    Privacy Policy
+                  </a>
+                  <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
+                    Terms of Service
+                  </a>
+                  <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
+                    Cookie Policy
+                  </a>
+                  <a href="https://app.revlet.me/management/settings#privacy" target="_blank" rel="noopener noreferrer" className="text-slate-700 hover:text-slate-950 underline">
+                    Privacy &amp; Data Requests (Export / Erasure)
+                  </a>
+                  <a href="mailto:revlet@shivm.co" className="text-slate-700 hover:text-slate-950 underline">
+                    Privacy Contact (revlet@shivm.co)
+                  </a>
+                </div>
+              </div>
+            </div>
+          )}
+
             <a
               href="mailto:revlet@shivm.co"
               className="text-slate-600 hover:text-slate-900 underline"
