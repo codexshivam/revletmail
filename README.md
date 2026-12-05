@@ -133,7 +133,7 @@ Revlet Mail is engineered with **Defense-in-Depth** across authentication, messa
 | **Real-time** | Server-Sent Events (`/api/mail/events`) |
 | **Testing** | Vitest + React Testing Library + Playwright (E2E) |
 | **Lint/Format** | ESLint (Airbnb + TypeScript) + Prettier |
-| **CI/CD** | GitHub Actions + Vercel |
+| **CI/CD** | GitHub Actions + AWS Amplify |
 
 ---
 
@@ -278,10 +278,10 @@ npm run test:coverage
 
 ## Deployment
 
-### Vercel (Recommended)
+### AWS Amplify (Recommended)
 ```bash
-# Connect repo to Vercel, configure env vars, deploy
-# Automatic preview deployments on PRs
+# Connect repo to AWS Amplify Hosting (see amplify.yml), configure env vars in the console, deploy
+# Pushing to the production branch triggers a build
 ```
 
 ### Docker
