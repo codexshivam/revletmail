@@ -5,7 +5,7 @@ import {
   callStalwartJmap as callStalwartJmapRaw,
   getJmapSessionMetadata,
   getStalwartConfig,
-  resolveStalwartAccountId,
+  resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
 import { evaluateOutboundGovernance, emitSiemAuditEvent } from '@/lib/governance-engine';
@@ -15,6 +15,7 @@ async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, s
   return Array.isArray(data?.methodResponses) ? data.methodResponses : [];
 }
 
+export const MAX_SES_RECIPIENTS = 50;
 export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 export const MAX_COMBINED_ATTACHMENTS_BYTES = 18 * 1024 * 1024; // 18 MB combined per message
 
@@ -182,6 +183,7 @@ export async function verifyLiveSenderAuthorization(params: {
   status: number;
   error?: string;
   displayName?: string;
+  stalwartAccountId?: string;
 }> {
   const controlPlaneUrl = (
     process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
@@ -205,12 +207,11 @@ export async function verifyLiveSenderAuthorization(params: {
       cache: 'no-store',
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false || data.active === false) {
-      return {
-        ok: false,
-        status: res.status === 403 || res.status === 404 ? res.status : 403,
-        error: data.error || 'Mailbox or organization email service is no longer active.',
-      };
+    if (res.status === 403 || res.status === 404 || (res.ok && data.ok === true && data.active === false)) {
+      return { ok: false, status: 403, error: 'Mailbox or organization email service is no longer active.' };
+    }
+    if (!res.ok || data.ok !== true || data.active !== true || !data.mailbox?.primaryEmail) {
+      return { ok: false, status: 503, error: 'Could not verify live sender permissions. Please try again.' };
     }
 
     const mb = data.mailbox || {};
@@ -239,6 +240,7 @@ export async function verifyLiveSenderAuthorization(params: {
       ok: true,
       status: 200,
       displayName: String(mb.displayName || '').trim() || undefined,
+      stalwartAccountId: typeof mb.stalwartAccountId === 'string' ? mb.stalwartAccountId : undefined,
     };
   } catch {
     return {
@@ -493,8 +495,8 @@ export async function submitOutboundMail(params: {
     return { ok: false, status: 400, error: subjectError };
   }
 
-  if (allRecipients.length > 100) {
-    return { ok: false, status: 400, error: 'Use no more than 100 recipients per message.' };
+  if (allRecipients.length > MAX_SES_RECIPIENTS) {
+    return { ok: false, status: 400, error: `Use no more than ${MAX_SES_RECIPIENTS} recipients per message.` };
   }
   const senderEmail = params.fromEmail.trim().toLowerCase();
 
@@ -520,12 +522,15 @@ export async function submitOutboundMail(params: {
     senderEmail.split('@')[0];
 
   // 2. Resolve Stalwart account first so all attachments are strictly bound to this mailbox
-  const accountId = params.accountId || (await resolveStalwartAccountId(params.ownerEmail));
-  if (!accountId) {
+  const accountId = await resolveStalwartAccountIdForSession({
+    orgId: params.orgId, userId: params.actorUid, email: params.ownerEmail, stalwartAccountId: liveAuth.stalwartAccountId,
+  }).catch(() => null);
+  if (!accountId || params.accountId && params.accountId !== accountId) {
     return {
       ok: false,
-      status: 404,
-      error: `Mailbox (${params.ownerEmail}) not found on mail server.`,
+      status: 503,
+      retryable: true,
+      error: 'Could not verify the mailbox on the mail server.',
     };
   }
 
@@ -641,15 +646,23 @@ export async function submitOutboundMail(params: {
     (params.submissionId && /^[a-zA-Z0-9_-]{1,128}$/.test(params.submissionId) ? params.submissionId : '') ||
     `sub-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
 
-  const submissionMarker = `${stableSubmissionId}.${crypto.createHmac('sha256', internalSecret).update(`ses:${params.orgId}:${stableSubmissionId}`).digest('hex')}`;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(params.orgId)) {
+    return { ok: false, status: 400, error: 'Invalid organization identifier.' };
+  }
+  const markerPayload = `v2.${params.orgId}.${stableSubmissionId}`;
+  const submissionMarker = `${markerPayload}.${crypto.createHmac('sha256', internalSecret).update(`ses:${markerPayload}`).digest('hex')}`;
+  const legacyMarker = `${stableSubmissionId}.${crypto.createHmac('sha256', internalSecret).update(`ses:${params.orgId}:${stableSubmissionId}`).digest('hex')}`;
   async function recoverAcceptedSubmission() {
+    const filter = { operator: 'OR', conditions: [submissionMarker, legacyMarker]
+      .map(marker => ({ header: ['X-Revlet-Submission', marker] })) };
     const results = await callStalwartJmap([
-      ['Email/query', { accountId, filter: { header: ['X-Revlet-Submission', submissionMarker] }, limit: 2 }, 'recoveryQuery'],
+      ['Email/query', { accountId, filter, limit: 2 }, 'recoveryQuery'],
       ['Email/get', { accountId, '#ids': { resultOf: 'recoveryQuery', name: 'Email/query', path: '/ids' },
         properties: ['id', 'threadId', 'header:X-Revlet-Submission:asText'] }, 'recoveryEmails'],
     ]);
     const matches = results.find(([name, , tag]) => name === 'Email/get' && tag === 'recoveryEmails')?.[1]?.list;
-    const email = Array.isArray(matches) && matches.find(item => item['header:X-Revlet-Submission:asText'] === submissionMarker);
+    const email = Array.isArray(matches) && matches.find(item =>
+      [submissionMarker, legacyMarker].includes(item['header:X-Revlet-Submission:asText']));
     if (!email?.id) return null;
     const submissions = await callStalwartJmap([
       ['EmailSubmission/query', { accountId, filter: { emailIds: [email.id] }, limit: 2 }, 'recoverySubmission'],
@@ -674,19 +687,21 @@ export async function submitOutboundMail(params: {
         actorUid: params.actorUid,
         ownerEmail: params.ownerEmail,
         recipients: allRecipients,
+        webmailReservation: true,
       }),
       signal: AbortSignal.timeout(5000),
       cache: 'no-store',
     });
     const quotaData = await quotaRes.json().catch(() => ({}));
-    if (!quotaRes.ok || quotaData.ok === false) {
+    if (!quotaRes.ok || quotaData.ok !== true) {
       return {
         ok: false,
-        status: quotaRes.status >= 400 && quotaRes.status < 600 ? quotaRes.status : 429,
+        status: quotaRes.status >= 400 && quotaRes.status < 600 ? quotaRes.status : 503,
         error:
           quotaData.smtpMessage ||
           quotaData.error ||
           'Outbound email quota exceeded or email service paused.',
+        retryable: quotaRes.ok || quotaRes.status >= 500 || quotaRes.status === 429 && quotaData.smtpCode === 451,
       };
     }
 
@@ -708,7 +723,10 @@ export async function submitOutboundMail(params: {
             : {}),
         };
       }
-      if (rec.submissionStatus !== 'failed') {
+      if (rec.submissionStatus === 'failed') {
+        return { ok: false, status: 422, error: rec.error || 'This submission was rejected.' };
+      }
+      if (!rec.canStartDispatch) {
         const recovered = await recoverAcceptedSubmission().catch(() => null);
         if (recovered) {
           await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
@@ -738,6 +756,23 @@ export async function submitOutboundMail(params: {
     };
   }
 
+  const dispatchClaim = crypto.randomUUID();
+  const updateDispatch = (action: 'beginDispatch' | 'releaseDispatch') => fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${internalSecret}` },
+    body: JSON.stringify({ orgId: params.orgId, submissionId: stableSubmissionId, action, dispatchClaim }),
+    signal: AbortSignal.timeout(4000),
+  });
+  const dispatch = await updateDispatch('beginDispatch').catch(() => null);
+  if (!dispatch?.ok) {
+    // No Stalwart request has been started, including when the claim response was lost.
+    if (dispatch?.status !== 409) await updateDispatch('releaseDispatch').catch(() => null);
+    return {
+      ok: false, status: dispatch?.status === 409 ? 409 : 503, retryable: true,
+      error: 'Could not confirm permission to submit this message. Retry to check its status.',
+    };
+  }
+
   const persistSubmissionOutcome = async (outcome: {
     submissionStatus: 'submitted' | 'failed';
     emailId?: string;
@@ -758,6 +793,7 @@ export async function submitOutboundMail(params: {
       body: JSON.stringify({
         orgId: params.orgId,
         submissionId: stableSubmissionId,
+        dispatchClaim,
         ...outcome,
       }),
       signal: AbortSignal.timeout(4000),
@@ -779,6 +815,7 @@ export async function submitOutboundMail(params: {
     disposition: a.disposition,
   }));
 
+  let dispatchReleased = false;
   const submitResponses = await callStalwartJmap([
     [
       'Email/set',
@@ -829,9 +866,17 @@ export async function submitOutboundMail(params: {
       },
       's1',
     ],
-  ]).catch(() => null);
-  if (!submitResponses) return { ok: false, status: 409, retryable: true,
-    error: 'Delivery is awaiting confirmation. Retry this submission to check its status.' };
+  ]).catch(async (error: unknown) => {
+    const cause = (error as { cause?: { code?: string } } | null)?.cause?.code;
+    if (cause && ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(cause)) {
+      const released = await updateDispatch('releaseDispatch').catch(() => null);
+      dispatchReleased = released?.ok === true;
+    }
+    return null;
+  });
+  if (!submitResponses) return { ok: false, status: dispatchReleased ? 503 : 409, retryable: true,
+    error: dispatchReleased ? 'Could not connect to the mail server. Retry to send this message.'
+      : 'Delivery is awaiting confirmation. Retry this submission to check its status.' };
 
   const emailSetData = submitResponses.find((r: any) => r[0] === 'Email/set' && r[2] === 'c1')?.[1];
   const subSetData = submitResponses.find((r: any) => r[0] === 'EmailSubmission/set' && r[2] === 's1')?.[1];
