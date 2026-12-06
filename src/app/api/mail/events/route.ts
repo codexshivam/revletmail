@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
         if (Date.now() >= nextSessionCheck) {
           const live = await mailSecurityState({ action: 'check', orgId: session.orgId, userId: session.userId, jti: session.jti, iat: session.iat }).catch(() => null);
           if (!live?.active || (live.enforceMfa && !session.mfaVerified)) return close();
-          nextSessionCheck = Date.now() + 15_000;
+          nextSessionCheck = Date.now() + 60_000;
         }
         try {
           const data = await callStalwartJmap([
@@ -116,10 +116,10 @@ export async function GET(req: NextRequest) {
       sendEvent('connected', { ok: true, accountId });
       void pollState();
 
-      // Gentle 8s state check (single shared tab connection via BroadcastChannel/leader lock on client)
+      // 20s state check (single shared tab connection via BroadcastChannel/leader lock on client)
       interval = setInterval(() => {
         void pollState();
-      }, 8000);
+      }, 20_000);
 
       heartbeat = setInterval(() => {
         if (!closed) {

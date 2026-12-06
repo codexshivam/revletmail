@@ -1323,12 +1323,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     if (typeof window === 'undefined') return;
     let lastSync = Date.now();
     const refreshDirectory = () => {
-      if (document.hidden || !navigator.onLine || Date.now() - lastSync < 15_000) return;
+      if (document.hidden || !navigator.onLine || Date.now() - lastSync < 60_000) return;
       lastSync = Date.now();
       void syncAuthAndDirectory();
     };
     if (!hasCurrentUser) return;
-    const timer = setInterval(refreshDirectory, 60_000);
+    const timer = setInterval(refreshDirectory, 300_000);
     window.addEventListener('focus', refreshDirectory);
     window.addEventListener('online', refreshDirectory);
     return () => {
@@ -1501,6 +1501,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
     // 4. Single SSE connection per signed-in account across tabs via Web Locks + BroadcastChannel
     let isUnmounted = false;
+    let isLeader = false;
+    let isSseConnected = false;
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let releaseLock: (() => void) | null = null;
@@ -1521,12 +1523,28 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       // BroadcastChannel unavailable
     }
 
+    const closeSse = () => {
+      isSseConnected = false;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+    };
+
     const startLeaderSse = () => {
-      if (isUnmounted || typeof EventSource === 'undefined') return;
+      if (isUnmounted || typeof EventSource === 'undefined' || document.hidden || !navigator.onLine) return;
       if (eventSource) eventSource.close();
       eventSource = new EventSource('/api/mail/events');
-      eventSource.addEventListener('connected', () => void syncEmailDeltas());
+      eventSource.addEventListener('connected', () => {
+        isSseConnected = true;
+        void syncEmailDeltas();
+      });
       eventSource.addEventListener('mail-update', () => {
+        isSseConnected = true;
         void syncEmailDeltas().then(() => {
           const activeSearch = lastSearchParamsRef.current;
           if (activeSearch) {
@@ -1543,15 +1561,16 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         } catch {}
       });
       eventSource.onerror = () => {
+        isSseConnected = false;
         if (eventSource) {
           eventSource.close();
           eventSource = null;
         }
-        if (!isUnmounted && !reconnectTimer) {
+        if (!isUnmounted && !document.hidden && navigator.onLine && !reconnectTimer) {
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
             startLeaderSse();
-          }, 5000);
+          }, 10_000);
         }
       };
     };
@@ -1565,19 +1584,27 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
               resolve();
               return;
             }
+            isLeader = true;
             releaseLock = resolve;
             startLeaderSse();
           })
       );
     } else {
+      isLeader = true;
       startLeaderSse();
     }
 
-    // Reconcile deltas on network reconnect and recheck authorization if restored from bfcache
-    const handleOnline = () => {
-      if (!isUnmounted && !document.hidden && navigator.onLine) {
-        void syncEmailDeltas();
+    // Reconcile deltas on network reconnect and pause/resume SSE when tab visibility changes
+    const handleVisibilityOrOnline = () => {
+      if (isUnmounted) return;
+      if (document.hidden || !navigator.onLine) {
+        closeSse();
+        return;
       }
+      if (isLeader && !eventSource) {
+        startLeaderSse();
+      }
+      void syncEmailDeltas();
     };
     const handlePageShow = (event: PageTransitionEvent) => {
       if (!isUnmounted && event.persisted) {
@@ -1585,20 +1612,21 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         void syncEmailDeltas();
       }
     };
-    // Also reconcile when SSE or cross-tab notifications are unavailable.
+    // Fallback reconcile only when SSE is not connected.
     const reconcileTimer = setInterval(() => {
-      if (!document.hidden && navigator.onLine) void syncEmailDeltas();
+      if (!document.hidden && navigator.onLine && !isSseConnected) void syncEmailDeltas();
     }, 60_000);
-    window.addEventListener('focus', handleOnline);
-    document.addEventListener('visibilitychange', handleOnline);
-    window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleVisibilityOrOnline);
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+    window.addEventListener('online', handleVisibilityOrOnline);
+    window.addEventListener('offline', handleVisibilityOrOnline);
     window.addEventListener('pageshow', handlePageShow);
 
     return () => {
       isUnmounted = true;
+      isLeader = false;
       clearTimeout(dirTimer);
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (eventSource) eventSource.close();
+      closeSse();
       if (releaseLock) releaseLock();
       if (syncChannel) {
         try {
@@ -1606,9 +1634,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         } catch {}
       }
       clearInterval(reconcileTimer);
-      window.removeEventListener('focus', handleOnline);
-      document.removeEventListener('visibilitychange', handleOnline);
-      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleVisibilityOrOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
+      window.removeEventListener('online', handleVisibilityOrOnline);
+      window.removeEventListener('offline', handleVisibilityOrOnline);
       window.removeEventListener('pageshow', handlePageShow);
     };
   }, [fetchMailbox, currentUser, loadDeferredDirectory, syncEmailDeltas, syncAuthAndDirectory]);

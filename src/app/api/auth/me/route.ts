@@ -6,7 +6,6 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
-import { callStalwartJmap } from '@/lib/mail-server-client';
 
 /**
  * GET /api/auth/me
@@ -176,66 +175,4 @@ export async function GET(req: NextRequest) {
   }
 
   return res;
-}
-
-async function ensureStalwartAliases(email: string, aliases: string[]) {
-  try {
-    const [localPart, domainPart] = email.toLowerCase().split('@');
-    if (!localPart || !domainPart) return;
-
-    const data = await callStalwartJmap(
-      [
-        ['x:Account/get', { accountId: 'b', ids: null }, 'accList'],
-        ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
-      ],
-      ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap']
-    );
-    const accList = data.methodResponses?.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
-    const domList = data.methodResponses?.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
-
-    const domainObj = domList.find((d: any) => (d.name || '').toLowerCase() === domainPart);
-    const domainId = domainObj?.id;
-    if (!domainId) return;
-
-    const acc = accList.find(
-      (a: any) => (a.emailAddress || '').toLowerCase() === email.toLowerCase()
-    );
-    if (!acc || !acc.id) return;
-
-    const currentAliasesObj = acc.aliases && typeof acc.aliases === 'object' ? acc.aliases : {};
-    const existingNames = new Set(
-      Object.values(currentAliasesObj).map((v: any) => (v?.name || '').toLowerCase())
-    );
-
-    const cleanAliases = aliases
-      .map((a) => a.toLowerCase().trim())
-      .filter((a) => a && a !== email.toLowerCase());
-
-    const isMissing = cleanAliases.some((a) => !existingNames.has(a.split('@')[0]));
-    if (isMissing) {
-      const aliasesMap: Record<string, unknown> = {};
-      let idx = 0;
-      for (const a of cleanAliases) {
-        const [aLocal, aDomain] = a.split('@');
-        const aDom = domList.find((d: any) => (d.name || '').toLowerCase() === aDomain) || domainObj;
-        if (aLocal && aDom?.id) {
-          aliasesMap[String(idx++)] = {
-            name: aLocal,
-            domainId: aDom.id,
-            enable: true,
-            description: `${aLocal} alias`,
-          };
-        }
-      }
-
-      await callStalwartJmap(
-        [
-          ['x:Account/set', { accountId: 'b', update: { [acc.id]: { aliases: aliasesMap } } }, 'updAliases'],
-        ],
-        ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap']
-      );
-    }
-  } catch (err) {
-    console.warn('[/api/auth/me ensureStalwartAliases] Error:', err);
-  }
 }

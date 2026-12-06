@@ -235,6 +235,7 @@ export function GmailSettingsModal({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [isPasswordConfirmOpen, setIsPasswordConfirmOpen] = useState(false);
 
   // Blocked Senders State
   const [blockedSenders, setBlockedSenders] = useState<string[]>([]);
@@ -725,6 +726,11 @@ export function GmailSettingsModal({
       return;
     }
 
+    setIsPasswordConfirmOpen(true);
+  };
+
+  const confirmUpdatePassword = async () => {
+    setIsPasswordConfirmOpen(false);
     setIsUpdatingPassword(true);
     try {
       const res = await security.request('/api/auth/password', {
@@ -951,7 +957,7 @@ export function GmailSettingsModal({
                     Maximum conversations per page
                   </Label>
                   <p id="mail-page-size-help" className="text-xs text-zinc-500 max-w-md leading-relaxed">
-                    Sets the list limit per page. Counts individual messages when Conversation view is off.
+                    Sets the list limit per page.
                   </p>
                 </div>
                 <div className="relative inline-flex items-center shrink-0">
@@ -1429,7 +1435,7 @@ export function GmailSettingsModal({
               </div>
 
               {/* Saved Snippets List */}
-              <div className="space-y-2">
+              <div className="space-y-2.5 pt-5">
                 <div className="font-semibold text-slate-900 text-xs">
                   Your Saved Snippets ({snippets.length})
                 </div>
@@ -1680,7 +1686,7 @@ export function GmailSettingsModal({
           {activeTab === 'imap-pop' && (() => {
             const orgLocked = orgImapPopPolicy?.externalClientsEnabled === false || orgImapPopPolicy?.allowUserOverride === false;
             return (
-              <div className="space-y-6 divide-y divide-zinc-200/80 max-w-none">
+              <div className="space-y-7 divide-y divide-zinc-200/80 max-w-none">
                 {orgImapPopPolicy?.externalClientsEnabled === false && (
                   <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700">
                     <span className="font-semibold text-zinc-950">Disabled by organization:</span>{' '}
@@ -1698,21 +1704,21 @@ export function GmailSettingsModal({
                 {/* Incoming & Outgoing Server Info */}
                 <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3 text-xs">
                   <div>
-                    <dt className="text-zinc-500">IMAP (SSL/TLS)</dt>
-                    <dd className="font-mono font-medium text-zinc-950">mx.revlet.me : 993</dd>
+                    <dt className="text-zinc-500">Incoming Mail · IMAP (SSL/TLS)</dt>
+                    <dd className="font-medium tabular-nums text-zinc-950">mx.revlet.me : 993</dd>
                   </div>
                   <div>
-                    <dt className="text-zinc-500">POP3 (SSL/TLS)</dt>
-                    <dd className="font-mono font-medium text-zinc-950">mx.revlet.me : 995</dd>
+                    <dt className="text-zinc-500">Incoming Mail · POP3 (SSL/TLS)</dt>
+                    <dd className="font-medium tabular-nums text-zinc-950">mx.revlet.me : 995</dd>
                   </div>
                   <div>
-                    <dt className="text-zinc-500">SMTP (SSL/TLS)</dt>
-                    <dd className="font-mono font-medium text-zinc-950">mx.revlet.me : 465</dd>
+                    <dt className="text-zinc-500">Outgoing Mail · SMTP (SSL/TLS)</dt>
+                    <dd className="font-medium tabular-nums text-zinc-950">mx.revlet.me : 465</dd>
                   </div>
                 </dl>
 
                 {/* POP download */}
-                <div className="space-y-3 pt-5 first:pt-0">
+                <div className="space-y-4 pt-6 first:pt-0">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-medium text-zinc-950">POP3 access &amp; retention</h3>
@@ -1731,10 +1737,10 @@ export function GmailSettingsModal({
                     </a>
                   </div>
 
-                  <div className="space-y-3 pl-0.5">
-                    <div className="space-y-2">
+                  <div className="space-y-4 pl-0.5">
+                    <div className="space-y-2.5">
                       <div className="text-xs font-medium text-zinc-700">1. Status:</div>
-                      <div className="space-y-2 pl-2">
+                      <div className="space-y-2.5 pl-2">
                         <label className={cn('flex items-center gap-2.5 text-xs', orgLocked ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
                           <input
                             type="radio"
@@ -1810,7 +1816,7 @@ export function GmailSettingsModal({
                 </div>
 
                 {/* IMAP access */}
-                <div className="space-y-3 pt-5">
+                <div className="space-y-4 pt-6">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-medium text-zinc-950">Two-way IMAP synchronization</h3>
@@ -1829,8 +1835,8 @@ export function GmailSettingsModal({
                     </a>
                   </div>
 
-                  <div className="space-y-4 pl-0.5">
-                    <div className="space-y-2">
+                  <div className="space-y-5 pl-0.5">
+                    <div className="space-y-2.5">
                       <div className="text-xs font-medium text-zinc-700">Status:</div>
                       <div className="flex flex-wrap gap-5 pl-2">
                         <label className={cn('flex items-center gap-2 text-xs', orgLocked ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
@@ -1858,9 +1864,9 @@ export function GmailSettingsModal({
                       </div>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <div className="text-xs font-medium text-zinc-700">When I mark a message in IMAP as deleted:</div>
-                      <div className="space-y-2 pl-2">
+                      <div className="space-y-2.5 pl-2">
                         <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
                           <input
                             type="radio"
@@ -1886,11 +1892,11 @@ export function GmailSettingsModal({
                       </div>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <div className="text-xs font-medium text-zinc-700">
                         When a message is marked as deleted and expunged from the last visible IMAP folder:
                       </div>
-                      <div className="space-y-2 pl-2">
+                      <div className="space-y-2.5 pl-2">
                         <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
                           <input
                             type="radio"
@@ -2637,6 +2643,35 @@ export function GmailSettingsModal({
           </div>
         </div>
         {security.dialog}
+        <Dialog open={isPasswordConfirmOpen} onOpenChange={setIsPasswordConfirmOpen}>
+          <DialogContent className="max-w-sm bg-white border border-zinc-200">
+            <DialogTitle className="font-headline text-base font-semibold text-zinc-950">
+              Change mailbox password?
+            </DialogTitle>
+            <p className="text-xs leading-relaxed text-zinc-600">
+              Are you sure you want to update your mailbox password? You will need to use the new password the next time you sign in.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => setIsPasswordConfirmOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 bg-zinc-950 hover:bg-zinc-800 text-white text-xs"
+                onClick={() => void confirmUpdatePassword()}
+              >
+                Update password
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
         <StepUpMfaModal
           isOpen={isStepUpOpen}
           onClose={() => setIsStepUpOpen(false)}

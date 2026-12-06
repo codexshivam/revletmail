@@ -279,11 +279,23 @@ export async function resolveStalwartAccountIdForSession(session: {
     if (authoritativeId) {
       const result = await callStalwartJmap([
         ['x:Account/get', { accountId: 'b', ids: [authoritativeId] }, 'boundAccount'],
-        ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
       ]);
       const resps = result.methodResponses || [];
       const accList: any[] = resps.find(([name, , tag]: any) => name === 'x:Account/get' && tag === 'boundAccount')?.[1]?.list || [];
-      const domList: any[] = resps.find(([name, , tag]: any) => name === 'x:Domain/get' && tag === 'domList')?.[1]?.list || [];
+      const directMatch = accList.find(
+        (acc: any) =>
+          String(acc?.id) === String(authoritativeId) &&
+          (acc?.emailAddress || '').toLowerCase().trim() === cleanEmail
+      );
+      if (directMatch) {
+        if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
+        return authoritativeId;
+      }
+
+      const domResult = await callStalwartJmap([
+        ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
+      ]);
+      const domList: any[] = (domResult.methodResponses || []).find(([name, , tag]: any) => name === 'x:Domain/get' && tag === 'domList')?.[1]?.list || [];
       const matched = matchStalwartAccountByEmail(accList, domList, cleanEmail);
       if (!matched || String(matched.id) !== String(authoritativeId)) {
         throw new StalwartResolutionError('The mailbox account binding could not be verified.', 503, true);

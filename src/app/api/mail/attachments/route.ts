@@ -314,7 +314,7 @@ export async function GET(req: NextRequest) {
         'Content-Security-Policy': allowInline && preview.type === 'application/pdf'
           ? "default-src 'none'; frame-ancestors 'self'"
           : "default-src 'none'; sandbox",
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': blobId ? 'private, max-age=86400, immutable' : 'private, no-store',
       },
     });
   } catch (err: any) {

@@ -28,7 +28,12 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { localMailDay } from '@/lib/mail-day';
-import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
+import {
+  AttachmentPreviewDialog,
+  PermanentDeleteDialog,
+  SignOutConfirmDialog,
+} from './webmail-dialogs';
+import { MailSidebar } from './mail-sidebar';
 import { StalwartAdminService } from '@/services/mail-directory-service';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import {
@@ -97,6 +102,14 @@ import { sanitizeUserError } from '@/lib/sanitize-error';
 import { normalizeMailPageSize } from '@/lib/mail-pagination';
 import { SandboxedEmailBody } from './sandboxed-email-body';
 import { DeliveryStatus } from './delivery-status';
+import {
+  formatChatListDate,
+  formatFullDate,
+  embedExportImages,
+  buildExportHtmlDocument,
+  triggerBlobDownload,
+  sanitizeExportFilename,
+} from '@/lib/email-export';
 
 const FloatingComposeModal = dynamic(
   () => import('./floating-compose-modal').then((m) => m.FloatingComposeModal),
@@ -214,6 +227,7 @@ export function JmapWebmailClient({
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security' | 'data-privacy' | undefined>(undefined);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isSignOutConfirmOpen, setIsSignOutConfirmOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -251,26 +265,35 @@ export function JmapWebmailClient({
     }
   }, [currentUser]);
 
+  const hasScheduledItems = scheduledItems.length > 0;
   useEffect(() => {
     if (!currentUser || currentUser.mfaPending) {
       setScheduledItems([]);
       return;
     }
     const controller = new AbortController();
-    const sync = () => {
-      if (!document.hidden) void loadScheduledItems(controller.signal);
+    let lastSync = 0;
+    const sync = (force = false) => {
+      if (document.hidden || !navigator.onLine) return;
+      const now = Date.now();
+      if (!force && now - lastSync < 60_000) return;
+      lastSync = now;
+      void loadScheduledItems(controller.signal);
     };
-    sync();
-    const timer = window.setInterval(sync, 30_000);
-    window.addEventListener('revlet-scheduled-changed', sync);
-    document.addEventListener('visibilitychange', sync);
+    sync(true);
+    const shouldPoll = activeFolder === 'sent' || hasScheduledItems;
+    const timer = shouldPoll ? window.setInterval(() => sync(true), 60_000) : undefined;
+    const onScheduledChanged = () => sync(true);
+    const onVisibility = () => sync(false);
+    window.addEventListener('revlet-scheduled-changed', onScheduledChanged);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
-      window.removeEventListener('revlet-scheduled-changed', sync);
-      document.removeEventListener('visibilitychange', sync);
+      if (timer) window.clearInterval(timer);
+      window.removeEventListener('revlet-scheduled-changed', onScheduledChanged);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [currentUser, loadScheduledItems]);
+  }, [currentUser, loadScheduledItems, activeFolder, hasScheduledItems]);
 
   useEffect(() => {
     if (activeFolder !== 'sent') {
@@ -800,8 +823,10 @@ export function JmapWebmailClient({
     );
   };
 
+  const hasActiveSearch = Boolean(searchQuery.trim());
   const searchableTextById = useMemo(() => {
     const map = new Map<string, string>();
+    if (!hasActiveSearch) return map;
     for (const email of activeMailboxEmails) {
       const strippedHtml = email.bodyHtml
         ? email.bodyHtml
@@ -834,7 +859,7 @@ export function JmapWebmailClient({
       map.set(email.id, fullText);
     }
     return map;
-  }, [activeMailboxEmails]);
+  }, [activeMailboxEmails, hasActiveSearch]);
 
   const normalizeAddress = (raw: string) => {
     const trimmed = (raw || '').trim();
@@ -1416,11 +1441,8 @@ export function JmapWebmailClient({
       void serverSearchEmails(searchTerm, false, sharedAddress, deliveryAddress, true);
     };
     window.addEventListener('revlet:mail-reconciled', refresh);
-    // Indexing can finish without another JMAP message-state change.
-    const timer = searchTerm ? setInterval(refresh, 20_000) : undefined;
     return () => {
       window.removeEventListener('revlet:mail-reconciled', refresh);
-      clearInterval(timer);
     };
   }, [searchKey, searchTerm, sharedAddress, deliveryAddress, isScheduledFolder, currentPage, requestedPage, serverSearchEmails]);
   const pageRequestRef = React.useRef(0);
@@ -2172,50 +2194,6 @@ export function JmapWebmailClient({
       ? 'Trash'
       : activeFolder;
 
-  const formatChatListDate = (dateInput: string | Date | number): string => {
-    if (!dateInput) return '';
-    const date = new Date(dateInput);
-    if (isNaN(date.getTime())) return '';
-
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const itemDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const diffDays = Math.round((today.getTime() - itemDate.getTime()) / (1000 * 60 * 60 * 24));
-
-    if (diffDays === 0) {
-      return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
-    }
-    if (diffDays === 1) {
-      return 'Yesterday';
-    }
-    if (diffDays > 1 && diffDays < 7) {
-      return date.toLocaleDateString([], { weekday: 'short' });
-    }
-    if (date.getFullYear() === now.getFullYear()) {
-      return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    }
-    return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
-  };
-
-  const formatFullDate = (dateInput: string | Date | number): string => {
-    if (!dateInput) return '';
-    const date = new Date(dateInput);
-    if (isNaN(date.getTime())) return '';
-
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const month = months[date.getMonth()];
-    const day = date.getDate();
-    const year = date.getFullYear();
-
-    let hours = date.getHours();
-    const minutes = date.getMinutes().toString().padStart(2, '0');
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12;
-    hours = hours ? hours : 12;
-
-    return `${month} ${day}, ${year} ${hours}:${minutes} ${ampm}`;
-  };
-
   const handleBatch = async (
     action: 'archive' | 'delete' | 'read' | 'unread' | 'star' | 'unstar' | 'spam' | 'inbox' | 'not_spam' | 'destroy',
   ) => {
@@ -2254,289 +2232,9 @@ export function JmapWebmailClient({
 
   };
 
-  const escapeHtml = (text: string): string => {
-    return text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  };
-
-  const formatRecipientList = (list?: { name?: string; email: string }[], fallback?: string) => {
-    if (!list || list.length === 0) return fallback || '';
-    return list
-      .map((a) =>
-        a.name && a.name.toLowerCase() !== a.email.toLowerCase()
-          ? `${a.name} <${a.email}>`
-          : a.email
-      )
-      .join(', ');
-  };
-
-  const prepareEmailHtmlForExport = (
-    rawHtml: string,
-    scopeId: string
-  ): { styles: string; bodyHtml: string } => {
-    const sanitizedBody = sanitizeEmailHtml(rawHtml, { sandboxedDocument: true, blockRemoteImages: true });
-    return {
-      styles: '',
-      bodyHtml: `<div id="${scopeId}"><div class="email-root">${sanitizedBody}</div></div>`,
-    };
-  };
-
-  const embedExportImages = async (messages: JmapEmail[]) => {
-    let budget = 5 * 1024 * 1024;
-    const prepared: JmapEmail[] = [];
-    const normalizeCid = (cid: string) => {
-      try { cid = decodeURIComponent(cid); } catch {}
-      return cid.replace(/^<|>$/g, '').trim().toLowerCase();
-    };
-    for (const message of messages) {
-      const template = document.createElement('template');
-      template.innerHTML = message.bodyHtml || '';
-      const images = Array.from(template.content.querySelectorAll('img[src^="cid:" i]')).slice(0, 24);
-      for (const image of images) {
-        const cid = normalizeCid((image.getAttribute('src') || '').slice(4));
-        const attachment = message.attachments?.find(item => item.cid && normalizeCid(item.cid) === cid);
-        if (!attachment || budget <= 0) continue;
-        const query = new URLSearchParams({ messageId: message.id, blobId: attachment.blobId, name: attachment.name, type: attachment.type, inline: '1' });
-        try {
-          const response = await fetch(`/api/mail/attachments?${query}`, { signal: AbortSignal.timeout(5000) });
-          const type = response.headers.get('content-type') || '';
-          if (!response.ok || !/^image\/(png|jpeg|gif|webp)$/.test(type) || !response.body) continue;
-          const reader = response.body.getReader();
-          const chunks: Uint8Array<ArrayBuffer>[] = [];
-          try {
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              budget -= value.byteLength;
-              if (budget < 0) break;
-              chunks.push(Uint8Array.from(value));
-            }
-          } finally { await reader.cancel().catch(() => {}); }
-          if (budget < 0) continue;
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const file = new FileReader();
-            file.onload = () => resolve(String(file.result));
-            file.onerror = reject;
-            file.readAsDataURL(new Blob(chunks, { type }));
-          });
-          image.setAttribute('src', dataUrl);
-        } catch {
-          // Export the remaining message when an inline attachment is unavailable.
-        }
-      }
-      prepared.push({ ...message, bodyHtml: template.innerHTML });
-    }
-    return prepared;
-  };
-
-  const buildExportHtmlDocument = (messages: JmapEmail[], title: string) => {
-    const collectedStyles: string[] = [];
-    const blocks = messages
-      .map((msg, idx) => {
-        const toText = formatRecipientList(msg.to, msg.deliveredTo);
-        const ccText = formatRecipientList(msg.cc);
-        let bodyMarkup: string;
-        if (msg.bodyHtml && msg.bodyHtml.trim()) {
-          const prepared = prepareEmailHtmlForExport(
-            msg.bodyHtml,
-            `revlet-export-msg-${idx}`
-          );
-          if (prepared.styles) {
-            collectedStyles.push(prepared.styles);
-          }
-          bodyMarkup = prepared.bodyHtml;
-        } else {
-          bodyMarkup = `<pre style="white-space: pre-wrap; font-family: inherit; margin: 0;">${escapeHtml(
-            msg.bodyText || msg.snippet || ''
-          )}</pre>`;
-        }
-        const attMarkup =
-          msg.attachments && msg.attachments.length > 0
-            ? `<div class="attachments"><strong>Attachments (${msg.attachments.length}):</strong> ${msg.attachments
-                .map((att) => `${escapeHtml(att.name)} (${Math.max(1, Math.round(att.size / 1024))} KB)`)
-                .join(', ')}</div>`
-            : '';
-
-        return `
-        <article class="message ${idx > 0 ? 'message-reply' : ''}">
-          <div class="meta">
-            <div class="meta-row"><span class="meta-label">From:</span> ${escapeHtml(
-              msg.from.name ? `${msg.from.name} <${msg.from.email}>` : msg.from.email
-            )}</div>
-            <div class="meta-row"><span class="meta-label">To:</span> ${escapeHtml(toText)}</div>
-            ${
-              ccText
-                ? `<div class="meta-row"><span class="meta-label">Cc:</span> ${escapeHtml(ccText)}</div>`
-                : ''
-            }
-            <div class="meta-row"><span class="meta-label">Date:</span> ${escapeHtml(
-              new Date(msg.receivedAt).toLocaleString()
-            )}</div>
-          </div>
-          <div class="body-content">${bodyMarkup}</div>
-          ${attMarkup}
-        </article>`;
-      })
-      .join('\n');
-
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'none'">
-  <meta charset="utf-8">
-  <title>${escapeHtml(title)}</title>
-  <style>
-    @media print {
-      body { margin: 0; padding: 10mm; font-size: 11pt; }
-      @page { margin: 12mm; }
-      .meta, .attachments { break-inside: avoid; }
-    }
-    * {
-      box-sizing: border-box;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    body {
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      max-width: 820px;
-      margin: 28px auto;
-      padding: 0 24px 40px 24px;
-      line-height: 1.6;
-      color: #0f172a;
-      background: #ffffff;
-    }
-    .doc-header {
-      border-bottom: 2px solid #e2e8f0;
-      padding-bottom: 14px;
-      margin-bottom: 20px;
-    }
-    .subject {
-      font-size: 20px;
-      font-weight: 700;
-      margin: 0 0 4px 0;
-      color: #020617;
-    }
-    .thread-count {
-      font-size: 12px;
-      color: #64748b;
-    }
-    .message {
-      padding: 16px 0;
-    }
-    .message-reply {
-      border-top: 1px solid #e2e8f0;
-      margin-top: 8px;
-    }
-    .meta {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      padding: 10px 14px;
-      margin-bottom: 14px;
-    }
-    .meta-row {
-      font-size: 12px;
-      color: #475569;
-      margin-bottom: 3px;
-      word-break: break-word;
-    }
-    .meta-row:last-child { margin-bottom: 0; }
-    .meta-label {
-      font-weight: 600;
-      color: #0f172a;
-      display: inline-block;
-      min-width: 48px;
-    }
-    .body-content {
-      font-size: 14px;
-      color: #0f172a;
-      word-break: break-word;
-      overflow-wrap: anywhere;
-    }
-    .body-content .email-root {
-      overflow-x: hidden;
-    }
-    .body-content img {
-      max-width: 100% !important;
-      height: auto !important;
-    }
-    .body-content table {
-      max-width: 100% !important;
-    }
-    .body-content a {
-      color: #2563eb;
-      text-decoration: underline;
-    }
-    .body-content .email-header a,
-    .body-content .email-header a:link,
-    .body-content .email-header a:visited {
-      color: #ffffff !important;
-      text-decoration: none !important;
-    }
-    .body-content ul, .body-content ol {
-      padding-left: 24px;
-    }
-    .body-content pre, .body-content code {
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .body-content blockquote {
-      margin: 8px 0 0 0;
-      padding-left: 12px;
-      border-left: 2px solid #cbd5e1;
-      color: #475569;
-    }
-    .attachments {
-      margin-top: 12px;
-      padding: 8px 12px;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 6px;
-      font-size: 12px;
-      color: #334155;
-    }
-  </style>
-  ${collectedStyles.length ? `<style>${collectedStyles.join('\n')}</style>` : ''}
-</head>
-<body>
-  <div class="doc-header">
-    <h1 class="subject">${escapeHtml(title)}</h1>
-    <div class="thread-count">RevletMail &middot; ${messages.length} ${
-      messages.length === 1 ? 'message' : 'messages'
-    }</div>
-  </div>
-  ${blocks}
-</body>
-</html>`;
-  };
-
-  const triggerBlobDownload = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-  };
-
-  const sanitizeFilename = (subject?: string) =>
-    (subject || 'message')
-      .replace(/[^a-zA-Z0-9_\-\s]/g, '')
-      .trim()
-      .replace(/\s+/g, '_')
-      .slice(0, 80) || 'message';
-
   const downloadMessageAsHtml = async (email: JmapEmail) => {
     try {
-      const safeSubject = sanitizeFilename(email.subject);
+      const safeSubject = sanitizeExportFilename(email.subject);
       const threadMessages =
         activeThreadEmails.length > 0 && activeThreadEmails.some((m) => m.id === email.id)
           ? activeThreadEmails
@@ -2554,7 +2252,7 @@ export function JmapWebmailClient({
   };
 
   const downloadMessageAsEml = async (email: JmapEmail) => {
-    const safeSubject = sanitizeFilename(email.subject);
+    const safeSubject = sanitizeExportFilename(email.subject);
     try {
       const original = email.blobId ? email : (await loadFullThread('', email.id, { byMessageId: true })).find((item) => item.id === email.id);
       if (!original?.blobId) throw new Error('Email body could not be loaded');
@@ -2686,359 +2384,55 @@ export function JmapWebmailClient({
   const userPrimaryEmail =
     currentUser?.email || activeMailbox?.primary_email || '';
 
-  const renderSidebarNav = (isMobileDrawer: boolean = false) => {
-    const itemHeight = isMobileDrawer ? 'min-h-11' : 'h-[34px]';
-    const folderItem = 'relative flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 text-xs transition-all duration-150 active:scale-[0.98] group';
-    const folderActive = 'bg-white text-zinc-950 font-semibold border border-zinc-200 shadow-xs';
-    const folderIdle = 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 font-medium border border-transparent';
-    return (
-      <div className="flex h-full flex-col bg-zinc-50 text-zinc-950 select-none">
-        {/* Brand Lockup — Sovereign Obsidian & Architectural Slate */}
-        <div className="flex shrink-0 items-center justify-between px-5 pt-5 pb-4">
-          <div className="inline-flex items-center gap-2.5">
-            <img src="/brand/revletmail-mark.svg" alt="" className="w-6 h-6 shrink-0" />
-            <span className="font-bold text-[18px] tracking-tight text-zinc-950 font-headline">
-              Revlet<span className="font-medium text-zinc-600">Mail</span>
-            </span>
-          </div>
-          {isMobileDrawer && (
-            <button
-              type="button"
-              onClick={() => setIsMobileDrawerOpen(false)}
-              className="grid size-10 place-items-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-700"
-              aria-label="Close folders"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-
-        {/* Compose Action */}
-        <div className="shrink-0 px-3 pb-3">
-          <button
-            type="button"
-            onClick={() => {
-              openComposeNew(selectedAliasFilter || undefined);
-              if (isMobileDrawer) setIsMobileDrawerOpen(false);
-            }}
-            className={cn("flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-3 text-xs font-semibold text-white shadow-xs transition-all duration-150 hover:bg-zinc-800 active:scale-[0.98]", isMobileDrawer ? "min-h-11" : "h-9")}
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Compose</span>
-          </button>
-        </div>
-
-        {/* Scrollable Folders & Navigation */}
-        <nav aria-label="Mail folders" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-3 pb-3 custom-scrollbar">
-          {(
-            [
-              { id: 'inbox', label: 'Inbox', icon: Inbox, count: folderCounts.inboxUnread },
-              { id: 'starred', label: 'Starred', icon: Star, count: 0 },
-              { id: 'snoozed', label: 'Snoozed', icon: Clock, count: folderCounts.snoozedCount },
-              { id: 'sent', label: 'Sent', icon: Send, count: 0 },
-              { id: 'drafts', label: 'Drafts', icon: SquarePen, count: folderCounts.draftsCount },
-              { id: 'archive', label: 'Archive', icon: Archive, count: 0 },
-              { id: 'spam', label: 'Spam', icon: AlertOctagon, count: folderCounts.spamCount },
-              { id: 'trash', label: 'Trash', icon: Trash2, count: folderCounts.trashCount },
-            ] as const
-          ).map((folder) => {
-            const isActive = activeFolder === folder.id && !selectedAliasFilter;
-            const canDrop = folder.id !== 'drafts' && folder.id !== 'snoozed';
-            const showBadge = folder.id !== 'sent' && folder.count > 0;
-
-            return (
-              <button
-                key={folder.id}
-                type="button"
-                onDragOver={(e) => {
-                  if (!canDrop) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                  if (dragOverFolder !== folder.id) setDragOverFolder(folder.id);
-                }}
-                onDragLeave={() => {
-                  if (dragOverFolder === folder.id) setDragOverFolder(null);
-                }}
-                onDrop={async (e) => {
-                  if (!canDrop) return;
-                  e.preventDefault();
-                  setDragOverFolder(null);
-                  const droppedId = e.dataTransfer.getData('text/plain');
-                  const message = activeMailboxEmails.find((item) => item.id === droppedId);
-                  if (!message || isReadOnlySharedView) return;
-                  if (folder.id === 'starred') {
-                    if (!message.isFlagged) await toggleEmailStar(message.id, true);
-                  } else if (message.folder !== folder.id) {
-                    await moveMessageWithFeedback(message, folder.id);
-                  }
-                }}
-                onClick={() => {
-                  setSelectedAliasFilter(null);
-                  setSelectedEmailId(null);
-                  setSelectedScheduledId(null);
-                  setSearchQuery('');
-                  setActiveFolder(folder.id);
-                  router.push(`/mail/${folder.id}`);
-                  if (isMobileDrawer) setIsMobileDrawerOpen(false);
-                }}
-                data-mail-icon-motion
-                aria-label={folder.label}
-                aria-describedby={folder.id === 'inbox' && showBadge ? `inbox-count-${isMobileDrawer ? 'drawer' : 'sidebar'}` : undefined}
-                aria-current={isActive ? 'page' : undefined}
-                className={cn(
-                  folderItem, itemHeight,
-                  dragOverFolder === folder.id ? 'bg-zinc-200 text-zinc-950' : isActive ? folderActive : folderIdle,
-                )}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <folder.icon className={cn("w-4 h-4 shrink-0 transition-all duration-150 group-hover:scale-110", isActive ? "text-zinc-950 stroke-[2]" : "text-zinc-500 group-hover:text-zinc-800")} aria-hidden="true" />
-                  <span className="truncate">{folder.label}</span>
-                </div>
-
-                {showBadge && (
-                  <span className={cn( "min-w-5 rounded-md px-1.5 py-0.5 text-center text-[11px] font-semibold tabular-nums",
-                    isActive ? "bg-zinc-100 text-zinc-950 border border-zinc-200" : "bg-white text-zinc-700 border border-zinc-200"
-                  )}
-                    key={folder.count}>
-                    {folder.count}{folder.id === 'inbox' && <span className="sr-only"> unread</span>}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          {/* Aliases Section with Expand / Collapse */}
-          {activeMailboxAliases.length > 0 && (
-            <div className="mt-4 space-y-0.5 border-t border-zinc-200 pt-3">
-              <div className="flex items-center justify-between px-1 text-[11px] font-semibold  text-zinc-500">
-                <button
-                  type="button"
-                  onClick={() => setIsAliasesExpanded(!isAliasesExpanded)}
-                  className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
-                  aria-expanded={isAliasesExpanded}
-                >
-                  <ChevronRight
-                    className={cn( "w-3.5 h-3.5 transition-transform duration-150",
-                      isAliasesExpanded && "rotate-90"
-                    )}
-                  />
-                  <span>Other addresses</span>
-                </button>
-              </div>
-              {isAliasesExpanded &&
-                activeMailboxAliases.map((alias) => {
-                  const cleanAliasEmail = normalizeAddress(alias.alias_email);
-                  const isSelected = selectedAliasFilter?.toLowerCase() === cleanAliasEmail;
-                  const unreadCount = activeMailboxEmails.filter(
-                    (e) =>
-                      e.isUnread &&
-                      ((e.deliveredTo || '').trim().toLowerCase() === cleanAliasEmail ||
-                        e.to?.some((t) => (t.email || '').trim().toLowerCase() === cleanAliasEmail) ||
-                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanAliasEmail)) &&
-                      e.folder !== 'trash' &&
-                      e.folder !== 'spam' &&
-                      e.folder !== 'drafts' &&
-                      e.folder !== 'sent'
-                  ).length;
-
-                  return (
-                    <button
-                      key={alias.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveFolder('inbox');
-                        router.push('/mail/inbox');
-                        setSearchQuery('');
-                        setSelectedAliasFilter(isSelected ? null : cleanAliasEmail);
-                        setSelectedEmailId(null);
-                        if (isMobileDrawer) setIsMobileDrawerOpen(false);
-                      }}
-                      className={cn(folderItem, itemHeight, "text-xs", isSelected ? folderActive : folderIdle)}
-                      aria-pressed={isSelected}
-                    >
-                      <div className="flex items-center gap-2.5 truncate">
-                        <AtSign
-                          className={cn( "w-4 h-4 shrink-0 transition-colors",
-                            isSelected ? "text-zinc-950" : "text-zinc-500"
-                          )}
-                        />
-                        <span className="min-w-0 truncate text-xs" title={cleanAliasEmail}>
-                          {cleanAliasEmail}
-                        </span>
-                      </div>
-                      {unreadCount > 0 && (
-                        <span className="text-xs tabular-nums text-zinc-600">
-                          {unreadCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-            </div>
-          )}
-
-          {/* Groups Section with Expand / Collapse */}
-          {activeMailboxGroups.length > 0 && (
-            <div className="mt-4 space-y-0.5 border-t border-zinc-200 pt-3">
-              <div className="flex items-center justify-between px-1 text-[11px] font-semibold  text-zinc-500">
-                <button
-                  type="button"
-                  onClick={() => setIsGroupsExpanded(!isGroupsExpanded)}
-                  className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
-                  aria-expanded={isGroupsExpanded}
-                >
-                  <ChevronRight
-                    className={cn( "w-3.5 h-3.5 transition-transform duration-150",
-                      isGroupsExpanded && "rotate-90"
-                    )}
-                  />
-                  <span>Groups</span>
-                </button>
-              </div>
-              {isGroupsExpanded &&
-                activeMailboxGroups.map((grp) => {
-                  const cleanGroupEmail = normalizeAddress(grp.group_email);
-                  const isSelected = selectedAliasFilter?.toLowerCase() === cleanGroupEmail;
-                  const unreadCount = activeMailboxEmails.filter(
-                    (e) =>
-                      e.isUnread &&
-                      ((e.deliveredTo || '').trim().toLowerCase() === cleanGroupEmail ||
-                        e.to?.some((t) => (t.email || '').trim().toLowerCase() === cleanGroupEmail) ||
-                        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanGroupEmail)) &&
-                      e.folder !== 'trash' &&
-                      e.folder !== 'spam' &&
-                      e.folder !== 'drafts' &&
-                      e.folder !== 'sent'
-                  ).length;
-
-                  return (
-                    <button
-                      key={grp.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveFolder('inbox');
-                        router.push('/mail/inbox');
-                        setSearchQuery('');
-                        setSelectedAliasFilter(isSelected ? null : cleanGroupEmail);
-                        setSelectedEmailId(null);
-                        if (isMobileDrawer) setIsMobileDrawerOpen(false);
-                      }}
-                      className={cn(folderItem, itemHeight, "text-xs", isSelected ? folderActive : folderIdle)}
-                      aria-pressed={isSelected}
-                      title={`${grp.name || cleanGroupEmail} (${cleanGroupEmail}) · ${grp.memberCount ?? grp.member_emails.length} member(s)`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Users
-                          className={cn( "w-4 h-4 shrink-0 transition-colors",
-                            isSelected ? "text-zinc-950" : "text-zinc-500"
-                          )}
-                        />
-                        <div className="min-w-0 text-left">
-                          <div className="text-[11px] font-medium truncate leading-tight">
-                            {grp.name || cleanGroupEmail}
-                          </div>
-                          {grp.name && (
-                            <div className="truncate text-xs leading-tight text-zinc-500">
-                              {cleanGroupEmail}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      {unreadCount > 0 && (
-                        <span className="text-xs tabular-nums text-zinc-600 shrink-0">
-                          {unreadCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-            </div>
-          )}
-
-          {/* Shared Mailboxes Section */}
-          {sharedMailboxes.some(mailbox => mailbox.accessLevel !== 'SEND_AS') && (
-            <div className="mt-4 space-y-0.5 border-t border-zinc-200 pt-3">
-              <div className="px-2.5 pb-1 text-[11px] font-semibold  text-zinc-500">
-                Shared mailboxes
-              </div>
-              {sharedMailboxes.filter(mailbox => mailbox.accessLevel !== 'SEND_AS').map((sm) => {
-                const cleanSharedEmail = normalizeAddress(sm.email);
-                const isSelected = selectedAliasFilter?.toLowerCase() === cleanSharedEmail;
-                return (
-                  <button
-                    key={sm.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveFolder('inbox');
-                      router.push('/mail/inbox');
-                      setSearchQuery('');
-                      setSelectedAliasFilter(isSelected ? null : cleanSharedEmail);
-                      setSelectedEmailId(null);
-                      if (isMobileDrawer) setIsMobileDrawerOpen(false);
-                    }}
-                    className={cn(folderItem, itemHeight, "text-xs", isSelected ? folderActive : folderIdle)}
-                      aria-pressed={isSelected}
-                  >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <Inbox
-                        className={cn( "w-4 h-4 shrink-0 transition-colors",
-                          isSelected ? "text-zinc-950" : "text-zinc-500"
-                        )}
-                      />
-                      <span className="min-w-0 truncate text-xs" title={sm.displayName}>
-                        {cleanSharedEmail}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-[11px] text-zinc-500">
-                      {sm.accessLevel === 'READ_ONLY' ? 'Read only' : ''}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </nav>
-
-        {/* Bottom Pinned Items */}
-        <div className="mt-auto shrink-0 space-y-1 border-t border-zinc-200 bg-zinc-50 p-3">
-          {isMobileDrawer && (
-            <button type="button" className={cn(folderItem, itemHeight, folderIdle, "justify-start gap-2.5")}
-              disabled={isRefreshing} onClick={() => {
-                setIsMobileDrawerOpen(false);
-                void handleManualRefresh();
-              }}>
-              <RefreshCw className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-zinc-800" aria-hidden="true" />
-              <span>Refresh mail</span>
-            </button>
-          )}
-          {!isMobileDrawer && userSettings?.keyboardShortcuts !== false && (
-            <button
-              type="button"
-              onClick={() => setIsShortcutsHelpOpen(true)}
-              className={cn(folderItem, itemHeight, folderIdle, "justify-start gap-2.5")}
-              title="Keyboard shortcuts cheat sheet"
-            >
-              <Keyboard className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-zinc-800" aria-hidden="true" />
-              <span>Shortcuts</span>
-              <kbd className="ml-auto rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-zinc-600">?</kbd>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsInitialTab(undefined);
-              setIsSettingsModalOpen(true);
-              if (isMobileDrawer) setIsMobileDrawerOpen(false);
-            }}
-            className={cn(folderItem, itemHeight, folderIdle, "justify-start gap-2.5")}
-            title="RevletMail Settings"
-          >
-            <Settings className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-zinc-800" aria-hidden="true" />
-            <span>Settings</span>
-          </button>
-        </div>
-      </div>
-    );
+  const sidebarCommonProps = {
+    activeFolder,
+    selectedAliasFilter,
+    dragOverFolder,
+    setDragOverFolder,
+    folderCounts,
+    activeMailboxAliases,
+    activeMailboxGroups,
+    sharedMailboxes,
+    activeMailboxEmails,
+    isAliasesExpanded,
+    setIsAliasesExpanded,
+    isGroupsExpanded,
+    setIsGroupsExpanded,
+    isReadOnlySharedView,
+    isRefreshing,
+    keyboardShortcutsEnabled: userSettings?.keyboardShortcuts !== false,
+    normalizeAddress,
+    onCloseMobileDrawer: () => setIsMobileDrawerOpen(false),
+    onCompose: (aliasFilter?: string) => openComposeNew(aliasFilter),
+    onSelectFolder: (folder: JmapFolderRole) => {
+      setSelectedAliasFilter(null);
+      setSelectedEmailId(null);
+      setSelectedScheduledId(null);
+      setSearchQuery('');
+      setActiveFolder(folder);
+      router.push(`/mail/${folder}`);
+    },
+    onSelectAliasOrGroup: (address: string) => {
+      const isSelected = selectedAliasFilter?.toLowerCase() === address;
+      setActiveFolder('inbox');
+      router.push('/mail/inbox');
+      setSearchQuery('');
+      setSelectedAliasFilter(isSelected ? null : address);
+      setSelectedEmailId(null);
+    },
+    onDropOnFolder: async (folder: JmapFolderRole, message: JmapEmail) => {
+      if (folder === 'starred') {
+        if (!message.isFlagged) await toggleEmailStar(message.id, true);
+      } else if (message.folder !== folder) {
+        await moveMessageWithFeedback(message, folder);
+      }
+    },
+    onManualRefresh: () => void handleManualRefresh(),
+    onOpenShortcuts: () => setIsShortcutsHelpOpen(true),
+    onOpenSettings: () => {
+      setSettingsInitialTab(undefined);
+      setIsSettingsModalOpen(true);
+    },
   };
 
   const mailTime = useMemo(() => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }), []);
@@ -3072,7 +2466,7 @@ export function JmapWebmailClient({
       {security.dialog}
       {/* Desktop folders */}
       <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50">
-        {renderSidebarNav(false)}
+        <MailSidebar {...sidebarCommonProps} isMobileDrawer={false} />
       </aside>
 
       {/* Mobile & Tablet Navigation Drawer */}
@@ -3081,7 +2475,7 @@ export function JmapWebmailClient({
           <SheetHeader className="sr-only">
             <SheetTitle>Mail folders</SheetTitle>
           </SheetHeader>
-          {renderSidebarNav(true)}
+          <MailSidebar {...sidebarCommonProps} isMobileDrawer={true} />
         </SheetContent>
       </Sheet>
 
@@ -3790,6 +3184,352 @@ export function JmapWebmailClient({
             </div>
           </nav>
           </div>
+          {checkedIds.size === 0 && selectedEmail && (
+            <div className="hidden md:flex flex-1 min-w-0 items-center justify-between gap-2 px-4 lg:px-6">
+              <div className="flex items-center gap-1 flex-wrap">
+                {selectedEmail.folder === 'drafts' ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => resumeDraft(selectedEmail)}
+                      className="h-8 text-xs font-medium border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50 gap-1.5"
+                    >
+                      <FileEdit className="w-3.5 h-3.5" />
+                      <span>Resume Draft</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        discardDraft(selectedEmail.id);
+                        setSelectedEmailId(null);
+                        toast({ title: 'Draft discarded' });
+                      }}
+                      className="h-8 text-xs font-medium border-red-200 bg-white text-red-600 hover:bg-red-50 gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Discard</span>
+                    </Button>
+                  </div>
+                ) : selectedEmail.folder === 'trash' ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleThreadMove('inbox')}
+                      className="h-8 text-xs font-medium border-zinc-200 bg-white text-emerald-700 hover:bg-emerald-50 gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Recover</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleThreadDestroy}
+                      className="h-8 text-xs font-medium border-red-200 bg-white text-red-600 hover:bg-red-50 gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete forever</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    {selectedEmail.folder !== 'spam' &&
+                      (selectedEmail.folder === 'archive' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleThreadMove('inbox')}
+                          className="h-8 px-2 rounded-md text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 inline-flex items-center gap-1.5 transition-colors"
+                          title="Move to inbox"
+                        >
+                          <Inbox className="w-4 h-4" />
+                          <span>Unarchive</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleThreadMove('archive')}
+                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                          title="Archive"
+                          aria-label="Archive"
+                        >
+                          <Archive className="w-4 h-4" />
+                        </button>
+                      ))}
+
+                    {selectedEmail.folder === 'spam' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleThreadMove('inbox')}
+                        className="h-8 px-2 rounded-md bg-emerald-50 text-xs font-medium text-emerald-700 hover:bg-emerald-100 inline-flex items-center gap-1.5 transition-colors"
+                        title="Mark as not spam"
+                      >
+                        <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                        <span>Not spam</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleThreadMove('spam')}
+                        className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                        title="Report spam"
+                        aria-label="Report spam"
+                      >
+                        <AlertOctagon className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleThreadMove('trash')}
+                      className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-red-600 grid place-items-center transition-colors"
+                      title="Delete conversation"
+                      aria-label="Delete conversation"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+
+                    <span className="mx-1 h-4 w-px bg-zinc-200" aria-hidden="true" />
+
+                    <button
+                      type="button"
+                      onClick={handleThreadReadToggle}
+                      className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                      title={isThreadUnread ? 'Mark conversation as read' : 'Mark conversation as unread'}
+                      aria-label={isThreadUnread ? 'Mark conversation as read' : 'Mark conversation as unread'}
+                    >
+                      {isThreadUnread ? <MailOpen className="w-4 h-4" /> : <Mail className="w-4 h-4" />}
+                    </button>
+
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                          title={selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed' ? 'Reschedule snooze' : 'Snooze thread'}
+                          disabled={isReadOnlySharedView}
+                          aria-label="Snooze thread"
+                        >
+                          <Clock className="w-4 h-4" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-56">
+                        {renderSnoozeChoices('thread')}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+
+                    <button
+                      type="button"
+                      onClick={handleThreadStarToggle}
+                      className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                      title={isThreadStarred ? 'Unstar conversation' : 'Star conversation'}
+                      aria-label={isThreadStarred ? 'Unstar conversation' : 'Star conversation'}
+                    >
+                      <Star className={cn('w-4 h-4', isThreadStarred && 'fill-amber-400 text-amber-500')} />
+                    </button>
+
+                    {(selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed') && (
+                      <button
+                        type="button"
+                        disabled={isReadOnlySharedView}
+                        onClick={handleThreadUnsnooze}
+                        className="ml-1 h-8 px-2.5 rounded-md border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
+                        title="Unsnooze and move back to Inbox"
+                      >
+                        <Inbox className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Move to Inbox</span>
+                      </button>
+                    )}
+                  </>
+                )}
+
+                {/* More Options Dropdown */}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                      title="More options"
+                      aria-label="More options"
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-52 bg-white border border-slate-200 shadow-md p-1 rounded-lg">
+                    {selectedEmail.folder === 'drafts' ? (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => resumeDraft(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <FileEdit className="w-3.5 h-3.5 text-zinc-900 transition-colors" />
+                          <span>Resume draft</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => downloadMessageAsHtml(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Download draft (.html)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator className="my-1 border-slate-100" />
+                        <DropdownMenuItem
+                          onClick={() => {
+                            confirmPermanentDelete([selectedEmail.id]);
+                          }}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-red-600 font-medium hover:bg-red-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-red-600 transition-colors" />
+                          <span>Discard draft</span>
+                        </DropdownMenuItem>
+                      </>
+                    ) : selectedEmail.folder === 'trash' ? (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => handleThreadMove('inbox')}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
+                          <span>Recover from trash</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => downloadMessageAsEml(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Download message (.eml)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => downloadMessageAsHtml(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Download message (.html)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => saveMessageAsPdf(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Print / Save as PDF</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setSecurityEmail(selectedEmail);
+                            setIsSecurityModalOpen(true);
+                          }}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
+                          <span>Show security details</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator className="my-1 border-slate-100" />
+                        <DropdownMenuItem
+                          onClick={handleThreadDestroy}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-red-600 font-medium hover:bg-red-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-red-600 transition-colors" />
+                          <span>Delete forever</span>
+                        </DropdownMenuItem>
+                      </>
+                    ) : (
+                      <>
+                        <DropdownMenuItem
+                          onSelect={() => void openSmartForward(selectedEmail, true)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Paperclip className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Forward as attachment</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => downloadMessageAsEml(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Download message (.eml)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => downloadMessageAsHtml(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Download message (.html)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => saveMessageAsPdf(selectedEmail)}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
+                          <span>Print / Save as PDF</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setSecurityEmail(selectedEmail);
+                            setIsSecurityModalOpen(true);
+                          }}
+                          className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
+                          <span>Show security details</span>
+                        </DropdownMenuItem>
+                        {selectedEmail.from?.email && (
+                          <>
+                            <DropdownMenuSeparator className="my-1 border-slate-100" />
+                            {isSenderBlocked(selectedEmail.from.email) ? (
+                              <DropdownMenuItem
+                                onClick={() => void handleUnblockSender(selectedEmail.from.email)}
+                                className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
+                                <span>Unblock the sender</span>
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem
+                                onClick={() => void handleBlockSender(selectedEmail.from.email)}
+                                className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
+                              >
+                                <Ban className="w-3.5 h-3.5 text-rose-600 transition-colors" />
+                                <span>Block the sender</span>
+                              </DropdownMenuItem>
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+
+              {activeThreadEmails.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allExpanded = activeThreadEmails.every((m) =>
+                      expandedThreadIds.has(m.id)
+                    );
+                    if (allExpanded) {
+                      setExpandedThreadIds(new Set());
+                    } else {
+                      setExpandedThreadIds(new Set(activeThreadEmails.map((m) => m.id)));
+                    }
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 transition-colors"
+                >
+                  <ChevronsUpDown className="w-3.5 h-3.5" />
+                  <span>
+                    {activeThreadEmails.every((m) => expandedThreadIds.has(m.id))
+                      ? 'Collapse all'
+                      : 'Expand all'}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Master-Detail Split Pane */}
@@ -3861,7 +3601,7 @@ export function JmapWebmailClient({
                 <div className="flex items-center gap-2 min-w-0">
                   <Clock className="size-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
                   <span>
-                    Messages in {activeFolder === 'spam' ? 'Spam' : 'Trash'} are automatically deleted after 14 days.
+                    Messages in {activeFolder === 'spam' ? 'spam' : 'trash'} are automatically deleted after 14 days.
                   </span>
                 </div>
                 {!isReadOnlySharedView && activeMailboxEmails.some((e) => e.folder === activeFolder) && (
@@ -3914,8 +3654,8 @@ export function JmapWebmailClient({
                     : activeFolder === 'starred' ? 'Star messages to find them here.'
                     : activeFolder === 'snoozed' ? 'Snoozed messages return to Inbox at the time you choose.'
                     : activeFolder === 'archive' ? 'Archived messages appear here.'
-                    : activeFolder === 'spam' ? 'Messages in Spam are automatically deleted after 14 days.'
-                    : activeFolder === 'trash' ? 'Messages in Trash are automatically deleted after 14 days.'
+                    : activeFolder === 'spam' ? 'Messages in spam are automatically deleted after 14 days.'
+                    : activeFolder === 'trash' ? 'Messages in trash are automatically deleted after 14 days.'
                     : ''}
                 </p>
               </div>
@@ -4138,8 +3878,8 @@ export function JmapWebmailClient({
                                   className={cn(
                                     'p-1 -m-1 rounded-full transition-all duration-150 active:scale-90',
                                     isRowStarred
-                                      ? 'text-amber-500 hover:bg-amber-50'
-                                      : 'text-zinc-400 group-hover:text-zinc-500 hover:!text-amber-500 hover:bg-amber-50/70'
+                                      ? 'opacity-100 text-amber-500 hover:bg-amber-50'
+                                      : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-zinc-400 group-hover:text-zinc-500 hover:!text-amber-500 hover:bg-amber-50/70'
                                   )}
                                 >
                                   <Star
@@ -4557,356 +4297,6 @@ export function JmapWebmailClient({
                   )}
                 </div>
 
-                {/* Desktop Reading Pane Action Bar */}
-                <div className="hidden md:flex items-center justify-between gap-2 border-b border-zinc-200/80 pb-3">
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {selectedEmail.folder === 'drafts' ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => resumeDraft(selectedEmail)}
-                          className="h-8 text-xs font-medium border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50 gap-1.5"
-                        >
-                          <FileEdit className="w-3.5 h-3.5" />
-                          <span>Resume Draft</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            discardDraft(selectedEmail.id);
-                            setSelectedEmailId(null);
-                            toast({ title: 'Draft discarded' });
-                          }}
-                          className="h-8 text-xs font-medium border-red-200 bg-white text-red-600 hover:bg-red-50 gap-1.5"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Discard</span>
-                        </Button>
-                      </div>
-                    ) : selectedEmail.folder === 'trash' ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleThreadMove('inbox')}
-                          className="h-8 text-xs font-medium border-zinc-200 bg-white text-emerald-700 hover:bg-emerald-50 gap-1.5"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Recover</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={handleThreadDestroy}
-                          className="h-8 text-xs font-medium border-red-200 bg-white text-red-600 hover:bg-red-50 gap-1.5"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete forever</span>
-                        </Button>
-                      </div>
-                    ) : (
-                      <>
-                        {selectedEmail.folder !== 'spam' &&
-                          (selectedEmail.folder === 'archive' ? (
-                            <button
-                              type="button"
-                              onClick={() => handleThreadMove('inbox')}
-                              className="h-8 px-2 rounded-md text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 inline-flex items-center gap-1.5 transition-colors"
-                              title="Move to inbox"
-                            >
-                              <Inbox className="w-4 h-4" />
-                              <span>Unarchive</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleThreadMove('archive')}
-                              className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
-                              title="Archive"
-                              aria-label="Archive"
-                            >
-                              <Archive className="w-4 h-4" />
-                            </button>
-                          ))}
-
-                        {selectedEmail.folder === 'spam' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleThreadMove('inbox')}
-                            className="h-8 px-2 rounded-md bg-emerald-50 text-xs font-medium text-emerald-700 hover:bg-emerald-100 inline-flex items-center gap-1.5 transition-colors"
-                            title="Mark as not spam"
-                          >
-                            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                            <span>Not spam</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleThreadMove('spam')}
-                            className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
-                            title="Report spam"
-                            aria-label="Report spam"
-                          >
-                            <AlertOctagon className="w-4 h-4" />
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => handleThreadMove('trash')}
-                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-red-600 grid place-items-center transition-colors"
-                          title="Delete conversation"
-                          aria-label="Delete conversation"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-
-                        <span className="mx-1 h-4 w-px bg-zinc-200" aria-hidden="true" />
-
-                        <button
-                          type="button"
-                          onClick={handleThreadReadToggle}
-                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
-                          title={isThreadUnread ? 'Mark conversation as read' : 'Mark conversation as unread'}
-                          aria-label={isThreadUnread ? 'Mark conversation as read' : 'Mark conversation as unread'}
-                        >
-                          {isThreadUnread ? <MailOpen className="w-4 h-4" /> : <Mail className="w-4 h-4" />}
-                        </button>
-
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
-                              title={selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed' ? 'Reschedule snooze' : 'Snooze thread'}
-                              disabled={isReadOnlySharedView}
-                              aria-label="Snooze thread"
-                            >
-                              <Clock className="w-4 h-4" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="start" className="w-56">
-                            {renderSnoozeChoices('thread')}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-
-                        <button
-                          type="button"
-                          onClick={handleThreadStarToggle}
-                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
-                          title={isThreadStarred ? 'Unstar conversation' : 'Star conversation'}
-                          aria-label={isThreadStarred ? 'Unstar conversation' : 'Star conversation'}
-                        >
-                          <Star className={cn('w-4 h-4', isThreadStarred && 'fill-amber-400 text-amber-500')} />
-                        </button>
-
-                        {(selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed') && (
-                          <button
-                            type="button"
-                            disabled={isReadOnlySharedView}
-                            onClick={handleThreadUnsnooze}
-                            className="ml-1 h-8 px-2.5 rounded-md border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
-                            title="Unsnooze and move back to Inbox"
-                          >
-                            <Inbox className="w-3.5 h-3.5 text-amber-700" />
-                            <span>Move to Inbox</span>
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {/* More Options Dropdown */}
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          type="button"
-                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
-                          title="More options"
-                          aria-label="More options"
-                        >
-                          <MoreVertical className="w-4 h-4" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-52 bg-white border border-slate-200 shadow-md p-1 rounded-lg">
-                        {selectedEmail.folder === 'drafts' ? (
-                          <>
-                            <DropdownMenuItem
-                              onClick={() => resumeDraft(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <FileEdit className="w-3.5 h-3.5 text-zinc-900 transition-colors" />
-                              <span>Resume draft</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => downloadMessageAsHtml(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Download draft (.html)</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator className="my-1 border-slate-100" />
-                            <DropdownMenuItem
-                              onClick={() => {
-                                confirmPermanentDelete([selectedEmail.id]);
-                              }}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-red-600 font-medium hover:bg-red-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 text-red-600 transition-colors" />
-                              <span>Discard draft</span>
-                            </DropdownMenuItem>
-                          </>
-                        ) : selectedEmail.folder === 'trash' ? (
-                          <>
-                            <DropdownMenuItem
-                              onClick={() => handleThreadMove('inbox')}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
-                              <span>Recover from trash</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => downloadMessageAsEml(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Download message (.eml)</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => downloadMessageAsHtml(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Download message (.html)</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => saveMessageAsPdf(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Print / Save as PDF</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => {
-                                setSecurityEmail(selectedEmail);
-                                setIsSecurityModalOpen(true);
-                              }}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
-                              <span>Show security details</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator className="my-1 border-slate-100" />
-                            <DropdownMenuItem
-                              onClick={handleThreadDestroy}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-red-600 font-medium hover:bg-red-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 text-red-600 transition-colors" />
-                              <span>Delete forever</span>
-                            </DropdownMenuItem>
-                          </>
-                        ) : (
-                          <>
-                            <DropdownMenuItem
-                              onSelect={() => void openSmartForward(selectedEmail, true)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Paperclip className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Forward as attachment</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => downloadMessageAsEml(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Download message (.eml)</span>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuItem
-                              onClick={() => downloadMessageAsHtml(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Download className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Download message (.html)</span>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuItem
-                              onClick={() => saveMessageAsPdf(selectedEmail)}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <Printer className="w-3.5 h-3.5 text-slate-500 transition-colors" />
-                              <span>Print / Save as PDF</span>
-                            </DropdownMenuItem>
-
-                            <DropdownMenuItem
-                              onClick={() => {
-                                setSecurityEmail(selectedEmail);
-                                setIsSecurityModalOpen(true);
-                              }}
-                              className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
-                              <span>Show security details</span>
-                            </DropdownMenuItem>
-
-                            {selectedEmail.from?.email && (
-                              <>
-                                <DropdownMenuSeparator className="my-1 border-slate-100" />
-                                {isSenderBlocked(selectedEmail.from.email) ? (
-                                  <DropdownMenuItem
-                                    onClick={() => void handleUnblockSender(selectedEmail.from.email)}
-                                    className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
-                                  >
-                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
-                                    <span>Unblock the sender</span>
-                                  </DropdownMenuItem>
-                                ) : (
-                                  <DropdownMenuItem
-                                    onClick={() => void handleBlockSender(selectedEmail.from.email)}
-                                    className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700 font-medium"
-                                  >
-                                    <Ban className="w-3.5 h-3.5 text-rose-600 transition-colors" />
-                                    <span>Block the sender</span>
-                                  </DropdownMenuItem>
-                                )}
-                              </>
-                            )}
-                          </>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-
-                  {activeThreadEmails.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const allExpanded = activeThreadEmails.every((m) =>
-                          expandedThreadIds.has(m.id)
-                        );
-                        if (allExpanded) {
-                          setExpandedThreadIds(new Set());
-                        } else {
-                          setExpandedThreadIds(new Set(activeThreadEmails.map((m) => m.id)));
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 transition-colors"
-                    >
-                      <ChevronsUpDown className="w-3.5 h-3.5" />
-                      <span>
-                        {activeThreadEmails.every((m) => expandedThreadIds.has(m.id))
-                          ? 'Collapse all'
-                          : 'Expand all'}
-                      </span>
-                    </button>
-                  )}
-                </div>
-
                 {/* Thread Subject & Metadata Chips */}
                 <div className="space-y-2.5 pt-1 pb-2">
                   <h1 className="break-words font-headline text-2xl font-semibold leading-tight tracking-tight text-zinc-950">
@@ -4928,7 +4318,7 @@ export function JmapWebmailClient({
                     <div className="flex items-center gap-2.5">
                       <Trash2 className="w-4 h-4 text-slate-500 shrink-0" />
                       <span>
-                        <strong>This conversation is in Trash.</strong> Messages in Trash are automatically deleted after 14 days. You can recover it to your Inbox or delete it forever.
+                        <strong>This conversation is in Trash.</strong> Messages in trash are automatically deleted after 14 days. You can recover it to your Inbox or delete it forever.
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -5008,7 +4398,7 @@ export function JmapWebmailClient({
                     <div className="flex items-center gap-2.5">
                       <AlertOctagon className="w-4 h-4 text-amber-600 shrink-0" />
                       <span>
-                        <strong>Why is this message in spam?</strong> It was marked as spam or matched your spam filter. Messages in Spam are automatically deleted after 14 days.
+                        <strong>Why is this message in spam?</strong> It was marked as spam or matched your spam filter. Messages in spam are automatically deleted after 14 days.
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -5143,7 +4533,7 @@ export function JmapWebmailClient({
                                 </div>
                                 <div className="flex items-center gap-1.5 text-xs text-zinc-600 flex-wrap">
                                   <span className="min-w-0 break-words">
-                                    <span className="mr-1 font-semibold text-zinc-800">To</span>
+                                    <span className="mr-1 font-normal text-zinc-500">to</span>
                                     {toList.length === 0
                                       ? threadMsg.folder === "drafts"
                                         ? "(no recipient)"
@@ -5898,34 +5288,40 @@ export function JmapWebmailClient({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={pendingDeleteIds.length > 0} onOpenChange={(open) => { if (!open && !isDeleting) setPendingDeleteIds([]); }}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-xl">
-          <DialogHeader>
-            <DialogTitle>{pendingDeleteIds.length === 1 ? 'Delete this message?' : `Delete ${pendingDeleteIds.length} messages?`}</DialogTitle>
-            <DialogDescription>Deleted messages can’t be recovered.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2">
-            <button type="button" disabled={isDeleting} onClick={() => setPendingDeleteIds([])} className="min-h-11 rounded-lg border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-100">Cancel</button>
-            <button type="button" disabled={isDeleting} onClick={() => void handleConfirmedDelete()} className="min-h-11 rounded-lg bg-red-700 px-4 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50">{isDeleting ? 'Deleting…' : 'Delete forever'}</button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PermanentDeleteDialog
+        pendingDeleteCount={pendingDeleteIds.length}
+        isDeleting={isDeleting}
+        onCancel={() => setPendingDeleteIds([])}
+        onConfirm={() => void handleConfirmedDelete()}
+      />
 
       {/* Floating Compose Modal */}
       <FloatingComposeModal />
 
       {/* Google Mail-Style Comprehensive Settings Modal */}
-      <GmailSettingsModal
-        isOpen={isSettingsModalOpen}
-        initialTab={settingsInitialTab}
-        onClose={() => {
-          setIsSettingsModalOpen(false);
-          setSettingsInitialTab(undefined);
-        }}
-        onOpenRules={() => setIsRulesModalOpen(true)}
-      />
+      {isSettingsModalOpen && (
+        <GmailSettingsModal
+          isOpen={isSettingsModalOpen}
+          initialTab={settingsInitialTab}
+          onClose={() => {
+            setIsSettingsModalOpen(false);
+            setSettingsInitialTab(undefined);
+          }}
+          onOpenRules={() => setIsRulesModalOpen(true)}
+        />
+      )}
 
       {/* User Database Details Modal */}
+      <SignOutConfirmDialog
+        open={isSignOutConfirmOpen}
+        onOpenChange={setIsSignOutConfirmOpen}
+        onConfirm={() => {
+          setIsSignOutConfirmOpen(false);
+          setIsProfileModalOpen(false);
+          logout();
+        }}
+      />
+
       <Dialog open={isProfileModalOpen} onOpenChange={setIsProfileModalOpen}>
         <DialogContent className="w-[94vw] sm:w-[92vw] max-w-lg h-auto max-h-[85vh] flex flex-col p-0 overflow-hidden bg-white text-zinc-900 border border-slate-200 shadow-2xl rounded-2xl [&>button]:hidden">
           <DialogHeader className="px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-200 bg-slate-50/80 shrink-0 flex flex-row items-center justify-between gap-2.5 space-y-0 text-left">
@@ -5945,10 +5341,7 @@ export function JmapWebmailClient({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  setIsProfileModalOpen(false);
-                  logout();
-                }}
+                onClick={() => setIsSignOutConfirmOpen(true)}
                 className="h-8 px-2.5 sm:px-3 rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 hover:border-red-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-2xs whitespace-nowrap shrink-0"
                 title="Sign Out"
               >
@@ -6177,75 +5570,42 @@ export function JmapWebmailClient({
       />
 
       {/* Shortcuts Help Modal (?) */}
-      <ShortcutsHelpModal
-        isOpen={isShortcutsHelpOpen}
-        onClose={() => setIsShortcutsHelpOpen(false)}
-      />
+      {isShortcutsHelpOpen && (
+        <ShortcutsHelpModal
+          isOpen={isShortcutsHelpOpen}
+          onClose={() => setIsShortcutsHelpOpen(false)}
+        />
+      )}
 
       {/* Visual Sieve Rule Builder Modal */}
-      <SieveRuleBuilderModal
-        isOpen={isRulesModalOpen}
-        onClose={() => {
-          setIsRulesModalOpen(false);
-          setRuleInitialCriteria(undefined);
-        }}
-        initialCriteria={ruleInitialCriteria}
-      />
+      {isRulesModalOpen && (
+        <SieveRuleBuilderModal
+          isOpen={isRulesModalOpen}
+          onClose={() => {
+            setIsRulesModalOpen(false);
+            setRuleInitialCriteria(undefined);
+          }}
+          initialCriteria={ruleInitialCriteria}
+        />
+      )}
 
       {/* Email Security Details Modal */}
-      <SecurityDetailsModal
-        email={activeThreadEmails.find((message) => message.id === securityEmail?.id) ?? securityEmail}
-        isOpen={isSecurityModalOpen}
-        onClose={() => {
-          setIsSecurityModalOpen(false);
-          setSecurityEmail(null);
-        }}
-      />
+      {isSecurityModalOpen && (
+        <SecurityDetailsModal
+          email={activeThreadEmails.find((message) => message.id === securityEmail?.id) ?? securityEmail}
+          isOpen={isSecurityModalOpen}
+          onClose={() => {
+            setIsSecurityModalOpen(false);
+            setSecurityEmail(null);
+          }}
+        />
+      )}
 
       {/* Inline Attachment Preview Modal */}
-      <Dialog
-        open={Boolean(previewAttachment)}
-        onOpenChange={(open) => {
-          if (!open) setPreviewAttachment(null);
-        }}
-      >
-        <DialogContent className="max-w-4xl w-[94vw] max-h-[88vh] flex flex-col p-0 overflow-hidden bg-white">
-          <DialogHeader className="px-4 py-3 border-b border-slate-200 flex flex-row items-center justify-between gap-3">
-            <DialogTitle className="text-sm font-semibold text-slate-900 truncate">
-              {previewAttachment?.name}
-            </DialogTitle>
-            {previewAttachment && (
-              <a
-                href={previewAttachment.url.replace(/&inline=1$/, '')}
-                download={previewAttachment.name}
-                className="h-7 px-3 rounded-md bg-zinc-900 text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-zinc-800 shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download
-              </a>
-            )}
-          </DialogHeader>
-          <div className="flex-1 overflow-auto bg-slate-100 flex items-center justify-center p-4 min-h-[320px]">
-            {previewAttachment && (/svg/i.test(previewAttachment.type) || /\.svg$/i.test(previewAttachment.name)) ? (
-              <p className="p-4 text-sm">Download this SVG to view it.</p>
-            ) : previewAttachment &&
-              (/^image\//i.test(previewAttachment.type) ||
-                /\.(png|jpe?g|gif|webp|svg)$/i.test(previewAttachment.name)) ? (
-              <img
-                src={previewAttachment.url}
-                alt={previewAttachment.name}
-                className="max-w-full max-h-[72vh] object-contain rounded shadow-sm bg-white"
-              />
-            ) : previewAttachment ? (
-              <iframe
-                src={previewAttachment.url}
-                title={previewAttachment.name}
-                className="w-full h-[72vh] border-0 rounded bg-white"
-              />
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <AttachmentPreviewDialog
+        previewAttachment={previewAttachment}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </div>
   );
 }
