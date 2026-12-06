@@ -188,7 +188,7 @@ interface RevletMailContextValue {
     options?: { byMessageId?: boolean; signal?: AbortSignal; prefetch?: boolean }
   ) => Promise<JmapEmail[]>;
   loadMoreEmails: () => Promise<boolean>;
-  serverSearchEmails: (query: string, append?: boolean, sharedMailbox?: string, deliveryAddress?: string) => Promise<boolean>;
+  serverSearchEmails: (query: string, append?: boolean, sharedMailbox?: string, deliveryAddress?: string, background?: boolean) => Promise<boolean>;
   searchPage: { query: string; hasMore: boolean; ids: string[] } | null;
   userSettings: UserMailSettings;
   updateUserSettings: (updates: Partial<UserMailSettings>, persistServer?: boolean) => Promise<boolean>;
@@ -380,6 +380,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const syncRequestRef = React.useRef<{ generation: number; pending: boolean; promise: Promise<void> } | null>(null);
   const folderAbortRef = React.useRef<AbortController | null>(null);
   const searchAbortRef = React.useRef<AbortController | null>(null);
+  const lastSearchParamsRef = React.useRef<{ query: string; sharedMailbox?: string; deliveryAddress?: string } | null>(null);
   const prefetchBodyCacheRef = React.useRef(new Map<string, Promise<JmapEmail[]>>());
 
   // Only the most recent confirmed action can be undone.
@@ -932,16 +933,18 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
   }, [fetchMailbox, applyPendingMutations, loadFolderEmails]);
 
-  const serverSearchEmails = useCallback(async (query: string, append = false, sharedMailbox?: string, deliveryAddress?: string) => {
+  const serverSearchEmails = useCallback(async (query: string, append = false, sharedMailbox?: string, deliveryAddress?: string, background = false) => {
     const clean = query.trim();
     const address = sharedMailbox || deliveryAddress;
     const key = address ? JSON.stringify([address, clean]) : clean;
     const cursor = searchCursorRef.current;
     if (append && (cursor?.query !== key || !cursor.hasMore)) return false;
+    if (background && (cursor?.query !== key || searchAbortRef.current)) return false;
     searchAbortRef.current?.abort();
-    if (!append) {
+    if (!append && !background) {
       searchCursorRef.current = null;
       setSearchPage(null);
+      lastSearchParamsRef.current = key ? { query: clean, sharedMailbox, deliveryAddress } : null;
     }
     if (!key) return false;
 
@@ -959,7 +962,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     });
     if (sharedMailbox) params.set('sharedMailbox', sharedMailbox);
     if (deliveryAddress) params.set('deliveryAddress', deliveryAddress);
-    setMailSyncError(null);
+    if (!background) setMailSyncError(null);
     try {
       let scanPosition = position;
       let data;
@@ -972,7 +975,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         data = await res.json();
         if (!isCurrent()) return false;
         if (!res.ok || !data.ok || !Array.isArray(data.emails)) {
-          if (res.status === 400 && typeof data.error === 'string') { setMailSyncError(data.error); return false; }
+          if (!background && res.status === 400 && typeof data.error === 'string') { setMailSyncError(data.error); return false; }
           throw new Error('Could not load search results');
         }
         const pageCursor = readMailPageCursor(data, scanPosition);
@@ -999,8 +1002,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       }));
       return nextPosition > position || data.emails.length > 0;
     } catch {
-      if (isCurrent()) setMailSyncError(append ? 'Could not load the next page. Try again.' : 'Could not load search results. Try again.');
+      if (!background && isCurrent()) setMailSyncError(append ? 'Could not load the next page. Try again.' : 'Could not load search results. Try again.');
       return false;
+    } finally {
+      if (searchAbortRef.current === abortController) searchAbortRef.current = null;
     }
   }, [fetchMailbox]);
 
@@ -1473,7 +1478,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       eventSource = new EventSource('/api/mail/events');
       eventSource.addEventListener('connected', () => void syncEmailDeltas());
       eventSource.addEventListener('mail-update', () => {
-        void syncEmailDeltas();
+        void syncEmailDeltas().then(() => {
+          const activeSearch = lastSearchParamsRef.current;
+          if (activeSearch) {
+            setTimeout(() => {
+              const latest = lastSearchParamsRef.current;
+              if (latest && latest.query === activeSearch.query) {
+                void serverSearchEmails(latest.query, false, latest.sharedMailbox, latest.deliveryAddress, true);
+              }
+            }, 1500);
+          }
+        });
         try {
           syncChannel?.postMessage({ type: 'MAIL_UPDATE', ts: Date.now() });
         } catch {}
@@ -3171,7 +3186,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           const cid = source.match(/^cid:(.+)$/i)?.[1]?.replace(/^<|>$/g, '').toLowerCase();
           const attachment = cid ? email.attachments?.find((item) => item.cid?.replace(/^<|>$/g, '').toLowerCase() === cid) : undefined;
           if (attachment) {
-            const query = new URLSearchParams({ blobId: attachment.blobId, name: attachment.name, inline: '1' });
+            const query = new URLSearchParams({ messageId: email.id, blobId: attachment.blobId, name: attachment.name, inline: '1' });
             image.setAttribute('src', `/api/mail/attachments?${query}`);
           } else if (!source.startsWith('data:image/')) {
             image.removeAttribute('src');
