@@ -128,7 +128,7 @@ export function AttachmentPreviewDialog({
       }}
     >
       <DialogContent className="max-w-4xl w-[94vw] max-h-[88vh] flex flex-col p-0 overflow-hidden bg-white">
-        <DialogHeader className="px-4 py-3 border-b border-slate-200 flex flex-row items-center justify-between gap-3">
+        <DialogHeader className="min-h-12 pl-4 pr-12 py-2.5 border-b border-slate-200 flex flex-row items-center justify-between gap-3 space-y-0">
           <DialogTitle className="text-sm font-semibold text-slate-900 truncate">
             {previewAttachment?.name}
           </DialogTitle>

@@ -188,7 +188,9 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
           <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 p-3 text-sm">
             <span className="inline-flex items-center gap-2 font-medium"><Lock size={15} /> Encrypted in transit</span>
-            <span>{/^TLS/i.test(security.tlsVersion) ? 'Confirmed' : 'Unavailable'}</span>
+            <span className="text-xs font-medium text-zinc-800">
+              {/^TLS/i.test(security.tlsVersion) ? `Confirmed (${security.tlsVersion})` : 'Unavailable'}
+            </span>
           </div>
         </div>
       </DialogContent>

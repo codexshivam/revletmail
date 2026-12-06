@@ -61,16 +61,16 @@ export function DevicePasswords({ email }: { email: string }) {
         </li>
       </ol>
 
-      <dl className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 border-t border-zinc-200/70">
-        <div>
+      <dl className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3.5 border-t border-zinc-200/80">
+        <div className="space-y-0.5">
           <dt className="text-zinc-500">Incoming Mail · IMAP (SSL/TLS)</dt>
           <dd className="font-medium tabular-nums text-zinc-950">mx.revlet.me : 993</dd>
         </div>
-        <div>
+        <div className="space-y-0.5">
           <dt className="text-zinc-500">Incoming Mail · POP3 (SSL/TLS)</dt>
           <dd className="font-medium tabular-nums text-zinc-950">mx.revlet.me : 995</dd>
         </div>
-        <div>
+        <div className="space-y-0.5">
           <dt className="text-zinc-500">Outgoing Mail · SMTP (SSL/TLS)</dt>
           <dd className="font-medium tabular-nums text-zinc-950">mx.revlet.me : 465</dd>
         </div>

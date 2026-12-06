@@ -18,6 +18,11 @@ export function parseSecurityDetails(
   );
   if (process.env.STALWART_TRUST_AUTH_RESULTS !== 'true' || trustedServices.size === 0) return unknown;
 
+  const parseTlsVersion = (header: string) => {
+    const m = header.match(/\bTLSv?\s?(1[._][0-3])\b/i);
+    return m ? `TLSv${m[1].replace('_', '.')}` : unknown.tlsVersion;
+  };
+
   let result = '';
   let received = '';
   if (typeof headers === 'string') {
@@ -47,7 +52,7 @@ export function parseSecurityDetails(
       if (!receivedBy || !trustedServices.has(receivedBy) || candidates.length !== 1) {
         return {
           ...unknown,
-          tlsVersion: received.match(/\bTLSv?\s?(1\.[0-3])\b/i)?.[1]?.replace(/^/, 'TLSv') || unknown.tlsVersion,
+          tlsVersion: parseTlsVersion(received),
           cipher: received.match(/\b(?:TLS_[A-Z0-9_]+|[A-Z0-9]+-[A-Z0-9-]+-SHA[0-9]+)\b/)?.[0] || unknown.cipher,
         };
       }
@@ -87,7 +92,7 @@ export function parseSecurityDetails(
     spf: method('spf')[0] === 'neutral' && method('spf').length === 1 ? 'NEUTRAL' : verdict('spf'),
     dkim: verdict('dkim'),
     dmarc: verdict('dmarc'),
-    tlsVersion: received.match(/\bTLSv?\s?(1\.[0-3])\b/i)?.[1]?.replace(/^/, 'TLSv') || unknown.tlsVersion,
+    tlsVersion: parseTlsVersion(received),
     cipher: received.match(/\b(?:TLS_[A-Z0-9_]+|[A-Z0-9]+-[A-Z0-9-]+-SHA[0-9]+)\b/)?.[0] || unknown.cipher,
   };
 }
