@@ -163,7 +163,7 @@ export function matchStalwartAccountByEmail(
 }
 
 const accountIdCache = new Map<string, { id: string; cachedAt: number }>();
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 15_000;
 
 export class StalwartResolutionError extends Error {
   readonly status: number;
@@ -195,7 +195,7 @@ async function backfillStalwartAccountId(
         Authorization: `Bearer ${internalSecret}`,
       },
       body: JSON.stringify({ orgId, userId, stalwartAccountId }),
-      cache: 'no-store',
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
   } catch {
     // Non-fatal backfill failure; next request will retry if needed
@@ -219,7 +219,7 @@ export async function resolveStalwartAccountIdForSession(session: {
   const cleanEmail = session.email.toLowerCase().trim();
   const scopedKey =
     session.orgId && session.userId
-      ? `${session.orgId}::${session.userId}::${cleanEmail}`
+      ? `${session.orgId}::${session.userId}::${cleanEmail}::${session.stalwartAccountId || ''}`
       : '';
 
   if (accountIdCache.size >= 2048) accountIdCache.clear();
@@ -232,6 +232,18 @@ export async function resolveStalwartAccountIdForSession(session: {
   try {
     // Fast targeted lookup via x:Account/query before falling back to full scan
     let resolvedId: string | null = null;
+    const authoritativeId = session.stalwartAccountId;
+    if (authoritativeId) {
+      const result = await callStalwartJmap([
+        ['x:Account/get', { accountId: 'b', ids: [authoritativeId], properties: ['id', 'emailAddress'] }, 'boundAccount'],
+      ]);
+      const account = result.methodResponses?.find(([name, , tag]: any) => name === 'x:Account/get' && tag === 'boundAccount')?.[1]?.list?.[0];
+      if (account?.id !== authoritativeId || account.emailAddress?.toLowerCase().trim() !== cleanEmail) {
+        throw new StalwartResolutionError('The mailbox account binding could not be verified.', 503, true);
+      }
+      if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
+      return authoritativeId;
+    }
     try {
       const qData = await callStalwartJmap([
         ['x:Account/query', { accountId: 'b', filter: { text: cleanEmail }, limit: 10 }, 'accQ'],
@@ -247,7 +259,7 @@ export async function resolveStalwartAccountIdForSession(session: {
         const qAccList: any[] = gRes.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
         const qDomList: any[] = gRes.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
         const qMatch = matchStalwartAccountByEmail(qAccList, qDomList, cleanEmail);
-        if (qMatch?.id) resolvedId = String(qMatch.id);
+        if (qMatch?.id && (!scopedKey || qMatch.emailAddress?.toLowerCase().trim() === cleanEmail)) resolvedId = String(qMatch.id);
       }
     } catch {
       // Fallback to full list below if x:Account/query is unavailable
@@ -263,7 +275,7 @@ export async function resolveStalwartAccountIdForSession(session: {
       const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
 
       const match = matchStalwartAccountByEmail(accList, domList, cleanEmail);
-      if (match && match.id) {
+      if (match?.id && (!scopedKey || match.emailAddress?.toLowerCase().trim() === cleanEmail)) {
         resolvedId = String(match.id);
       }
     }
