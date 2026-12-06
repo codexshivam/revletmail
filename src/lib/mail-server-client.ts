@@ -235,10 +235,14 @@ export async function resolveStalwartAccountIdForSession(session: {
     const authoritativeId = session.stalwartAccountId;
     if (authoritativeId) {
       const result = await callStalwartJmap([
-        ['x:Account/get', { accountId: 'b', ids: [authoritativeId], properties: ['id', 'emailAddress'] }, 'boundAccount'],
+        ['x:Account/get', { accountId: 'b', ids: [authoritativeId], properties: ['id', 'emailAddress', 'emails', 'name'] }, 'boundAccount'],
       ]);
       const account = result.methodResponses?.find(([name, , tag]: any) => name === 'x:Account/get' && tag === 'boundAccount')?.[1]?.list?.[0];
-      if (account?.id !== authoritativeId || account.emailAddress?.toLowerCase().trim() !== cleanEmail) {
+      const matchesEmail =
+        account?.emailAddress?.toLowerCase().trim() === cleanEmail ||
+        (Array.isArray(account?.emails) && account.emails.some((e: string) => e?.toLowerCase().trim() === cleanEmail)) ||
+        account?.name?.toLowerCase().trim() === cleanEmail;
+      if (account?.id !== authoritativeId || !matchesEmail) {
         throw new StalwartResolutionError('The mailbox account binding could not be verified.', 503, true);
       }
       if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
