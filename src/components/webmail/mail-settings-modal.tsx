@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { useRevletMail } from '@/context/revlet-mail-context';
@@ -167,6 +168,14 @@ export function GmailSettingsModal({
   }, [isOpen]);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+  const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return JSON.parse(window.localStorage.getItem('revlet_cookie_preferences_v1') || 'null')?.telemetry === true;
+    } catch {
+      return false;
+    }
+  });
   const [mobileView, setMobileView] = useState<'menu' | 'detail'>('menu');
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -1012,7 +1021,7 @@ export function GmailSettingsModal({
                     </label>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Use <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono">j</kbd>/<kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono">k</kbd> to navigate, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono">e</kbd> to archive, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono">r</kbd> to reply, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono">s</kbd> to star, and <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono">?</kbd> for all shortcuts.
+                    Use <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">j</kbd>/<kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">k</kbd> to navigate, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">e</kbd> to archive, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">r</kbd> to reply, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">s</kbd> to star, and <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">?</kbd> for all shortcuts.
                   </p>
                 </div>
               </div>
@@ -1127,7 +1136,7 @@ export function GmailSettingsModal({
                   />
                   {signatureHtml.trim() && (
                     <div className="mt-2 rounded-lg border border-slate-200 bg-white p-3 space-y-1">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      <div className="text-[11px] font-semibold  text-slate-400">
                         Signature Preview
                       </div>
                       <div
@@ -1201,21 +1210,21 @@ export function GmailSettingsModal({
                       <button
                         type="button"
                         onClick={() => insertSnippetVariable('{{first_name}}')}
-                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[11px] border border-slate-200 cursor-pointer"
                       >
                         {"{{first_name}}"}
                       </button>
                       <button
                         type="button"
                         onClick={() => insertSnippetVariable('{{my_name}}')}
-                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[11px] border border-slate-200 cursor-pointer"
                       >
                         {"{{my_name}}"}
                       </button>
                       <button
                         type="button"
                         onClick={() => insertSnippetVariable('{{date}}')}
-                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[10px] border border-slate-200 cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono text-[11px] border border-slate-200 cursor-pointer"
                       >
                         {"{{date}}"}
                       </button>
@@ -1643,7 +1652,7 @@ export function GmailSettingsModal({
                     <span className="font-semibold text-xs text-slate-900">2-Step Verification</span>
                     <span
                       className={cn(
-                        'px-2 py-0.5 rounded-full text-[10px] font-semibold',
+                        'px-2 py-0.5 rounded-full text-[11px] font-semibold',
                         mfaTotpEnabled || mfaPasskeys.length > 0 || mfaSecondaryVerified
                           ? 'bg-emerald-100 text-emerald-800'
                           : 'bg-slate-200 text-slate-700'
@@ -1652,7 +1661,7 @@ export function GmailSettingsModal({
                       {mfaTotpEnabled || mfaPasskeys.length > 0 || mfaSecondaryVerified ? 'On' : 'Off'}
                     </span>
                     {mfaEnforced && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
                         Required by Organization
                       </span>
                     )}
@@ -1832,7 +1841,7 @@ export function GmailSettingsModal({
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-800 truncate">{pk.label || 'Passkey'}</div>
                           {pk.createdAt && (
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[11px] text-slate-500">
                               Added {new Date(pk.createdAt).toLocaleDateString()}
                             </div>
                           )}
@@ -2188,18 +2197,44 @@ export function GmailSettingsModal({
             </div>
           )}
                 {activeTab === 'data-privacy' && (
-                  <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
-                    {privacyLinks.map(link => (
-                      <a key={link.href} href={link.href}
-                        target={link.href.startsWith('https:') ? '_blank' : undefined} rel="noreferrer"
-                        className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500">
-                        <span className="min-w-0 flex-1">
-                          <span className="block font-medium text-zinc-950">{link.label}</span>
-                          <span className="mt-1 block break-words text-xs text-zinc-600">{link.detail}</span>
-                        </span>
-                        <ArrowUpRight className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
-                      </a>
-                    ))}
+                  <div className="space-y-4">
+                    <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                      {privacyLinks.map(link => (
+                        <a key={link.href} href={link.href}
+                          target={link.href.startsWith('https:') ? '_blank' : undefined} rel="noreferrer"
+                          className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500">
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-medium text-zinc-950">{link.label}</span>
+                            <span className="mt-1 block break-words text-xs text-zinc-600">{link.detail}</span>
+                          </span>
+                          <ArrowUpRight className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
+                        </a>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-zinc-950">Optional Telemetry</p>
+                        <p className="mt-0.5 text-xs text-zinc-600">
+                          Share anonymized performance and page-view diagnostics (off by default).
+                        </p>
+                      </div>
+                      <Switch
+                        checked={telemetryEnabled}
+                        onCheckedChange={(checked: boolean) => {
+                          setTelemetryEnabled(checked);
+                          try {
+                            window.localStorage.setItem(
+                              'revlet_cookie_preferences_v1',
+                              JSON.stringify({ telemetry: checked, updatedAt: new Date().toISOString(), policyVersion: '2026-12-05' })
+                            );
+                            window.dispatchEvent(new Event('revlet-telemetry-consent-changed'));
+                          } catch {
+                            // Non-fatal
+                          }
+                        }}
+                        aria-label="Optional Telemetry"
+                      />
+                    </div>
                   </div>
                 )}
               </section>

@@ -1,12 +1,9 @@
 import crypto from 'crypto';
 import { getMailSubjectError } from '@/lib/mail-subject';
 import {
-  buildJmapBlobUrl,
   callStalwartJmap as callStalwartJmapRaw,
-  getJmapSessionMetadata,
-  getStalwartConfig,
+  getMailboxMessageBlob,
   resolveStalwartAccountIdForSession,
-  stalwartFetch,
 } from '@/lib/mail-server-client';
 import { evaluateOutboundGovernance, emitSiemAuditEvent } from '@/lib/governance-engine';
 
@@ -252,6 +249,7 @@ export async function verifyLiveSenderAuthorization(params: {
 }
 
 export interface ResolvedAttachment {
+  sourceMessageId?: string;
   blobId: string;
   name: string;
   type: string;
@@ -265,7 +263,7 @@ export interface ResolvedAttachment {
 /**
  * Resolves attachment ownership, size, and content type strictly from either:
  * 1. An HMAC-signed server verificationToken bound to (accountId, ownerEmail, blobId), OR
- * 2. A direct server-side probe against Stalwart's JMAP blob store scoped to the sender's accountId.
+ * 2. A message and attachment reference verified through the sender's JMAP mailbox.
  * Never trusts client-supplied size, type, or blob ownership for unsigned attachments.
  */
 export async function resolveAuthoritativeAttachments(params: {
@@ -282,10 +280,6 @@ export async function resolveAuthoritativeAttachments(params: {
   if (inputList.length === 0) {
     return { ok: true, attachments: [] };
   }
-
-  let downloadTemplate: string | undefined;
-  let fetchedSession = false;
-  const { authHeader } = getStalwartConfig();
 
   const resolved: ResolvedAttachment[] = [];
   let combinedBytes = 0;
@@ -304,7 +298,7 @@ export async function resolveAuthoritativeAttachments(params: {
     let tokenToKeep: string | undefined;
 
     if (rawAtt.verificationToken) {
-      if (!verified || (verified.accountId && verified.accountId !== params.accountId)) {
+      if (!verified || verified.accountId !== params.accountId || verified.blobId !== rawBlobId) {
         return {
           ok: false,
           status: 403,
@@ -317,92 +311,24 @@ export async function resolveAuthoritativeAttachments(params: {
       size = verified.size;
       tokenToKeep = rawAtt.verificationToken;
     } else {
-      // Unsigned attachment (e.g., carried from an existing draft/forward): verify directly on Stalwart
-      if (!fetchedSession) {
-        fetchedSession = true;
-        try {
-          const meta = await getJmapSessionMetadata();
-          downloadTemplate = meta?.downloadUrl;
-        } catch {
-          // Use default Stalwart download path
-        }
-      }
-
-      const probeUrl = buildJmapBlobUrl(
-        downloadTemplate,
-        `/jmap/download/${encodeURIComponent(params.accountId)}/${encodeURIComponent(rawBlobId)}/${encodeURIComponent(rawName)}`,
-        {
-          accountId: params.accountId,
-          blobId: rawBlobId,
-          name: rawName,
-          type: 'application/octet-stream',
-        }
-      );
-
       try {
-        const verifyMessage = typeof rawAtt.sourceMessageId === 'string' && rawAtt.sourceMessageId.length <= 256;
-        if (verifyMessage) {
-          const messages = await callStalwartJmap([
-            ['Email/get', { accountId: params.accountId, ids: [rawAtt.sourceMessageId],
-              properties: ['id', 'blobId', 'size', 'attachments'] }, 'original'],
-          ]);
-          const message = messages.find(([method, , call]) => method === 'Email/get' && call === 'original')?.[1]?.list?.[0];
-          const original = message?.blobId === rawBlobId;
-          const part = original ? message : message?.attachments?.find((part: any) => part.blobId === rawBlobId);
-          if (!part || !Number.isSafeInteger(part.size) || part.size < 0) {
-            return { ok: false, status: 403, error: 'The source email attachment could not be verified.' };
-          }
-          size = part.size;
-          name = original ? (rawName.toLowerCase().endsWith('.eml') ? rawName : `${rawName}.eml`) : String(part.name || 'attachment').slice(0, 200);
-          type = original ? 'message/rfc822' : String(part.type || 'application/octet-stream');
-        } else {
-          const probe = await stalwartFetch(probeUrl, { method: 'HEAD', headers: { Authorization: authHeader } });
-          const header = (response: typeof probe, key: string) => {
-            const value = response.headers[key];
-            return Array.isArray(value) ? value[0] : value;
-          };
-          const rawLength = header(probe, 'content-length');
-          const knownLength = probe.ok && typeof rawLength === 'string' && /^\d+$/.test(rawLength)
-            ? Number(rawLength) : undefined;
-          if (typeof knownLength === 'number' && Number.isSafeInteger(knownLength) && knownLength > 0) {
-            size = knownLength;
-            type = (header(probe, 'content-type') || '').split(';')[0].trim() || 'application/octet-stream';
-          } else {
-            const download = await stalwartFetch(probeUrl, { method: 'GET', headers: { Authorization: authHeader }, timeoutMs: 20000 });
-            if (!download.ok || !download.body) {
-              return { ok: false, status: 403, error: `Attachment "${rawName}" could not be verified on this mailbox.` };
-            }
-            const reader = download.body.getReader();
-            const deadline = setTimeout(() => { void reader.cancel().catch(() => {}); }, 15000);
-            const started = Date.now();
-            size = 0;
-            try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                size += value.byteLength;
-                if (size > MAX_ATTACHMENT_BYTES) {
-                  return { ok: false, status: 413, error: `Attachment "${rawName}" exceeds the per-file limit.` };
-                }
-              }
-              if (Date.now() - started >= 15000) throw new Error('Attachment verification timed out');
-            } finally {
-              clearTimeout(deadline);
-              await reader.cancel().catch(() => {});
-            }
-            type = (header(download, 'content-type') || '').split(';')[0].trim() || 'application/octet-stream';
-          }
+        const part = await getMailboxMessageBlob(params.accountId, rawAtt.sourceMessageId || '', rawBlobId, 'either');
+        if (!part || !Number.isSafeInteger(part.size) || part.size < 0) {
+          return { ok: false, status: 403, error: 'The source email attachment could not be verified.' };
         }
         blobId = rawBlobId;
-        tokenToKeep =
-          signAttachmentMeta({
-            blobId,
-            accountId: params.accountId,
-            ownerEmail: params.ownerEmail,
-            name,
-            type,
-            size,
-          }) || undefined;
+        size = part.size;
+        name = part.original ? (rawName.toLowerCase().endsWith('.eml') ? rawName : rawName + '.eml')
+          : String(part.name || 'attachment').slice(0, 200);
+        type = String(part.type || 'application/octet-stream');
+        tokenToKeep = signAttachmentMeta({
+          blobId,
+          accountId: params.accountId,
+          ownerEmail: params.ownerEmail,
+          name,
+          type,
+          size,
+        }) || undefined;
       } catch {
         return {
           ok: false,
@@ -441,6 +367,7 @@ export async function resolveAuthoritativeAttachments(params: {
       filenameVerified: Boolean(verified || rawAtt.sourceMessageId),
       disposition: rawAtt.disposition === 'inline' ? 'inline' : 'attachment',
       ...(tokenToKeep ? { verificationToken: tokenToKeep } : {}),
+      ...(!tokenToKeep && rawAtt.sourceMessageId ? { sourceMessageId: rawAtt.sourceMessageId } : {}),
     });
   }
 

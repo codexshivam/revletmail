@@ -1,6 +1,6 @@
 import { mailSecurityState } from '@/lib/mail-security-state';
 import { NextRequest } from 'next/server';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import {
   callStalwartJmap,
   resolveStalwartAccountIdForSession,
@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
  * so the webmail client applies targeted deltas via /api/mail/emails?sinceState=...
  */
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import { getMailSubjectError } from '@/lib/mail-subject';
 import { evaluateOutboundGovernance } from '@/lib/governance-engine';
 import {
@@ -34,6 +34,7 @@ export interface ScheduledMessage {
     cid?: string;
     disposition?: string;
     verificationToken?: string;
+    sourceMessageId?: string;
   }>;
   sendAt: string;
   timeZone?: string;
@@ -52,7 +53,7 @@ function getControlPlaneConfig() {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -103,7 +104,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -261,7 +262,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -304,7 +305,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 

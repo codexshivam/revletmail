@@ -79,7 +79,7 @@ export function ShortcutsHelpModal({ isOpen, onClose }: ShortcutsHelpModalProps)
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {shortcutSections.map((section) => (
               <div key={section.title} className="space-y-2.5">
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider px-1">
+                <h4 className="text-xs font-bold text-slate-800  px-1">
                   {section.title}
                 </h4>
                 <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 bg-white shadow-2xs overflow-hidden">
@@ -104,7 +104,7 @@ export function ShortcutsHelpModal({ isOpen, onClose }: ShortcutsHelpModalProps)
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-slate-100 bg-slate-50 flex items-center justify-between text-xs text-slate-500 shrink-0">
-          <span>Press <kbd className="px-1.5 py-0.5 bg-slate-200 border border-slate-300 rounded text-[10px] font-mono font-semibold text-slate-700">?</kbd> anytime to open this guide</span>
+          <span>Press <kbd className="px-1.5 py-0.5 bg-slate-200 border border-slate-300 rounded text-[11px] font-mono font-semibold text-slate-700">?</kbd> anytime to open this guide</span>
           <Button
             type="button"
             variant="outline"

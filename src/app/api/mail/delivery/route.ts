@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const submissionId = req.nextUrl.searchParams.get('submissionId') || '';
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(submissionId)) {

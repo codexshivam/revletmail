@@ -108,6 +108,27 @@ export async function getJmapSessionMetadata() {
   return res.json();
 }
 
+export async function getMailboxMessageBlob(
+  accountId: string, messageId: string, blobId: string, kind: 'message' | 'attachment' | 'either',
+) {
+  if (!/^[A-Za-z0-9_-]{1,255}$/.test(messageId)) return null;
+  const response = await callStalwartJmap([['Email/get', {
+    accountId, ids: [messageId], properties: ['id', 'blobId', 'size', 'attachments'],
+  }, 'blobOwner']]);
+  const result = response.methodResponses?.find(([method, , tag]: [string, unknown, string]) =>
+    method === 'Email/get' && tag === 'blobOwner')?.[1];
+  if (result?.accountId !== accountId || !Array.isArray(result.list)) {
+    throw new Error('Could not verify blob ownership');
+  }
+  const message = result.list.find((item: { id: string }) => item.id === messageId);
+  if (kind !== 'attachment' && message?.blobId === blobId) {
+    return { original: true, size: message.size, name: null, type: 'message/rfc822' };
+  }
+  if (kind === 'message' || !Array.isArray(message?.attachments)) return null;
+  const part = message.attachments.find((item: { blobId: string }) => item.blobId === blobId);
+  return part ? { original: false, size: part.size, name: part.name, type: part.type } : null;
+}
+
 export function buildJmapBlobUrl(
   template: string | undefined,
   fallbackPath: string,

@@ -258,7 +258,7 @@ export function SieveRuleBuilderModal({
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
           {/* Rules List Header */}
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+            <h4 className="text-xs font-bold text-slate-800 ">
               Configured Rules ({rules.length})
             </h4>
             <div className="flex items-center gap-2">
@@ -449,7 +449,7 @@ export function SieveRuleBuilderModal({
                   <div className="space-y-1">
                     <div className="flex items-center space-x-2">
                       <span className="font-semibold text-slate-900">{rule.name}</span>
-                      <Badge variant="outline" className="text-[10px] text-slate-600 border-slate-300">
+                      <Badge variant="outline" className="text-[11px] text-slate-600 border-slate-300">
                         If {rule.conditionField} {rule.conditionOperator} &ldquo;{rule.conditionValue}&rdquo;
                       </Badge>
                     </div>

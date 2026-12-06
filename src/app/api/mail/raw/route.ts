@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { issueMailTransfer } from '@/lib/mail-transfer-ticket';
 import { requireLiveMailSession } from '@/lib/live-mail-session';
 import {
   buildJmapBlobUrl,
   getJmapSessionMetadata,
   getStalwartConfig,
+  getMailboxMessageBlob,
   resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
@@ -16,6 +16,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const blobId = (searchParams.get('blobId') || '').trim();
+  const messageId = searchParams.get('messageId') || '';
   const download = searchParams.get('download') === '1';
   const filename =
     (searchParams.get('filename') || 'message.eml').replace(/[^a-zA-Z0-9._\- ]/g, '_').slice(0, 100) ||
@@ -27,12 +28,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const accountId = await resolveStalwartAccountIdForSession(session);
-    if (download) {
-      const transfer = issueMailTransfer({ operation: 'download', accountId, blobId, name: filename, type: 'message/rfc822' });
-      if (transfer) {
-        transfer.url.searchParams.set('ticket', transfer.token);
-        return NextResponse.redirect(transfer.url, { status: 307, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
-      }
+    if (!await getMailboxMessageBlob(accountId, messageId, blobId, 'message')) {
+      return NextResponse.json({ ok: false, error: 'Message not found.' }, { status: 404 });
     }
 
     const { authHeader } = getStalwartConfig();
@@ -70,6 +67,8 @@ export async function GET(req: NextRequest) {
           'Cache-Control': 'private, no-store',
           'Content-Disposition': `attachment; filename="${filename}"`,
           'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
         },
       });
     }

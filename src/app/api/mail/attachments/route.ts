@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { issueMailTransfer } from '@/lib/mail-transfer-ticket';
 import { requireLiveMailSession } from '@/lib/live-mail-session';
 import {
   buildJmapBlobUrl,
   getJmapSessionMetadata,
   getStalwartConfig,
+  getMailboxMessageBlob,
   resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
@@ -12,6 +12,7 @@ import {
 import {
   MAX_ATTACHMENT_BYTES,
   signAttachmentMeta,
+  verifyAttachmentMeta,
 } from '@/lib/mail-submission';
 
 const SAFE_INLINE_IMAGE_TYPES = new Set([
@@ -22,6 +23,14 @@ const SAFE_INLINE_IMAGE_TYPES = new Set([
   'image/webp',
   'application/pdf',
 ]);
+
+function safeDecodeFilename(raw: string): string {
+  try {
+    return safeFilename(decodeURIComponent(raw));
+  } catch {
+    return safeFilename(raw);
+  }
+}
 
 function safeFilename(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim().slice(0, 200) || 'attachment';
@@ -48,13 +57,45 @@ const MAGIC_BYTE_RULES: Array<{ mime: string; check: (b: Uint8Array) => boolean 
   { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', check: (b) => b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04 },
 ];
 
-const DANGEROUS_MAGIC_BYTES: Array<{ name: string; check: (b: Uint8Array) => boolean }> = [
+const DANGEROUS_DECLARED_TYPES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'application/javascript',
+  'text/javascript',
+  'application/x-javascript',
+  'application/x-msdownload',
+  'application/x-executable',
+  'application/x-sh',
+]);
+
+const ZIP_CONTAINER_MIME_PREFIXES = [
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/vnd.openxmlformats-officedocument.',
+  'application/vnd.oasis.opendocument.',
+];
+
+function isZipContainerCompatible(declaredMime: string): boolean {
+  const lower = declaredMime.toLowerCase();
+  return ZIP_CONTAINER_MIME_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function normalizeTextPrefix(prefix: Uint8Array): string {
+  let start = 0;
+  if (prefix.length >= 3 && prefix[0] === 0xef && prefix[1] === 0xbb && prefix[2] === 0xbf) {
+    start = 3; // Strip UTF-8 BOM
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(prefix.subarray(start)).trimStart().toLowerCase();
+}
+
+const DANGEROUS_MAGIC_BYTES: Array<{ name: string; check: (b: Uint8Array, text: string) => boolean }> = [
   { name: 'PE/Windows executable (MZ)', check: (b) => b.length >= 2 && b[0] === 0x4d && b[1] === 0x5a },
   { name: 'ELF executable', check: (b) => b.length >= 4 && b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46 },
   { name: 'Mach-O executable', check: (b) => b.length >= 4 && ((b[0] === 0xca && b[1] === 0xfe && b[2] === 0xba && b[3] === 0xbe) || (b[0] === 0xcf && b[1] === 0xfa && b[2] === 0xed && b[3] === 0xfe)) },
-  { name: 'HTML document', check: (b) => b.length >= 15 && (String.fromCharCode(...b.slice(0, 15)).toLowerCase().startsWith('<!doctype html') || String.fromCharCode(...b.slice(0, 6)).toLowerCase() === '<html>') },
-  { name: 'SVG document', check: (b) => b.length >= 4 && String.fromCharCode(...b.slice(0, 4)).toLowerCase() === '<svg' },
-  { name: 'JavaScript source', check: (b) => b.length >= 11 && (String.fromCharCode(...b.slice(0, 11)).toLowerCase() === '<script>' || String.fromCharCode(...b.slice(0, 9)).toLowerCase() === '<?php ') },
+  { name: 'HTML document', check: (_b, t) => t.startsWith('<!doctype html') || t.startsWith('<html') },
+  { name: 'SVG document', check: (_b, t) => t.startsWith('<svg') || (t.startsWith('<?xml') && t.includes('<svg')) },
+  { name: 'Script source', check: (_b, t) => t.startsWith('<script') || t.startsWith('<?php') || t.startsWith('#!/') },
 ];
 
 function detectMimeFromMagicBytes(prefix: Uint8Array): string | undefined {
@@ -65,7 +106,8 @@ function detectMimeFromMagicBytes(prefix: Uint8Array): string | undefined {
 }
 
 function isDangerousFileType(prefix: Uint8Array): boolean {
-  return DANGEROUS_MAGIC_BYTES.some((rule) => rule.check(prefix));
+  const text = normalizeTextPrefix(prefix);
+  return DANGEROUS_MAGIC_BYTES.some((rule) => rule.check(prefix, text));
 }
 
 async function readStreamPrefix(body: ReadableStream<Uint8Array>, length: number): Promise<{ prefix: Uint8Array; body: ReadableStream<Uint8Array> }> {
@@ -123,7 +165,7 @@ export async function POST(req: NextRequest) {
           (contentLength !== null && Number(contentLength) !== declaredBytes)) {
         return NextResponse.json({ ok: false, error: 'Invalid upload length.' }, { status: 400 });
       }
-      name = safeFilename(decodeURIComponent(nameHeader));
+      name = safeDecodeFilename(nameHeader);
       type = req.headers.get('content-type') || 'application/octet-stream';
       fileBody = req.body;
     } else {
@@ -143,14 +185,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Attachment exceeds the per-file limit.' }, { status: 413 });
     }
     if (!/^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/i.test(type)) type = 'application/octet-stream';
+    if (DANGEROUS_DECLARED_TYPES.has(type.toLowerCase())) {
+      return NextResponse.json({ ok: false, error: 'Dangerous file type detected. Upload rejected.' }, { status: 415 });
+    }
 
     // Server-side magic-byte validation: inspect leading bytes of the upload stream.
-    const { prefix, body: prefixedBody } = await readStreamPrefix(fileBody!, 16);
+    const { prefix, body: prefixedBody } = await readStreamPrefix(fileBody!, 512);
     if (isDangerousFileType(prefix)) {
       return NextResponse.json({ ok: false, error: 'Dangerous file type detected. Upload rejected.' }, { status: 415 });
     }
     const detectedMime = detectMimeFromMagicBytes(prefix);
-    if (detectedMime && type !== 'application/octet-stream' && detectedMime !== type) {
+    const mimeMatches =
+      !detectedMime ||
+      type === 'application/octet-stream' ||
+      detectedMime === type ||
+      (detectedMime === 'application/zip' && isZipContainerCompatible(type));
+    if (!mimeMatches) {
       return NextResponse.json(
         { ok: false, error: `File content (${detectedMime}) does not match declared type (${type}).` },
         { status: 400 },
@@ -204,6 +254,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const blobId = (searchParams.get('blobId') || '').trim();
+  const messageId = searchParams.get('messageId') || '';
   const name = safeFilename(searchParams.get('name') || 'attachment');
   const inlineRequested = searchParams.get('inline') === '1';
 
@@ -213,13 +264,13 @@ export async function GET(req: NextRequest) {
 
   try {
     const accountId = await resolveStalwartAccountIdForSession(session);
-    if (!inlineRequested) {
-      const transfer = issueMailTransfer({ operation: 'download', accountId, blobId, name, type: 'application/octet-stream' });
-      if (transfer) {
-        transfer.url.searchParams.set('ticket', transfer.token);
-        return NextResponse.redirect(transfer.url, { status: 307, headers: { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
-      }
-    }
+    const uploadToken = searchParams.get('uploadToken');
+    const upload = !messageId && inlineRequested && uploadToken && uploadToken.length <= 4096
+      ? verifyAttachmentMeta(uploadToken, session.email) : null;
+    const owned = messageId
+      ? await getMailboxMessageBlob(accountId, messageId, blobId, 'attachment')
+      : upload?.accountId === accountId && upload.blobId === blobId;
+    if (!owned) return NextResponse.json({ ok: false, error: 'Attachment not found.' }, { status: 404 });
 
     const { authHeader } = getStalwartConfig();
     let downloadTemplate: string | undefined;

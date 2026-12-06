@@ -288,7 +288,7 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
                             <Clock className="w-3 h-3 text-zinc-500 shrink-0" />
                             <span>Scheduled</span>
                             {timeLeft && (
-                              <span className="rounded bg-zinc-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-800">
+                              <span className="rounded bg-zinc-200/80 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-800">
                                 {timeLeft}
                               </span>
                             )}

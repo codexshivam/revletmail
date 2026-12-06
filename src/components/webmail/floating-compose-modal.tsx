@@ -660,6 +660,19 @@ export function FloatingComposeModal() {
       toast({ title: 'Wait for your files to finish uploading before closing.' });
       return;
     }
+    const unfinishedInputs = [
+      ...parseRecipientInput(recipientInput).invalid,
+      ...parseRecipientInput(ccInput).invalid,
+      ...parseRecipientInput(bccInput).invalid,
+    ];
+    if (unfinishedInputs.length > 0) {
+      toast({
+        title: 'Finish or clear invalid recipient text',
+        description: `Unrecognized address: ${unfinishedInputs[0]}`,
+        variant: 'destructive',
+      });
+      return;
+    }
     const saved = await triggerSaveDraft(false, true);
     if (saved === null) return;
     if (!saved) {
@@ -1482,7 +1495,7 @@ export function FloatingComposeModal() {
                           &lt;{idItem.email}&gt;
                         </span>
                         {idItem.isPrimary && (
-                          <span className="hidden sm:inline-flex shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
+                          <span className="hidden sm:inline-flex shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
                             Primary
                           </span>
                         )}
@@ -1574,7 +1587,7 @@ export function FloatingComposeModal() {
                     <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1.5 flex items-center gap-1">
                       {cfg.label}
                       {list.length > 2 && (
-                        <span className="text-[10px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
+                        <span className="text-[11px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
                           {list.length}
                         </span>
                       )}
@@ -1770,7 +1783,7 @@ export function FloatingComposeModal() {
                   {/* Anchored Directory & Recent Contacts Autocomplete Dropdown */}
                   {isDropdownOpen && (
                     <div className="absolute left-14 right-4 top-full mt-1 bg-white border border-zinc-200 rounded-lg shadow-lg z-40 py-1 max-h-52 overflow-y-auto">
-                      <div className="px-3 py-1 text-[10px] font-medium text-zinc-400 uppercase tracking-wider">
+                      <div className="px-3 py-1 text-[11px] font-medium text-zinc-400 ">
                         Contacts &amp; Directory
                       </div>
                       {directorySuggestions.map((item, idx) => {
@@ -2031,7 +2044,7 @@ export function FloatingComposeModal() {
             <span className="sr-only" role="status">{uploadAnnouncement}</span>
             {(attachments.length > 0 || pendingUploads.length > 0) && (
               <div className="space-y-1.5 pt-2 border-t border-zinc-100">
-                <span className="text-[10px] font-medium text-zinc-400 uppercase tracking-wider">
+                <span className="text-[11px] font-medium text-zinc-400 ">
                   Attachments ({attachments.length}{pendingUploads.length > 0 ? ` + ${pendingUploads.length} pending` : ''})
                 </span>
                 <div className="flex flex-wrap gap-2">
@@ -2044,7 +2057,7 @@ export function FloatingComposeModal() {
                       <span className="font-medium text-zinc-800 truncate max-w-[180px]">
                         {att.name}
                       </span>
-                      <span className="text-[10px] text-zinc-400 font-mono">
+                      <span className="text-[11px] text-zinc-400 font-mono">
                         {(att.size / 1024).toFixed(0)} KB
                       </span>
                       <button
@@ -2098,12 +2111,12 @@ export function FloatingComposeModal() {
                               aria-label={`Uploading ${u.name}`}
                             />
                           </div>
-                          <span className="text-[10px] font-mono">
+                          <span className="text-[11px] font-mono">
                             {u.percent === undefined ? 'Preparing…' : `${u.percent}%`}
                           </span>
                         </>
                       ) : (
-                        <span className="text-[10px] font-mono">{'Failed'}</span>
+                        <span className="text-[11px] font-mono">{'Failed'}</span>
                       )}
                       {u.status === 'uploading' && (
                         <button type="button" className="underline" onClick={() => {
@@ -2347,7 +2360,7 @@ export function FloatingComposeModal() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-64 text-xs">
-                  <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+                  <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400  flex items-center justify-between">
                     <span>Saved text</span>
                   </div>
                   {userSnippets.length === 0 ? (

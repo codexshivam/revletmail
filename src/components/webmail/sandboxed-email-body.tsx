@@ -130,7 +130,8 @@ export function SandboxedEmailBody({
           (att) => att.cid && att.cid.trim().replace(/^<|>$/g, '').trim().toLowerCase() === cleanCid
         );
         if (!match) return null;
-        return `/api/mail/attachments?blobId=${encodeURIComponent(match.blobId)}&name=${encodeURIComponent(match.name)}&type=${encodeURIComponent(match.type)}&inline=1`;
+        if (!match.sourceMessageId) return null;
+        return `/api/mail/attachments?messageId=${encodeURIComponent(match.sourceMessageId)}&blobId=${encodeURIComponent(match.blobId)}&name=${encodeURIComponent(match.name)}&inline=1`;
       };
 
       raw = raw.replace(/(src|background)=(["'])cid:([^"']+)\2/gi, (full, attr, quote, cidRaw) => {
