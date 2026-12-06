@@ -431,6 +431,23 @@ export function JmapWebmailClient({
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
+  const openSecurityDetails = (email: JmapEmail) => {
+    const resolved =
+      (!email.isSummaryOnly && email.securityDetails
+        ? email
+        : activeThreadEmails.find((m) => m.id === email.id && !m.isSummaryOnly && m.securityDetails)) ||
+      email;
+    setSecurityEmail(resolved);
+    setIsSecurityModalOpen(true);
+    if (!resolved.isSummaryOnly && resolved.securityDetails) return;
+    void loadFullThread('', email.id, { byMessageId: true })
+      .then((loaded) => {
+        const full = loaded.find((m) => m.id === email.id) || loaded[0];
+        if (!full) return;
+        setSecurityEmail((prev) => (prev?.id === email.id ? full : prev));
+      })
+      .catch(() => {});
+  };
   const [previewAttachment, setPreviewAttachment] = useState<{
     name: string;
     type: string;
@@ -3333,6 +3350,30 @@ export function JmapWebmailClient({
                       <Star className={cn('w-4 h-4', isThreadStarred && 'fill-amber-400 text-amber-500')} />
                     </button>
 
+                    {!isReadOnlySharedView && (
+                      <>
+                        <span className="mx-1 h-4 w-px bg-zinc-200" aria-hidden="true" />
+                        <button
+                          type="button"
+                          onClick={() => openSmartReply(latestThreadMessage || selectedEmail)}
+                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                          title="Reply"
+                          aria-label="Reply"
+                        >
+                          <Reply className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openSmartForward(latestThreadMessage || selectedEmail)}
+                          className="size-8 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 grid place-items-center transition-colors"
+                          title="Forward"
+                          aria-label="Forward"
+                        >
+                          <Forward className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
+
                     {(selectedEmail.folder === 'snoozed' || activeFolder === 'snoozed') && (
                       <button
                         type="button"
@@ -3419,10 +3460,7 @@ export function JmapWebmailClient({
                           <span>Print / Save as PDF</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() => {
-                            setSecurityEmail(selectedEmail);
-                            setIsSecurityModalOpen(true);
-                          }}
+                          onClick={() => openSecurityDetails(selectedEmail)}
                           className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                         >
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
@@ -3468,10 +3506,7 @@ export function JmapWebmailClient({
                           <span>Print / Save as PDF</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() => {
-                            setSecurityEmail(selectedEmail);
-                            setIsSecurityModalOpen(true);
-                          }}
+                          onClick={() => openSecurityDetails(selectedEmail)}
                           className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                         >
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 transition-colors" />
@@ -4671,10 +4706,7 @@ export function JmapWebmailClient({
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end" className="w-48 bg-white border border-slate-200 shadow-md p-1 rounded-lg">
                                     <DropdownMenuItem
-                                      onClick={() => {
-                                        setSecurityEmail(threadMsg);
-                                        setIsSecurityModalOpen(true);
-                                      }}
+                                      onClick={() => openSecurityDetails(threadMsg)}
                                       className="text-xs cursor-pointer gap-2 py-1.5 text-slate-700"
                                     >
                                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
@@ -4785,10 +4817,7 @@ export function JmapWebmailClient({
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setSecurityEmail(threadMsg);
-                                    setIsSecurityModalOpen(true);
-                                  }}
+                                  onClick={() => openSecurityDetails(threadMsg)}
                                   className="text-[11px] font-semibold underline shrink-0 hover:text-red-700"
                                 >
                                   Details
