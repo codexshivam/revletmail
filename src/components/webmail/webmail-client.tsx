@@ -506,6 +506,13 @@ export function JmapWebmailClient({
 
   const handleManualRefresh = async () => {
     if (isRefreshing) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      toast({
+        title: 'You’re offline',
+        description: 'Reconnect to the internet to refresh your mailbox.',
+      });
+      return;
+    }
     setIsRefreshing(true);
     try {
       await Promise.all([
@@ -3834,7 +3841,7 @@ export function JmapWebmailClient({
                 </button>
               </div>
             )}
-            {mailSyncError && (
+            {mailSyncError && !isOffline && (
               <p role="status" className="border-b border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-700">
                 <span>{mailSyncError.replace(/\s*Try again\.?$/, '')}</span>
                 <button type="button" className="ml-3 min-h-11 px-2 font-semibold underline underline-offset-4" onClick={() => {

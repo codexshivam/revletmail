@@ -1,6 +1,8 @@
 // RevletMail PWA Service Worker
-const CACHE_NAME = 'revletmail-static-v4';
+const CACHE_NAME = 'revletmail-static-v5';
 const STATIC_ASSETS = [
+  '/offline.html',
+  '/brand/revletmail-mark.svg',
   '/favicon.ico',
   '/favicon.svg',
   '/manifest.json',
@@ -41,13 +43,25 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // NEVER cache API requests, auth routes, Next data payloads, or HTML page navigations
+  // Serve branded offline fallback ONLY when a page navigation fails offline;
+  // never cache authenticated HTML, API responses, or Next data payloads.
   if (
-    url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/_next/data/') ||
     event.request.mode === 'navigate' ||
     event.request.headers.get('accept')?.includes('text/html')
   ) {
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_next/data/')) {
+      return;
+    }
+    event.respondWith(
+      fetch(event.request).catch(async () => {
+        const cached = await caches.match('/offline.html');
+        return cached || Response.error();
+      })
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_next/data/')) {
     return;
   }
 

@@ -2476,6 +2476,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   ) => {
     const ids = [...new Set(requestedIds)];
     if (!ids.length) return false;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
     const user = currentUserRef.current;
     const generation = authGenerationRef.current;
     const matchesUser = () => authGenerationRef.current === generation && currentUserRef.current?.email === user?.email
@@ -2712,6 +2713,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
       if (!currentUser || currentUser.mfaPending) {
         return { ok: false, smtpMessage: 'Sign in again to send mail.' };
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return { ok: false, smtpMessage: 'You are offline. Reconnect to send your message.' };
       }
       const generation = authGenerationRef.current;
       const recordDelivery = (smtpMessage: string, status: OutboundDeliveryLog['status']) => {
