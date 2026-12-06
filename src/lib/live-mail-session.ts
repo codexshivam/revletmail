@@ -30,7 +30,13 @@ export async function requireLiveMailSession(req: NextRequest): Promise<ReturnTy
     if (typeof revokedAt === 'number' && revokedAt > 0 && (typeof iat !== 'number' || iat <= revokedAt)) {
       return revoked();
     }
-    return auth;
+    return { ok: true, session: {
+      ...auth.session,
+      email: typeof data.mailbox.primaryEmail === 'string' ? data.mailbox.primaryEmail : email,
+      stalwartAccountId: typeof data.mailbox.stalwartAccountId === 'string' ? data.mailbox.stalwartAccountId : undefined,
+      sharedMailboxes: Array.isArray(data.mailbox.sharedMailboxes) ? data.mailbox.sharedMailboxes : undefined,
+      aliases: Array.isArray(data.mailbox.aliases) ? data.mailbox.aliases : undefined,
+    } };
   } catch {
     return unavailable();
   }
