@@ -431,23 +431,28 @@ export function JmapWebmailClient({
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
-  const openSecurityDetails = (email: JmapEmail) => {
-    const resolved =
-      (!email.isSummaryOnly && email.securityDetails
-        ? email
-        : activeThreadEmails.find((m) => m.id === email.id && !m.isSummaryOnly && m.securityDetails)) ||
-      email;
-    setSecurityEmail(resolved);
+  const openSecurityDetails = useCallback(async (email: JmapEmail) => {
+    // If email already has full security details, open modal directly
+    if (!email.isSummaryOnly && email.securityDetails) {
+      setSecurityEmail(email);
+      setIsSecurityModalOpen(true);
+      return;
+    }
+    // Open modal immediately, then load full message with securityDetails
     setIsSecurityModalOpen(true);
-    if (!resolved.isSummaryOnly && resolved.securityDetails) return;
-    void loadFullThread('', email.id, { byMessageId: true })
-      .then((loaded) => {
-        const full = loaded.find((m) => m.id === email.id) || loaded[0];
-        if (!full) return;
-        setSecurityEmail((prev) => (prev?.id === email.id ? full : prev));
-      })
-      .catch(() => {});
-  };
+    try {
+      const fullMessages = await loadFullThread('', email.id, { byMessageId: true });
+      const fullMessage = fullMessages.find((m) => m.id === email.id) || fullMessages[0];
+      if (fullMessage) {
+        setSecurityEmail(fullMessage);
+      } else {
+        setSecurityEmail(email);
+      }
+    } catch {
+      // Fallback: show summary-only email in modal
+      setSecurityEmail(email);
+    }
+  }, [loadFullThread]);
   const [previewAttachment, setPreviewAttachment] = useState<{
     name: string;
     type: string;
@@ -5621,7 +5626,13 @@ export function JmapWebmailClient({
       {/* Email Security Details Modal */}
       {isSecurityModalOpen && (
         <SecurityDetailsModal
-          email={activeThreadEmails.find((message) => message.id === securityEmail?.id) ?? securityEmail}
+          email={
+            securityEmail &&
+            !securityEmail.isSummaryOnly &&
+            securityEmail.securityDetails
+              ? securityEmail
+              : activeThreadEmails.find((message) => message.id === securityEmail?.id) ?? securityEmail
+          }
           isOpen={isSecurityModalOpen}
           onClose={() => {
             setIsSecurityModalOpen(false);
