@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireRole, requireStepUpMfa } from '@/lib/route-auth';
+import { requireStepUpMfa } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import { emitSiemAuditEvent, getPersistedSiemEvents } from '@/lib/governance-engine';
 
 const auditHeaders = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
+const ALLOWED_AUDIT_ROLES = new Set(['ORG_ADMIN', 'SECURITY_ADMIN', 'COMPLIANCE_ADMIN']);
 
 export async function GET(req: NextRequest) {
-  const auth = requireRole(req, ['ORG_ADMIN', 'SECURITY_ADMIN', 'COMPLIANCE_ADMIN']);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
+
+  if (!auth.session.role || !ALLOWED_AUDIT_ROLES.has(auth.session.role)) {
+    return NextResponse.json({ ok: false, error: 'Forbidden: administrator role required.' }, { status: 403 });
+  }
 
   const stepUpErr = requireStepUpMfa(req, auth.session);
   if (stepUpErr) return stepUpErr;

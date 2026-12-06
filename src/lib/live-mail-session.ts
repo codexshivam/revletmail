@@ -38,6 +38,7 @@ export async function requireLiveMailSession(req: NextRequest): Promise<
     }
     return { ok: true, session: {
       ...auth.session,
+      role: typeof data.mailbox.role === 'string' ? data.mailbox.role : auth.session.role,
       email: typeof data.mailbox.primaryEmail === 'string' ? data.mailbox.primaryEmail : email,
       stalwartAccountId: typeof data.mailbox.stalwartAccountId === 'string' ? data.mailbox.stalwartAccountId : undefined,
       sharedMailboxes: Array.isArray(data.mailbox.sharedMailboxes) ? data.mailbox.sharedMailboxes : undefined,
