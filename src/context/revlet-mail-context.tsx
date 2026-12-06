@@ -241,7 +241,7 @@ interface RevletMailContextValue {
   // Compose Modal State (including Smart Reply-From Matching & Drafts)
   composeState: ComposePrefill;
   openComposeNew: (defaultFromIdentityId?: string, prefillTo?: string) => void;
-  openSmartReply: (email: JmapEmail, mode?: 'reply' | 'reply_all') => void;
+  openSmartReply: (email: JmapEmail, mode?: 'reply' | 'reply_all', initialBodyText?: string) => void;
   openSmartForward: (email: JmapEmail, asAttachment?: boolean) => Promise<void>;
   openComposeDraft: (draftEmail: JmapEmail) => void;
   saveDraft: (draft: {
@@ -3058,7 +3058,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   };
 
   const openSmartReply = useCallback(
-    (email: JmapEmail, mode?: 'reply' | 'reply_all') => {
+    (email: JmapEmail, mode?: 'reply' | 'reply_all', initialBodyText?: string) => {
       // PRD 5.2.3: Smart Reply-From Matching!
       // When replying to an email sent to an alias or send-as shared mailbox,
       // automatically pre-select that identity as "From" instead of primary_email.
@@ -3075,6 +3075,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const defaultReplyPref = userSettingsRef.current.defaultReplyMode;
       const isReplyAll = mode ? mode === 'reply_all' : defaultReplyPref === 'reply_all';
 
+      const replyToTargets = Array.isArray(email.replyTo) && email.replyTo.length > 0
+        ? email.replyTo.map((r) => r.email.trim()).filter(Boolean)
+        : [email.from.email];
+      const targetToSet = new Set(replyToTargets.map((e) => e.toLowerCase()));
+      const ownedEmails = new Set(sortedJmapIdentities.map((id) => id.email.trim().toLowerCase()));
+      ownedEmails.add(matchedIdentity.email.toLowerCase());
+
       const replyCc: string[] = [];
       const seenCc = new Set<string>();
       if (isReplyAll) {
@@ -3082,14 +3089,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           const eLow = (addrEmail || '').trim().toLowerCase();
           if (
             eLow &&
-            eLow !== matchedIdentity.email.toLowerCase() &&
-            eLow !== email.from.email.toLowerCase() &&
+            !ownedEmails.has(eLow) &&
+            !targetToSet.has(eLow) &&
             !seenCc.has(eLow)
           ) {
             seenCc.add(eLow);
             replyCc.push(addrEmail.trim());
           }
         };
+        if (email.replyTo?.length) pushUniqueCc(email.from.email);
         (email.to || []).forEach((addr) => pushUniqueCc(addr.email));
         (email.cc || []).forEach((addr) => pushUniqueCc(addr.email));
       }
@@ -3110,11 +3118,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         isOpen: true,
         draftId: null,
         fromIdentityId: matchedIdentity.id,
-        to: [email.from.email],
+        to: replyToTargets,
         cc: replyCc,
         bcc: [],
         subject: reSubject,
-        bodyText: '',
+        bodyText: initialBodyText || '',
         quotedText: `On ${new Date(email.receivedAt).toLocaleString()}, ${email.from.name || email.from.email} <${email.from.email}> wrote:\n${quotedLines}`,
         replyToMessageId: email.id,
         replyThreadId: email.threadId || null,
@@ -3129,12 +3137,15 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const openSmartForward = useCallback(
     async (email: JmapEmail, asAttachment = false) => {
-      if (email.isSummaryOnly || (asAttachment && !email.blobId)) {
+      if (email.isSummaryOnly || email.bodyTruncated || (asAttachment && !email.blobId)) {
         const messages = await loadFullThread('', email.id, { byMessageId: true });
         const full = messages.find((message) => message.id === email.id && !message.isSummaryOnly);
         if (!full) {
           toast({ title: 'Could not load the full message to forward', variant: 'destructive' });
           return;
+        }
+        if (full.bodyTruncated && !asAttachment) {
+          toast({ title: 'Message body is large; forwarding truncated inline preview (use Forward as attachment for full .eml)' });
         }
         email = full;
       }

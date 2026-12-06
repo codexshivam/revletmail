@@ -242,12 +242,6 @@ export function JmapWebmailClient({
     previousSharedAddress.current = sharedAddress;
   }, [sharedAddress, selectedAliasFilter]);
   useEffect(() => {
-    if (!viewedAddress) return;
-    const reconcile = () => setSearchRetry(value => value + 1);
-    window.addEventListener('revlet:mail-reconciled', reconcile);
-    return () => window.removeEventListener('revlet:mail-reconciled', reconcile);
-  }, [viewedAddress]);
-  useEffect(() => {
     if (isScheduledFolder || !searchKey) {
       setIsSearchingServer(false);
       setResolvedSearchQuery('');
@@ -389,8 +383,14 @@ export function JmapWebmailClient({
   const [filterFolder, setFilterFolder] = useState('all');
   const [filterHasAttachment, setFilterHasAttachment] = useState(false);
 
-  // Quick reply & thread expansion state
-  const [quickReplyText, setQuickReplyText] = useState('');
+  // Quick reply & thread expansion state (drafts scoped by thread key)
+  const [quickReplyDrafts, setQuickReplyDrafts] = useState<Record<string, string>>({});
+  const quickReplyThreadKey = selectedEmail?.threadId || selectedEmail?.id || '';
+  const quickReplyText = quickReplyThreadKey ? (quickReplyDrafts[quickReplyThreadKey] || '') : '';
+  const setQuickReplyText = (next: string) => {
+    if (!quickReplyThreadKey) return;
+    setQuickReplyDrafts((prev) => ({ ...prev, [quickReplyThreadKey]: next }));
+  };
   const [isSendingQuickReply, setIsSendingQuickReply] = useState(false);
   const [expandedThreadIds, setExpandedThreadIds] = useState<Set<string>>(new Set());
   const [showRecipientsDetails, setShowRecipientsDetails] = useState(false);
@@ -455,7 +455,7 @@ export function JmapWebmailClient({
     setIsRefreshing(true);
     try {
       await refreshMailbox();
-      if (viewedAddress) setSearchRetry(value => value + 1);
+      if (searchKey) setSearchRetry(value => value + 1);
     } catch {
       toast({ title: 'Could not refresh mail', variant: 'destructive' });
     } finally {
@@ -1323,6 +1323,22 @@ export function JmapWebmailClient({
   const [currentPage, setCurrentPage] = useState(1);
   const [requestedPage, setRequestedPage] = useState<{ view: string; page: number } | null>(null);
   const [isPageRequestPending, setIsPageRequestPending] = useState(false);
+  useEffect(() => {
+    if (!searchKey || isScheduledFolder || currentPage !== 1 || requestedPage) return;
+    let lastRefresh = 0;
+    const refresh = () => {
+      if (document.hidden || !navigator.onLine || Date.now() - lastRefresh < 5_000) return;
+      lastRefresh = Date.now();
+      void serverSearchEmails(searchTerm, false, sharedAddress, deliveryAddress, true);
+    };
+    window.addEventListener('revlet:mail-reconciled', refresh);
+    // Indexing can finish without another JMAP message-state change.
+    const timer = searchTerm ? setInterval(refresh, 20_000) : undefined;
+    return () => {
+      window.removeEventListener('revlet:mail-reconciled', refresh);
+      clearInterval(timer);
+    };
+  }, [searchKey, searchTerm, sharedAddress, deliveryAddress, isScheduledFolder, currentPage, requestedPage, serverSearchEmails]);
   const pageRequestRef = React.useRef(0);
   const listScrollRef = React.useRef<HTMLDivElement>(null);
   const trimmedSearch = searchQuery.trim();
@@ -2186,7 +2202,7 @@ export function JmapWebmailClient({
         const cid = normalizeCid((image.getAttribute('src') || '').slice(4));
         const attachment = message.attachments?.find(item => item.cid && normalizeCid(item.cid) === cid);
         if (!attachment || budget <= 0) continue;
-        const query = new URLSearchParams({ blobId: attachment.blobId, name: attachment.name, type: attachment.type, inline: '1' });
+        const query = new URLSearchParams({ messageId: message.id, blobId: attachment.blobId, name: attachment.name, type: attachment.type, inline: '1' });
         try {
           const response = await fetch(`/api/mail/attachments?${query}`, { signal: AbortSignal.timeout(5000) });
           const type = response.headers.get('content-type') || '';
@@ -2444,7 +2460,7 @@ export function JmapWebmailClient({
     try {
       const original = email.blobId ? email : (await loadFullThread('', email.id, { byMessageId: true })).find((item) => item.id === email.id);
       if (!original?.blobId) throw new Error('Email body could not be loaded');
-      const query = new URLSearchParams({ blobId: original.blobId, download: '1', filename: `${safeSubject}.eml` });
+      const query = new URLSearchParams({ messageId: original.id, blobId: original.blobId, download: '1', filename: `${safeSubject}.eml` });
       const response = await fetch(`/api/mail/raw?${query}`, { signal: AbortSignal.timeout(90_000) });
       if (!response.ok || !response.headers.get('content-type')?.startsWith('message/rfc822')) {
         throw new Error('Original message unavailable');
@@ -5222,7 +5238,7 @@ export function JmapWebmailClient({
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 {threadMsg.attachments.map((att) => {
                                   const downloadHref = att.blobId
-                                    ? `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&type=${encodeURIComponent(att.type || 'application/octet-stream')}`
+                                    ? `/api/mail/attachments?messageId=${encodeURIComponent(threadMsg.id)}&blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}`
                                     : undefined;
                                   return (
                                     <div
@@ -5315,7 +5331,11 @@ export function JmapWebmailClient({
                       <div className="flex items-center justify-between pt-1 border-t border-zinc-100">
                         <button
                           type="button"
-                          onClick={() => openSmartReply(latestThreadMessage, "reply")}
+                          onClick={() => {
+                            const draft = quickReplyText;
+                            setQuickReplyText("");
+                            openSmartReply(latestThreadMessage, undefined, draft);
+                          }}
                           className="text-[11px] text-zinc-400 hover:text-zinc-700"
                         >
                           Expand composer
@@ -5340,9 +5360,32 @@ export function JmapWebmailClient({
                                 : ">";
                               const quotedBlock = `On ${new Date(latestThreadMessage.receivedAt).toLocaleString()}, ${latestThreadMessage.from.name || latestThreadMessage.from.email} <${latestThreadMessage.from.email}> wrote:\n${quotedLines}`;
 
+                              const replyToTargets =
+                                Array.isArray(latestThreadMessage.replyTo) && latestThreadMessage.replyTo.length > 0
+                                  ? latestThreadMessage.replyTo.map((r) => r.email.trim()).filter(Boolean)
+                                  : [latestThreadMessage.from.email];
+                              const targetToSet = new Set(replyToTargets.map((e) => e.toLowerCase()));
+                              const ownedSet = new Set(identities.map((id) => id.email.trim().toLowerCase()));
+                              ownedSet.add(matchedReplyIdentity.email.toLowerCase());
+                              const quickCc: string[] = [];
+                              if (userSettings.defaultReplyMode === "reply_all") {
+                                const seenCc = new Set<string>();
+                                const pushCc = (addr: string) => {
+                                  const low = addr.trim().toLowerCase();
+                                  if (low && !ownedSet.has(low) && !targetToSet.has(low) && !seenCc.has(low)) {
+                                    seenCc.add(low);
+                                    quickCc.push(addr.trim());
+                                  }
+                                };
+                                if (latestThreadMessage.replyTo?.length) pushCc(latestThreadMessage.from.email);
+                                (latestThreadMessage.to || []).forEach((a) => pushCc(a.email));
+                                (latestThreadMessage.cc || []).forEach((a) => pushCc(a.email));
+                              }
+
                               const res = await sendOutboundEmail({
                                 fromIdentityId: matchedReplyIdentity.id,
-                                to: [latestThreadMessage.from.email],
+                                to: replyToTargets,
+                                cc: quickCc,
                                 subject: latestThreadMessage.subject.toLowerCase().startsWith("re:")
                                   ? latestThreadMessage.subject
                                   : `Re: ${latestThreadMessage.subject}`,

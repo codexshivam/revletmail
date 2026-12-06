@@ -10,7 +10,6 @@ import {
   StalwartResolutionError,
 } from '@/lib/mail-server-client';
 import { submitOutboundMail } from '@/lib/mail-submission';
-import { requireSession } from '@/lib/route-auth';
 import { fetchSnoozeQueue, isPhysicalFolder, mailboxRole, moveMailMessages, snoozeDate } from '@/lib/mail-folder-actions';
 import { getMailSubjectError } from '@/lib/mail-subject';
 
@@ -26,6 +25,7 @@ const SUMMARY_EMAIL_PROPERTIES = [
   'mailboxIds',
   'keywords',
   'from',
+  'replyTo',
   'to',
   'cc',
   'subject',
@@ -38,6 +38,7 @@ const SUMMARY_EMAIL_PROPERTIES = [
   'references',
   'header:Delivered-To:asText:all',
   'header:X-Original-To:asText:all',
+  'header:List-Unsubscribe:asText',
 ];
 
 const deliveryHeaders = ['Delivered-To', 'X-Original-To'];
@@ -138,6 +139,12 @@ function mapRawJmapEmail(
       ? []
       : [{ name: session.email.split('@')[0], email: session.email }];
 
+  const replyToAddresses = Array.isArray(e.replyTo)
+    ? e.replyTo
+        .filter((r: any) => typeof r?.email === 'string' && r.email.trim())
+        .map((r: any) => ({ name: r.name || r.email, email: r.email.trim() }))
+    : undefined;
+
   const ccAddresses = Array.isArray(e.cc)
     ? e.cc.map((c: any) => ({ name: c.name || c.email, email: c.email }))
     : undefined;
@@ -187,7 +194,9 @@ function mapRawJmapEmail(
   const listUnsubHeader = rawHeaders.find(
     (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
   );
-  const listUnsubscribe = listUnsubHeader?.value ? String(listUnsubHeader.value) : undefined;
+  const listUnsubscribe = typeof e['header:List-Unsubscribe:asText'] === 'string'
+    ? e['header:List-Unsubscribe:asText']
+    : typeof listUnsubHeader?.value === 'string' ? listUnsubHeader.value.trim() : undefined;
   const mdnHeader = rawHeaders.find(
     (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'disposition-notification-to'
   );
@@ -222,6 +231,7 @@ function mapRawJmapEmail(
     ...(dispositionNotificationTo ? { dispositionNotificationTo } : {}),
     ...(readReceiptSent ? { readReceiptSent } : {}),
     from: fromAddress,
+    ...(replyToAddresses?.length ? { replyTo: replyToAddresses } : {}),
     to: toAddresses,
     cc: ccAddresses,
     bcc: bccAddresses,
@@ -268,8 +278,7 @@ export async function GET(req: NextRequest) {
     || deliveryAddress.length > 320 || ['id', 'threadId', 'sinceState'].some(key => requestUrl.searchParams.has(key)))) {
     return NextResponse.json({ ok: false, error: 'Invalid mailbox address filter.' }, { status: 400 });
   }
-  const isSearch = Boolean(requestUrl.searchParams.get('q')?.trim());
-  const auth = isSearch || addressFilter ? await requireLiveMailSession(req) : requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
   if (sharedMailbox && (!session.sharedMailboxes?.some(grant =>
@@ -860,7 +869,7 @@ function extractEmail(raw: string): string {
  * (Email/set + EmailSubmission/set).
  */
 export async function POST(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 

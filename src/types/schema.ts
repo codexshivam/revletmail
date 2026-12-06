@@ -231,6 +231,7 @@ export interface JmapEmail {
   dispositionNotificationTo?: string;
   readReceiptSent?: boolean;
   from: JmapEmailAddress;
+  replyTo?: JmapEmailAddress[];
   to: JmapEmailAddress[];
   cc?: JmapEmailAddress[];
   bcc?: JmapEmailAddress[];
