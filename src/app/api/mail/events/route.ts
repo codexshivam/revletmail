@@ -136,7 +136,10 @@ export async function GET(req: NextRequest) {
       }, 25000);
 
       // Close cleanly before serverless gateway timeout (~28s) to avoid HTTP 500/504
-      maxLifetimeTimer = setTimeout(close, 22_000);
+      maxLifetimeTimer = setTimeout(() => {
+        sendEvent('stream-end', { reason: 'rotate' });
+        close();
+      }, 22_000);
 
       req.signal.addEventListener('abort', close, { once: true });
       if (req.signal.aborted) close();

@@ -808,7 +808,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           jmapStateRef.current = data.state;
         }
       } catch {
-        if (isCurrent() && jmapStateRef.current === sinceState) await reload();
+        // Keep cached emails and jmapStateRef intact on transient network errors; next reconcile retries.
       }
     };
 
@@ -1563,6 +1563,20 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           syncChannel?.postMessage({ type: 'MAIL_UPDATE', ts: Date.now() });
         } catch {}
       });
+      eventSource.addEventListener('stream-end', () => {
+        isSseConnected = false;
+        sseFailures = 0;
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        if (!isUnmounted && !document.hidden && navigator.onLine && !reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            startLeaderSse();
+          }, 5_000);
+        }
+      });
       eventSource.onerror = () => {
         isSseConnected = false;
         sseFailures += 1;
@@ -1600,6 +1614,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
 
     // Reconcile deltas on network reconnect and pause/resume SSE when tab visibility changes
+    let lastVisibilitySync = 0;
     const handleVisibilityOrOnline = () => {
       if (isUnmounted) return;
       if (document.hidden || !navigator.onLine) {
@@ -1609,6 +1624,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       if (isLeader && !eventSource) {
         startLeaderSse();
       }
+      const now = Date.now();
+      if (now - lastVisibilitySync < 10_000) return;
+      lastVisibilitySync = now;
       void syncEmailDeltas();
     };
     const handlePageShow = (event: PageTransitionEvent) => {

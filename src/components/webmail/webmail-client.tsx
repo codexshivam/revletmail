@@ -2188,12 +2188,10 @@ export function JmapWebmailClient({
       setExpandedThreadIds(new Set());
       return;
     }
-    const latestId =
-      activeThreadEmails.length > 0
-        ? activeThreadEmails[activeThreadEmails.length - 1].id
-        : selectedEmail.id;
-    setExpandedThreadIds(new Set([selectedEmail.id, latestId]));
-  }, [selectedEmail?.id, activeThreadEmails.length]);
+    const latestId = latestThreadMessage?.id || selectedEmail.id;
+    const unreadIds = activeThreadEmails.filter((m) => m.isUnread).map((m) => m.id);
+    setExpandedThreadIds(new Set([selectedEmail.id, latestId, ...unreadIds]));
+  }, [selectedEmail?.id, activeThreadEmails.length, latestThreadMessage?.id]);
 
   const startIdx = filteredEmails.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
   const endIdx = Math.min(safePage * pageSize, filteredEmails.length);
@@ -4494,7 +4492,8 @@ export function JmapWebmailClient({
                     (threadMsg, idx, arr) => {
                       const isExpanded =
                         arr.length === 1 || expandedThreadIds.has(threadMsg.id);
-                      const isLatestInThread = idx === arr.length - 1;
+                      const isLatestInThread =
+                        threadMsg.id === (latestThreadMessage?.id ?? arr[arr.length - 1]?.id);
                       const senderDisplay =
                         threadMsg.from.name || threadMsg.from.email || "Unknown";
                       const senderInitial = senderDisplay.charAt(0).toUpperCase();
