@@ -13,14 +13,16 @@ import {
 } from '@/lib/mail-server-client';
 import {
   fetchPersistedUserState,
+  normalizeImapPopSettings,
   resolveSettingsWrite,
   savePersistedUserState,
   settingsWriter,
   type MailSettings,
+  type OrgImapPopPolicy,
   type PersistedUserState,
 } from '@/lib/user-settings-store';
 
-export type { MailSettings };
+export type { MailSettings, OrgImapPopPolicy };
 
 async function jmapRequest(
   session: MailUserSession,
@@ -311,6 +313,7 @@ export async function GET(req: NextRequest) {
     ok: true,
     persisted: Boolean(state.persisted),
     settings: state.settings,
+    orgImapPopPolicy: state.orgImapPopPolicy,
     identityOverrides: state.identityOverrides,
     snippets: state.snippets,
     rules: state.rules,
@@ -374,6 +377,9 @@ export async function PUT(req: NextRequest) {
         state.settings.trustedSenders = s.trustedSenders
           .map((e: unknown) => String(e).trim().toLowerCase())
           .filter(Boolean);
+      }
+      if (s.imapPop && typeof s.imapPop === 'object' && state.orgImapPopPolicy?.allowUserOverride !== false) {
+        state.settings.imapPop = normalizeImapPopSettings(s.imapPop, state.settings.imapPop);
       }
     }
 
@@ -508,6 +514,7 @@ export async function PUT(req: NextRequest) {
       persisted: true,
       sieveSynced,
       settings: state.settings,
+      orgImapPopPolicy: state.orgImapPopPolicy,
       identityOverrides: state.identityOverrides,
       snippets: state.snippets,
       rules: state.rules,

@@ -1654,8 +1654,8 @@ export function JmapWebmailClient({
         setUnknownFolderSlug(null);
         if (activeFolder !== slug) {
           setActiveFolder(slug as JmapFolderRole);
-          setSelectedEmailId(null);
         }
+        setSelectedEmailId(null);
       } else {
         setUnknownFolderSlug(decodeURIComponent(folderMatch[1]));
         if (selectedEmailId !== null) {
@@ -1674,20 +1674,6 @@ export function JmapWebmailClient({
     VALID_URL_FOLDERS,
     routeThreadRetryNonce,
   ]);
-
-  // Auto-select the first conversation on desktop when a folder loads and nothing is selected
-  useEffect(() => {
-    if (typeof window === 'undefined' || window.innerWidth < 768) return;
-    if (isScheduledFolder || unknownFolderSlug || activeFolder === 'drafts') return;
-    if (pathname?.startsWith('/mail/thread/') || pathname?.startsWith('/mail/compose/')) return;
-    if (selectedEmailId && paginatedEmails.some((m) => m.id === selectedEmailId)) return;
-    if (!isEmailsLoading && paginatedEmails.length > 0) {
-      const first = paginatedEmails[0];
-      if (first && first.folder !== 'drafts') {
-        setSelectedEmailId(first.id);
-      }
-    }
-  }, [activeFolder, isScheduledFolder, unknownFolderSlug, pathname, selectedEmailId, paginatedEmails, isEmailsLoading]);
 
   // When closing the composer on a /mail/compose/[draftId] route, return to originating folder or Drafts
   useEffect(() => {
@@ -5377,30 +5363,96 @@ export function JmapWebmailClient({
                                 (latestThreadMessage.cc || []).forEach((a) => pushCc(a.email));
                               }
 
-                              const res = await sendOutboundEmail({
+                              const stashedBody = quickReplyText.trim();
+                              const stashedThreadKey = quickReplyThreadKey;
+                              const replyPayload = {
                                 fromIdentityId: matchedReplyIdentity.id,
                                 to: replyToTargets,
                                 cc: quickCc,
                                 subject: latestThreadMessage.subject.toLowerCase().startsWith("re:")
                                   ? latestThreadMessage.subject
                                   : `Re: ${latestThreadMessage.subject}`,
-                                bodyText: quickReplyText.trim(),
+                                bodyText: stashedBody,
                                 quotedText: quotedBlock,
                                 inReplyTo: parentMsgId ? [parentMsgId] : [],
                                 references: nextRefs,
                                 threadId: latestThreadMessage.threadId || null,
-                              });
-                              if (res.ok) {
-                                toast({ title: res.deliveryState === 'queued' ? 'Reply sent for delivery' : 'Reply sent', mailMotion: 'send' });
-                                setQuickReplyText("");
-                              } else {
-                                toast({
-                                  title: "Could not send reply",
-                                  description: res.smtpMessage?.includes('awaiting confirmation') ? 'Check Sent before trying again.' : undefined,
-                                  variant: "destructive",
-                                });
+                              };
+
+                              const dispatchQuickReply = async () => {
+                                setIsSendingQuickReply(true);
+                                try {
+                                  const res = await sendOutboundEmail(replyPayload);
+                                  if (res.ok) {
+                                    toast({ title: res.deliveryState === 'queued' ? 'Reply sent for delivery' : 'Reply sent', mailMotion: 'send' });
+                                  } else {
+                                    if (stashedThreadKey) {
+                                      setQuickReplyDrafts((prev) => ({ ...prev, [stashedThreadKey]: prev[stashedThreadKey] || stashedBody }));
+                                    }
+                                    toast({
+                                      title: "Could not send reply",
+                                      description: res.smtpMessage?.includes('awaiting confirmation') ? 'Check Sent before trying again.' : undefined,
+                                      variant: "destructive",
+                                    });
+                                  }
+                                } finally {
+                                  setIsSendingQuickReply(false);
+                                }
+                              };
+
+                              setQuickReplyText("");
+                              const undoSeconds = userSettings?.undoSendSeconds ?? 5;
+                              if (undoSeconds === 0) {
+                                await dispatchQuickReply();
+                                return;
                               }
-                            } finally {
+
+                              let undoAvailable = true;
+                              const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+                                if (!undoAvailable) return;
+                                e.preventDefault();
+                                e.returnValue = '';
+                              };
+                              if (typeof window !== 'undefined') {
+                                window.addEventListener('beforeunload', handleBeforeUnload);
+                              }
+                              const timer = setTimeout(() => {
+                                if (!undoAvailable) return;
+                                undoAvailable = false;
+                                if (typeof window !== 'undefined') {
+                                  window.removeEventListener('beforeunload', handleBeforeUnload);
+                                }
+                                pendingQuickSend.dismiss();
+                                void dispatchQuickReply();
+                              }, undoSeconds * 1000);
+
+                              const pendingQuickSend = toast({
+                                title: 'Send pending',
+                                description: `Sending reply in ${undoSeconds} s`,
+                                duration: undoSeconds * 1000 + 1000,
+                                action: (
+                                  <button
+                                    type="button"
+                                    className="px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:text-white"
+                                    onClick={() => {
+                                      if (!undoAvailable) return;
+                                      undoAvailable = false;
+                                      clearTimeout(timer);
+                                      if (typeof window !== 'undefined') {
+                                        window.removeEventListener('beforeunload', handleBeforeUnload);
+                                      }
+                                      pendingQuickSend.dismiss();
+                                      if (stashedThreadKey) {
+                                        setQuickReplyDrafts((prev) => ({ ...prev, [stashedThreadKey]: stashedBody }));
+                                      }
+                                      toast({ title: 'Reply cancelled — text restored' });
+                                    }}
+                                  >
+                                    Undo
+                                  </button>
+                                ),
+                              });
+                            } catch {
                               setIsSendingQuickReply(false);
                             }
                           }}

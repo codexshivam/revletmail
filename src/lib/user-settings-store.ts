@@ -1,5 +1,67 @@
 import { DEFAULT_MAIL_PAGE_SIZE, normalizeMailPageSize } from '@/lib/mail-pagination';
 
+export interface ImapPopSettings {
+  popStatus: 'disabled' | 'all' | 'from_now';
+  popDeleteBehavior: 'keep' | 'mark_read' | 'archive' | 'delete';
+  imapEnabled: boolean;
+  imapAutoExpunge: boolean;
+  imapExpungeAction: 'archive' | 'trash' | 'delete_forever';
+  imapFolderSizeLimit: 'unlimited' | 1000 | 2000 | 5000 | 10000;
+}
+
+export interface OrgImapPopPolicy {
+  externalClientsEnabled: boolean;
+  allowUserOverride: boolean;
+  enforcedSettings?: ImapPopSettings | null;
+}
+
+export const DEFAULT_IMAP_POP_SETTINGS: ImapPopSettings = {
+  popStatus: 'disabled',
+  popDeleteBehavior: 'keep',
+  imapEnabled: true,
+  imapAutoExpunge: true,
+  imapExpungeAction: 'archive',
+  imapFolderSizeLimit: 'unlimited',
+};
+
+export function normalizeImapPopSettings(raw: unknown, fallback = DEFAULT_IMAP_POP_SETTINGS): ImapPopSettings {
+  const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const popStatus =
+    input.popStatus === 'all' || input.popStatus === 'from_now' || input.popStatus === 'disabled'
+      ? input.popStatus
+      : fallback.popStatus;
+  const popDeleteBehavior =
+    input.popDeleteBehavior === 'keep' ||
+    input.popDeleteBehavior === 'mark_read' ||
+    input.popDeleteBehavior === 'archive' ||
+    input.popDeleteBehavior === 'delete'
+      ? input.popDeleteBehavior
+      : fallback.popDeleteBehavior;
+  const imapEnabled = typeof input.imapEnabled === 'boolean' ? input.imapEnabled : fallback.imapEnabled;
+  const imapAutoExpunge =
+    typeof input.imapAutoExpunge === 'boolean' ? input.imapAutoExpunge : fallback.imapAutoExpunge;
+  const imapExpungeAction =
+    input.imapExpungeAction === 'archive' ||
+    input.imapExpungeAction === 'trash' ||
+    input.imapExpungeAction === 'delete_forever'
+      ? input.imapExpungeAction
+      : fallback.imapExpungeAction;
+  const rawLimit = input.imapFolderSizeLimit;
+  const imapFolderSizeLimit =
+    rawLimit === 'unlimited' || rawLimit === 1000 || rawLimit === 2000 || rawLimit === 5000 || rawLimit === 10000
+      ? rawLimit
+      : fallback.imapFolderSizeLimit;
+
+  return {
+    popStatus,
+    popDeleteBehavior,
+    imapEnabled,
+    imapAutoExpunge,
+    imapExpungeAction,
+    imapFolderSizeLimit,
+  };
+}
+
 export interface MailSettings {
   pageSize: number;
   undoSendSeconds: number;
@@ -12,10 +74,12 @@ export interface MailSettings {
   theme?: 'light' | 'dark';
   blockedSenders: string[];
   trustedSenders: string[];
+  imapPop?: ImapPopSettings;
 }
 
 export interface PersistedUserState {
   settings: MailSettings;
+  orgImapPopPolicy?: OrgImapPopPolicy;
   identityOverrides: Record<string, { name: string; htmlSignature: string }>;
   snippets: Array<{ id: string; title: string; body: string; shortcut?: string }>;
   rules: Array<{
@@ -43,6 +107,7 @@ const DEFAULT_SETTINGS: MailSettings = {
   desktopNotifications: false,
   blockedSenders: [],
   trustedSenders: [],
+  imapPop: { ...DEFAULT_IMAP_POP_SETTINGS },
 };
 
 function defaultUserState(): PersistedUserState {
@@ -100,7 +165,24 @@ export async function fetchPersistedUserState(
         trustedSenders: Array.isArray(data.settings?.trustedSenders)
           ? data.settings.trustedSenders
           : fallback.settings.trustedSenders,
+        imapPop: normalizeImapPopSettings(
+          data.settings?.imapPop ?? data.orgImapPopPolicy?.enforcedSettings,
+          DEFAULT_IMAP_POP_SETTINGS
+        ),
       },
+      orgImapPopPolicy: data.orgImapPopPolicy
+        ? {
+            externalClientsEnabled: data.orgImapPopPolicy.externalClientsEnabled !== false,
+            allowUserOverride: data.orgImapPopPolicy.allowUserOverride !== false,
+            enforcedSettings: data.orgImapPopPolicy.enforcedSettings
+              ? normalizeImapPopSettings(data.orgImapPopPolicy.enforcedSettings)
+              : null,
+          }
+        : {
+            externalClientsEnabled: true,
+            allowUserOverride: true,
+            enforcedSettings: null,
+          },
       identityOverrides:
         data.identityOverrides && typeof data.identityOverrides === 'object'
           ? data.identityOverrides

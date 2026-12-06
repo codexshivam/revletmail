@@ -19,7 +19,6 @@ import { useRevletMail } from '@/context/revlet-mail-context';
 import { MAIL_PAGE_SIZES, normalizeMailPageSize } from '@/lib/mail-pagination';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import {
-  Settings,
   User,
   Sliders,
   Shield,
@@ -49,6 +48,7 @@ import {
   ListOrdered,
   Link2,
   RemoveFormatting,
+  Server,
 } from 'lucide-react';
 import { StepUpMfaModal } from './step-up-mfa-modal';
 import { cn } from '@/lib/utils';
@@ -61,8 +61,8 @@ interface GmailSettingsModalProps {
   initialTab?: SettingsTab;
 }
 
-type SettingsTab = 'general' | 'accounts' | 'snippets' | 'filters' | 'app-passwords' | 'signin-security' | 'password' | 'data-privacy';
-const SETTINGS_TABS = ['general', 'accounts', 'snippets', 'filters', 'app-passwords', 'signin-security', 'password', 'data-privacy'];
+type SettingsTab = 'general' | 'accounts' | 'snippets' | 'filters' | 'imap-pop' | 'app-passwords' | 'signin-security' | 'password' | 'data-privacy';
+const SETTINGS_TABS = ['general', 'accounts', 'snippets', 'filters', 'imap-pop', 'app-passwords', 'signin-security', 'password', 'data-privacy'];
 
 export function GmailSettingsModal({
   isOpen,
@@ -76,6 +76,7 @@ export function GmailSettingsModal({
     sortedJmapIdentities,
     updateIdentityProfile,
     userSettings,
+    orgImapPopPolicy,
     updateUserSettings,
   } = useRevletMail();
   const { toast } = useToast();
@@ -193,6 +194,26 @@ export function GmailSettingsModal({
   const [newestOnTop, setNewestOnTop] = useState(userSettings?.newestOnTop ?? false);
   const [desktopNotifications, setDesktopNotifications] = useState(
     userSettings?.desktopNotifications ?? false
+  );
+
+  // IMAP & POP Settings State
+  const [popStatus, setPopStatus] = useState<'disabled' | 'all' | 'from_now'>(
+    userSettings?.imapPop?.popStatus ?? 'disabled'
+  );
+  const [popDeleteBehavior, setPopDeleteBehavior] = useState<'keep' | 'mark_read' | 'archive' | 'delete'>(
+    userSettings?.imapPop?.popDeleteBehavior ?? 'keep'
+  );
+  const [imapEnabled, setImapEnabled] = useState<boolean>(
+    userSettings?.imapPop?.imapEnabled ?? true
+  );
+  const [imapAutoExpunge, setImapAutoExpunge] = useState<boolean>(
+    userSettings?.imapPop?.imapAutoExpunge ?? true
+  );
+  const [imapExpungeAction, setImapExpungeAction] = useState<'archive' | 'trash' | 'delete_forever'>(
+    userSettings?.imapPop?.imapExpungeAction ?? 'archive'
+  );
+  const [imapFolderSizeLimit, setImapFolderSizeLimit] = useState<'unlimited' | 1000 | 2000 | 5000 | 10000>(
+    userSettings?.imapPop?.imapFolderSizeLimit ?? 'unlimited'
   );
 
   // Identity & Signature State
@@ -512,6 +533,16 @@ export function GmailSettingsModal({
       setNewestOnTop(userSettings.newestOnTop ?? false);
       setDesktopNotifications(userSettings.desktopNotifications ?? false);
       setBlockedSenders(userSettings.blockedSenders || []);
+      const effectiveImapPop =
+        orgImapPopPolicy?.allowUserOverride === false && orgImapPopPolicy.enforcedSettings
+          ? orgImapPopPolicy.enforcedSettings
+          : userSettings.imapPop;
+      setPopStatus(effectiveImapPop?.popStatus ?? 'disabled');
+      setPopDeleteBehavior(effectiveImapPop?.popDeleteBehavior ?? 'keep');
+      setImapEnabled(effectiveImapPop?.imapEnabled ?? true);
+      setImapAutoExpunge(effectiveImapPop?.imapAutoExpunge ?? true);
+      setImapExpungeAction(effectiveImapPop?.imapExpungeAction ?? 'archive');
+      setImapFolderSizeLimit(effectiveImapPop?.imapFolderSizeLimit ?? 'unlimited');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -566,6 +597,18 @@ export function GmailSettingsModal({
           newestOnTop,
           desktopNotifications,
           blockedSenders,
+          ...(orgImapPopPolicy?.allowUserOverride !== false
+            ? {
+                imapPop: {
+                  popStatus,
+                  popDeleteBehavior,
+                  imapEnabled,
+                  imapAutoExpunge,
+                  imapExpungeAction,
+                  imapFolderSizeLimit,
+                },
+              }
+            : {}),
         },
         true
       );
@@ -751,28 +794,28 @@ export function GmailSettingsModal({
     },
     {
       id: 'snippets',
-      label: 'Saved Text',
-      description: 'Text you can insert while writing',
+      label: 'Templates',
+      description: 'Reusable snippets you can insert while writing',
       icon: FileText,
       group: 'preferences',
     },
     {
       id: 'filters',
-      label: 'Filters & Blocked Senders',
-      description: 'Organize incoming mail',
+      label: 'Blocking & Filters',
+      description: 'Organize incoming mail and blocked senders',
       icon: Shield,
       group: 'preferences',
     },
     {
-      id: 'app-passwords',
-      label: 'App Passwords',
-      description: 'Device passwords for IMAP, POP3 and SMTP',
-      icon: Smartphone,
-      group: 'security',
+      id: 'imap-pop',
+      label: 'IMAP & POP',
+      description: 'POP download, IMAP access and folder limits',
+      icon: Server,
+      group: 'preferences',
     },
     {
       id: 'signin-security',
-      label: 'Sign-in Security',
+      label: 'Multi-factor Authentication',
       description: 'Passkeys, verification codes and account activity',
       icon: KeyRound,
       group: 'security',
@@ -786,24 +829,30 @@ export function GmailSettingsModal({
     },
     {
       id: 'data-privacy',
-      label: 'Data & Privacy',
-      description: 'Legal documents, data requests, and privacy contact',
+      label: 'Your Data with Revlet',
+      description: 'Policies, encryption architecture and telemetry',
       icon: Shield,
+      group: 'security',
+    },
+    {
+      id: 'app-passwords',
+      label: 'App Passwords',
+      description: 'Device passwords for IMAP, POP3 and SMTP',
+      icon: Smartphone,
       group: 'security',
     },
   ];
 
   const activeSectionMeta = settingsSections.find(section => section.id === activeTab) ?? settingsSections[0];
   const canSaveSettings = generalDirty || identityDirty || filtersDirty;
-  const showSave = canSaveSettings || activeTab === 'general' || activeTab === 'accounts' || activeTab === 'filters';
+  const showSave = canSaveSettings || activeTab === 'general' || activeTab === 'accounts' || activeTab === 'filters' || activeTab === 'imap-pop';
   const passwordTab = activeTab === 'password';
   const busy = isSaving || isUpdatingPassword;
   const privacyLinks = [
-    { label: 'Privacy policy', detail: 'How RevletMail handles your data', href: 'https://revlet.me/privacy/' },
-    { label: 'Terms of service', detail: 'Terms for using RevletMail', href: 'https://revlet.me/terms/' },
-    { label: 'Cookie policy', detail: 'Cookies and similar technologies', href: 'https://revlet.me/cookies/' },
-    { label: 'Data requests', detail: 'Request access, export, or erasure', href: 'https://app.revlet.me/management/settings#privacy' },
-    { label: 'Privacy contact', detail: 'revlet@shivm.co', href: 'mailto:revlet@shivm.co' },
+    { label: 'Privacy Policy', detail: 'How RevletMail collects and processes data', href: 'https://revlet.me/privacy/' },
+    { label: 'Terms of Service', detail: 'Service terms for using RevletMail', href: 'https://revlet.me/terms/' },
+    { label: 'Cookie Policy', detail: 'Essential storage and optional telemetry', href: 'https://revlet.me/cookies/' },
+    { label: 'Security Whitepaper', detail: 'Cryptographic architecture, JMAP isolation, and compliance controls', href: 'https://revlet.me/security/whitepaper/' },
   ];
 
   useEffect(() => {
@@ -827,10 +876,7 @@ export function GmailSettingsModal({
                 <ChevronLeft aria-hidden="true" />
               </Button>
             )}
-            <span aria-hidden="true" className={cn('size-9 shrink-0 place-items-center rounded-lg bg-zinc-100 text-zinc-700', mobileView === 'detail' ? 'hidden lg:grid' : 'grid')}>
-              <Settings className="size-4" />
-            </span>
-            <DialogTitle className="min-w-0 text-lg font-semibold tracking-tight">RevletMail settings</DialogTitle>
+            <DialogTitle className="min-w-0 text-lg font-semibold tracking-tight">Settings</DialogTitle>
           </div>
           <Button type="button" size="icon" variant="ghost" aria-label="Close settings" className="size-11 shrink-0" onClick={requestClose}>
             <X aria-hidden="true" />
@@ -1615,6 +1661,308 @@ export function GmailSettingsModal({
           </div>
           )}
 
+          {/* 5. IMAP & POP TAB */}
+          {activeTab === 'imap-pop' && (() => {
+            const orgLocked = orgImapPopPolicy?.externalClientsEnabled === false || orgImapPopPolicy?.allowUserOverride === false;
+            return (
+              <div className="divide-y divide-zinc-200/80 border-y border-zinc-200/80 max-w-none">
+                {orgImapPopPolicy?.externalClientsEnabled === false && (
+                  <div className="py-3.5">
+                    <div className="border-l-2 border-zinc-900 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700">
+                      <span className="font-semibold text-zinc-900">Disabled by organization:</span>{' '}
+                      Your organization administrator has disabled external IMAP and POP mail clients. Contact your administrator to re-enable external access.
+                    </div>
+                  </div>
+                )}
+
+                {orgImapPopPolicy?.externalClientsEnabled !== false && orgImapPopPolicy?.allowUserOverride === false && (
+                  <div className="py-3.5">
+                    <div className="border-l-2 border-zinc-900 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700">
+                      <span className="font-semibold text-zinc-900">Managed by organization:</span>{' '}
+                      IMAP &amp; POP settings are locked to your organization&apos;s defaults and cannot be changed per account.
+                    </div>
+                  </div>
+                )}
+
+                {/* POP download */}
+                <div className="py-5 space-y-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-950">POP download</h3>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Download your RevletMail messages into desktop or third-party mail clients over POP3.
+                      </p>
+                    </div>
+                    <a
+                      href="https://revlet.me/docs/mailconfiguration#pop"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-950 underline underline-offset-4"
+                    >
+                      <span>Learn more</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+
+                  <div className="space-y-3 pl-0.5">
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-zinc-700">1. Status:</div>
+                      <div className="space-y-2 pl-2">
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="popStatus"
+                            value="disabled"
+                            checked={popStatus === 'disabled'}
+                            disabled={orgLocked}
+                            onChange={() => setPopStatus('disabled')}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>POP is disabled</span>
+                        </label>
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="popStatus"
+                            value="all"
+                            checked={popStatus === 'all'}
+                            disabled={orgLocked}
+                            onChange={() => setPopStatus('all')}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Enable POP for all mail <span className="text-xs text-zinc-500">(even mail that has already been downloaded)</span></span>
+                        </label>
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="popStatus"
+                            value="from_now"
+                            checked={popStatus === 'from_now'}
+                            disabled={orgLocked}
+                            onChange={() => setPopStatus('from_now')}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Enable POP for mail that arrives from now on</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <label htmlFor="pop-delete-behavior" className="block text-xs font-medium text-zinc-700">
+                        2. When messages are accessed with POP
+                      </label>
+                      <div className="pl-2">
+                        <select
+                          id="pop-delete-behavior"
+                          value={popDeleteBehavior}
+                          disabled={orgLocked || popStatus === 'disabled'}
+                          onChange={(e) => setPopDeleteBehavior(e.target.value as 'keep' | 'mark_read' | 'archive' | 'delete')}
+                          className="h-9 w-full max-w-sm rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-400"
+                        >
+                          <option value="keep">keep RevletMail&apos;s copy in the Inbox</option>
+                          <option value="mark_read">mark RevletMail&apos;s copy as read</option>
+                          <option value="archive">archive RevletMail&apos;s copy</option>
+                          <option value="delete">delete RevletMail&apos;s copy</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="pt-1 text-xs text-zinc-600">
+                      <span>3. Configure your email client (e.g. Outlook, Apple Mail, Thunderbird) — </span>
+                      <a
+                        href="https://revlet.me/docs/mailconfiguration#pop"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 font-medium text-zinc-900 hover:underline underline-offset-4"
+                      >
+                        <span>Configuration instructions</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+
+                {/* IMAP access */}
+                <div className="py-5 space-y-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-zinc-950">IMAP access</h3>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Access RevletMail from other clients using IMAP (two-way folder sync).
+                      </p>
+                    </div>
+                    <a
+                      href="https://revlet.me/docs/mailconfiguration#imap"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-950 underline underline-offset-4"
+                    >
+                      <span>Learn more</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+
+                  <div className="space-y-4 pl-0.5">
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-zinc-700">Status:</div>
+                      <div className="flex flex-wrap gap-5 pl-2">
+                        <label className={cn('flex items-center gap-2 text-sm', orgLocked ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapEnabled"
+                            checked={imapEnabled === true}
+                            disabled={orgLocked}
+                            onChange={() => setImapEnabled(true)}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Enable IMAP</span>
+                        </label>
+                        <label className={cn('flex items-center gap-2 text-sm', orgLocked ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapEnabled"
+                            checked={imapEnabled === false}
+                            disabled={orgLocked}
+                            onChange={() => setImapEnabled(false)}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Disable IMAP</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-zinc-700">When I mark a message in IMAP as deleted:</div>
+                      <div className="space-y-2 pl-2">
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked || !imapEnabled ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapAutoExpunge"
+                            checked={imapAutoExpunge === true}
+                            disabled={orgLocked || !imapEnabled}
+                            onChange={() => setImapAutoExpunge(true)}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Auto-Expunge on — Immediately update the server. <span className="text-xs text-zinc-500">(default)</span></span>
+                        </label>
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked || !imapEnabled ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapAutoExpunge"
+                            checked={imapAutoExpunge === false}
+                            disabled={orgLocked || !imapEnabled}
+                            onChange={() => setImapAutoExpunge(false)}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Auto-Expunge off — Wait for the client to update the server.</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-zinc-700">
+                        When a message is marked as deleted and expunged from the last visible IMAP folder:
+                      </div>
+                      <div className="space-y-2 pl-2">
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapExpungeAction"
+                            value="archive"
+                            checked={imapExpungeAction === 'archive'}
+                            disabled={orgLocked || !imapEnabled || imapAutoExpunge}
+                            onChange={() => setImapExpungeAction('archive')}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Archive the message <span className="text-xs text-zinc-500">(default)</span></span>
+                        </label>
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapExpungeAction"
+                            value="trash"
+                            checked={imapExpungeAction === 'trash'}
+                            disabled={orgLocked || !imapEnabled || imapAutoExpunge}
+                            onChange={() => setImapExpungeAction('trash')}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Move the message to the Trash</span>
+                        </label>
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapExpungeAction"
+                            value="delete_forever"
+                            checked={imapExpungeAction === 'delete_forever'}
+                            disabled={orgLocked || !imapEnabled || imapAutoExpunge}
+                            onChange={() => setImapExpungeAction('delete_forever')}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Immediately delete the message forever</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-zinc-700">Folder size limits</div>
+                      <div className="space-y-2 pl-2">
+                        <label className={cn('flex items-center gap-2.5 text-sm', orgLocked || !imapEnabled ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                          <input
+                            type="radio"
+                            name="imapFolderLimitMode"
+                            checked={imapFolderSizeLimit === 'unlimited'}
+                            disabled={orgLocked || !imapEnabled}
+                            onChange={() => setImapFolderSizeLimit('unlimited')}
+                            className="h-3.5 w-3.5 accent-zinc-900"
+                          />
+                          <span>Do not limit the number of messages in an IMAP folder <span className="text-xs text-zinc-500">(default)</span></span>
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <label className={cn('flex items-center gap-2.5 text-sm', orgLocked || !imapEnabled ? 'text-zinc-400 cursor-not-allowed' : 'text-zinc-800 cursor-pointer')}>
+                            <input
+                              type="radio"
+                              name="imapFolderLimitMode"
+                              checked={imapFolderSizeLimit !== 'unlimited'}
+                              disabled={orgLocked || !imapEnabled}
+                              onChange={() => setImapFolderSizeLimit(1000)}
+                              className="h-3.5 w-3.5 accent-zinc-900"
+                            />
+                            <span>Limit IMAP folders to contain no more than this many messages</span>
+                          </label>
+                          <select
+                            aria-label="IMAP folder size limit"
+                            value={imapFolderSizeLimit === 'unlimited' ? 1000 : imapFolderSizeLimit}
+                            disabled={orgLocked || !imapEnabled || imapFolderSizeLimit === 'unlimited'}
+                            onChange={(e) => setImapFolderSizeLimit(Number(e.target.value) as 1000 | 2000 | 5000 | 10000)}
+                            className="h-8 rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-mono text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-400"
+                          >
+                            <option value={1000}>1,000</option>
+                            <option value={2000}>2,000</option>
+                            <option value={5000}>5,000</option>
+                            <option value={10000}>10,000</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-1 text-xs text-zinc-600">
+                      <span>Configure your email client (e.g. Outlook, Thunderbird, iPhone) — </span>
+                      <a
+                        href="https://revlet.me/docs/mailconfiguration#imap"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 font-medium text-zinc-900 hover:underline underline-offset-4"
+                      >
+                        <span>Configuration instructions</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* 5. APP PASSWORDS TAB */}
           {activeTab === 'app-passwords' && (
             <div className="space-y-6 max-w-none">
@@ -2197,21 +2545,44 @@ export function GmailSettingsModal({
             </div>
           )}
                 {activeTab === 'data-privacy' && (
-                  <div className="space-y-4">
-                    <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                  <div className="divide-y divide-zinc-200/80 border-y border-zinc-200/80">
+                    <div className="py-4">
+                      <h3 className="text-xs font-semibold text-zinc-900 mb-2">Security &amp; Encryption Architecture</h3>
+                      <dl className="divide-y divide-zinc-100 text-xs">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
+                          <dt className="text-zinc-500">Transport &amp; Inbound TLS</dt>
+                          <dd className="font-mono text-zinc-900">TLS 1.3 · MTA-STS Enforced</dd>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
+                          <dt className="text-zinc-500">Session &amp; Token Cryptography</dt>
+                          <dd className="font-mono text-zinc-900">AES-256-GCM · HttpOnly Signed Cookies</dd>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
+                          <dt className="text-zinc-500">Mail &amp; Attachment Storage</dt>
+                          <dd className="font-mono text-zinc-900">Stalwart JMAP · Cloudflare R2 (APAC)</dd>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
+                          <dt className="text-zinc-500">Inbound Malware &amp; Spam Filtering</dt>
+                          <dd className="font-mono text-zinc-900">ClamAV Milter · Stalwart Content Filter</dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="divide-y divide-zinc-100">
                       {privacyLinks.map(link => (
                         <a key={link.href} href={link.href}
-                          target={link.href.startsWith('https:') ? '_blank' : undefined} rel="noreferrer"
-                          className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500">
+                          target="_blank" rel="noopener noreferrer"
+                          className="flex min-h-14 items-center gap-3 py-3 hover:bg-zinc-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500">
                           <span className="min-w-0 flex-1">
-                            <span className="block font-medium text-zinc-950">{link.label}</span>
-                            <span className="mt-1 block break-words text-xs text-zinc-600">{link.detail}</span>
+                            <span className="block text-sm font-medium text-zinc-950">{link.label}</span>
+                            <span className="mt-0.5 block break-words text-xs text-zinc-600">{link.detail}</span>
                           </span>
                           <ArrowUpRight className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
                         </a>
                       ))}
                     </div>
-                    <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white px-4 py-3">
+
+                    <div className="flex items-center justify-between gap-4 py-4">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-zinc-950">Optional Telemetry</p>
                         <p className="mt-0.5 text-xs text-zinc-600">

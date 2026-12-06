@@ -203,6 +203,21 @@ export interface VisualSieveRule {
   is_active: boolean;
 }
 
+export interface ImapPopSettings {
+  popStatus: 'disabled' | 'all' | 'from_now';
+  popDeleteBehavior: 'keep' | 'mark_read' | 'archive' | 'delete';
+  imapEnabled: boolean;
+  imapAutoExpunge: boolean;
+  imapExpungeAction: 'archive' | 'trash' | 'delete_forever';
+  imapFolderSizeLimit: 'unlimited' | 1000 | 2000 | 5000 | 10000;
+}
+
+export interface OrgImapPopPolicy {
+  externalClientsEnabled: boolean;
+  allowUserOverride: boolean;
+  enforcedSettings?: ImapPopSettings | null;
+}
+
 export interface UserMailSettings {
   pageSize: number;
   undoSendSeconds: number;
@@ -215,6 +230,7 @@ export interface UserMailSettings {
   desktopNotifications: boolean;
   trustedSenders: string[];
   blockedSenders: string[];
+  imapPop?: ImapPopSettings;
 }
 
 // JMAP Email Message Object

@@ -32,6 +32,7 @@ import {
   RetentionPolicy,
   StalwartSyncLog,
   UserMailSettings,
+  OrgImapPopPolicy,
 } from '@/types/schema';
 import {
   INITIAL_DOMAINS,
@@ -191,6 +192,7 @@ interface RevletMailContextValue {
   serverSearchEmails: (query: string, append?: boolean, sharedMailbox?: string, deliveryAddress?: string, background?: boolean) => Promise<boolean>;
   searchPage: { query: string; hasMore: boolean; ids: string[] } | null;
   userSettings: UserMailSettings;
+  orgImapPopPolicy: OrgImapPopPolicy;
   updateUserSettings: (updates: Partial<UserMailSettings>, persistServer?: boolean) => Promise<boolean>;
   refreshMailbox: () => Promise<void>;
   isUnifiedInbox: boolean;
@@ -285,7 +287,21 @@ const DEFAULT_USER_SETTINGS: UserMailSettings = {
     desktopNotifications: false,
     trustedSenders: [],
     blockedSenders: [],
+    imapPop: {
+      popStatus: 'disabled',
+      popDeleteBehavior: 'keep',
+      imapEnabled: true,
+      imapAutoExpunge: true,
+      imapExpungeAction: 'archive',
+      imapFolderSizeLimit: 'unlimited',
+    },
   };
+
+const DEFAULT_ORG_IMAP_POP_POLICY: OrgImapPopPolicy = {
+  externalClientsEnabled: true,
+  allowUserOverride: true,
+  enforcedSettings: null,
+};
 
 export function RevletMailProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<MailUserSession | null>(null);
@@ -337,6 +353,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const [hasMoreEmails, setHasMoreEmails] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [userSettings, setUserSettings] = useState<UserMailSettings>(DEFAULT_USER_SETTINGS);
+  const [orgImapPopPolicy, setOrgImapPopPolicy] = useState<OrgImapPopPolicy>(DEFAULT_ORG_IMAP_POP_POLICY);
   const knownEmailIdsRef = React.useRef<Set<string>>(new Set());
   const hasInitializedEmailsRef = React.useRef(false);
   const userSettingsRef = React.useRef<UserMailSettings>(userSettings);
@@ -1187,7 +1204,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             org_id: user.orgId,
             domain_id: domainId,
             primary_email: user.email,
-            display_name: user.email.split('@')[0],
+            display_name: (user.displayName && user.displayName.trim()) || user.email.split('@')[0],
             role: (user.role || 'MEMBER') as Mailbox['role'],
             department_group: '/',
             quota_bytes: 2147483648,
@@ -1219,10 +1236,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
                 ? localStorage.getItem(`revlet_signature_${user.email.toLowerCase()}`) || ''
                 : '');
             const savedName =
-              existing?.display_name ||
               (typeof window !== 'undefined'
-                ? localStorage.getItem(`revlet_display_name_${user.email.toLowerCase()}`) || user.email.split('@')[0]
-                : user.email.split('@')[0]);
+                ? localStorage.getItem(`revlet_display_name_${user.email.toLowerCase()}`)
+                : null) ||
+              (user.displayName && user.displayName.trim()) ||
+              existing?.display_name ||
+              user.email.split('@')[0];
 
             const mergedMailbox: Mailbox = {
               ...userMailbox,
@@ -1353,6 +1372,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (authGenerationRef.current !== reqGen) return;
+        if (data?.ok && data.orgImapPopPolicy) {
+          setOrgImapPopPolicy({
+            externalClientsEnabled: data.orgImapPopPolicy.externalClientsEnabled !== false,
+            allowUserOverride: data.orgImapPopPolicy.allowUserOverride !== false,
+            enforcedSettings: data.orgImapPopPolicy.enforcedSettings || null,
+          });
+        }
         if (data?.ok && data.settings) {
           let localTrusted: string[] = [];
           try {
@@ -2653,7 +2679,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         sortedJmapIdentities.find((id) => id.id === input.fromIdentityId) ||
         sortedJmapIdentities[0] || {
           id: 'id-primary',
-          name: currentUser?.email?.split('@')[0] || activeMailbox.display_name,
+          name: currentUser?.displayName || activeMailbox?.display_name || currentUser?.email?.split('@')[0] || '',
           email: currentUser?.email || activeMailbox.primary_email,
           isPrimary: true,
           htmlSignature: '',
@@ -3362,7 +3388,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
             orgId: activeOrg.id,
             folder: 'drafts',
             from: {
-              name: selectedId?.name || currentUser?.email?.split('@')[0] || 'Me',
+              name: selectedId?.name || currentUser?.displayName || currentUser?.email?.split('@')[0] || 'Me',
               email: selectedId?.email || currentUser?.email || '',
             },
             to: draft.to.map((addr) => ({ name: addr.split('@')[0], email: addr })),
@@ -3580,6 +3606,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       serverSearchEmails,
       searchPage,
       userSettings,
+      orgImapPopPolicy,
       updateUserSettings,
       refreshMailbox,
       isUnifiedInbox,
@@ -3662,6 +3689,7 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
       serverSearchEmails,
       searchPage,
       userSettings,
+      orgImapPopPolicy,
       updateUserSettings,
       refreshMailbox,
       isUnifiedInbox,
