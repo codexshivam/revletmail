@@ -12,7 +12,7 @@ frontend:
             export REVLET_CONTROL_PLANE_URL="${REVLET_CONTROL_PLANE_URL:-https://app.revlet.me}"
           fi
           test -n "${REVLET_CONTROL_PLANE_URL:-}"
-        - env | grep -E '^(NEXT_PUBLIC_|STALWART_|REVLET_|TOKEN_ENCRYPTION_|CRON_|TURNSTILE_|WEBAUTHN_RP_ID=|BOUNCE_WEBHOOK_SECRET=|MAIL_|UPSTASH_)' > .env.production || true
+        - env | grep -E '^(NEXT_PUBLIC_|STALWART_|REVLET_|TOKEN_ENCRYPTION_|CRON_|TURNSTILE_|WEBAUTHN_RP_ID=|RSPAMD_HOOK_SECRET=|BOUNCE_WEBHOOK_SECRET=|MAIL_|UPSTASH_)' > .env.production || true
         - npm run build
   artifacts:
     baseDirectory: .next
