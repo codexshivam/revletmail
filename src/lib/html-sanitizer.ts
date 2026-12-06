@@ -93,6 +93,7 @@ const GLOBAL_ALLOWED_ATTRS = new Set([
   'colspan',
   'dir',
   'height',
+  'hidden',
   'lang',
   'rowspan',
   'title',
@@ -148,11 +149,12 @@ export function sanitizeUrl(raw: string, allowRasterDataImage = false): string |
 const READING_STYLE_PROPERTIES = new Set([
   'background-color', 'border', 'border-bottom', 'border-collapse', 'border-color',
   'border-left', 'border-radius', 'border-right', 'border-spacing', 'border-style',
-  'border-top', 'border-width', 'color', 'font-family', 'font-size', 'font-style',
+  'border-top', 'border-width', 'color', 'display', 'font-family', 'font-size', 'font-style',
   'font-weight', 'height', 'letter-spacing', 'line-height', 'margin', 'margin-bottom',
-  'margin-left', 'margin-right', 'margin-top', 'max-width', 'padding', 'padding-bottom',
+  'margin-left', 'margin-right', 'margin-top', 'max-height', 'max-width', 'min-height',
+  'min-width', 'opacity', 'overflow', 'overflow-x', 'overflow-y', 'padding', 'padding-bottom',
   'padding-left', 'padding-right', 'padding-top', 'text-align', 'text-decoration',
-  'vertical-align', 'white-space', 'width',
+  'vertical-align', 'visibility', 'white-space', 'width',
 ]);
 
 export function sanitizeEmailHtml(

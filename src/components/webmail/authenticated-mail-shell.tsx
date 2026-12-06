@@ -11,15 +11,17 @@ function EmptyInboxShell() {
       role="status"
       aria-busy="true"
       aria-label="Loading RevletMail"
-      className="min-h-screen h-[100dvh] w-full flex flex-col items-center justify-center gap-4 bg-white px-6 select-none"
+      className="min-h-screen h-[100dvh] w-full flex items-center justify-center bg-white px-6 select-none"
     >
-      <img
-        src="/logo-4k.png"
-        alt="RevletMail"
-        className="h-20 sm:h-24 w-auto max-w-[82vw] object-contain select-none motion-safe:animate-pulse"
-      />
-      <div className="h-1 w-28 overflow-hidden rounded-full bg-zinc-100">
-        <div className="h-full w-1/2 rounded-full bg-zinc-900 motion-safe:animate-pulse" />
+      <div className="inline-flex items-center gap-3 motion-safe:animate-pulse">
+        <img
+          src="/brand/revletmail-mark.svg"
+          alt=""
+          className="h-9 w-9 shrink-0 select-none"
+        />
+        <span className="font-headline text-2xl font-bold tracking-tight text-zinc-950">
+          Revlet<span className="font-medium text-zinc-500">Mail</span>
+        </span>
       </div>
     </div>
   );

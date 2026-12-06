@@ -3548,9 +3548,15 @@ export function JmapWebmailClient({
           </div>
         )}
 
-        {/* Folder actions — flush to left & right edges */}
-        <div className={cn("flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-2.5 text-zinc-800 md:px-3", isReading && "hidden md:flex")}>
-          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+        {/* Folder actions — aligned to list column width when idle, full-width during multi-select */}
+        <div className={cn("flex min-h-11 shrink-0 items-center border-b border-zinc-200 bg-white text-zinc-800", isReading && "hidden md:flex")}>
+          <div
+            className={cn(
+              "flex min-h-11 w-full items-center justify-between gap-2 px-2.5 md:px-3",
+              checkedIds.size === 0 && "md:w-[340px] lg:w-[375px] md:shrink-0 md:border-r md:border-zinc-200"
+            )}
+          >
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
             <button
               type="button"
               onClick={() => {
@@ -3776,6 +3782,7 @@ export function JmapWebmailClient({
               </button>
             </div>
           </nav>
+          </div>
         </div>
 
         {/* Master-Detail Split Pane */}
@@ -3890,10 +3897,10 @@ export function JmapWebmailClient({
                 ))}
               </div>
             ) : paginatedEmails.length === 0 && mailSyncError ? null : paginatedEmails.length === 0 && !(activeFolder === 'sent' && !trimmedSearch && !selectedAliasFilter && safePage === 1 && scheduledItems.length > 0) ? (
-              <div className="p-8 text-center space-y-2 m-auto">
-                <Inbox className="w-8 h-8 text-zinc-300 mx-auto stroke-[1.25]" />
-                <p className="text-base font-semibold text-zinc-900">{searchQuery.trim() ? "No matching messages" : folderTitle === "Inbox" ? "Inbox is clear" : `No messages in ${folderTitle}`}</p>
-                <p className="text-sm text-zinc-600 max-w-xs">
+              <div className="p-8 text-center space-y-1.5 m-auto">
+                <Inbox className="w-7 h-7 text-zinc-300 mx-auto stroke-[1.25]" />
+                <p className="text-sm font-semibold text-zinc-900">{searchQuery.trim() ? "No matching messages" : folderTitle === "Inbox" ? "Inbox is clear" : `No messages in ${folderTitle}`}</p>
+                <p className="text-xs text-zinc-600 max-w-xs">
                   {selectedAliasFilter
                     ? `No messages for ${selectedAliasFilter}.`
                     : searchQuery.trim() ? 'Try a different search.'
@@ -4482,7 +4489,7 @@ export function JmapWebmailClient({
                 </div>
               </div>
             ) : (
-              <div key={selectedEmail.threadId || selectedEmail.id} className="mx-auto flex w-full max-w-[54rem] flex-1 flex-col space-y-3 p-4 md:space-y-4 md:p-6 lg:px-8">
+              <div key={selectedEmail.threadId || selectedEmail.id} className="mx-auto flex w-full max-w-[54rem] flex-1 flex-col space-y-3 p-4 md:space-y-4 md:p-6 lg:px-8 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-200">
                 {/* Mobile Reading Pane App Bar (only on < md) */}
                 <div className="sticky top-0 z-20 -mx-4 -mt-4 flex min-h-12 shrink-0 items-center justify-between gap-1 border-b border-slate-200 bg-white px-3 md:hidden">
                   <button

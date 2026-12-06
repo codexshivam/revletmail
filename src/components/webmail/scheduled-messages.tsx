@@ -157,8 +157,8 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
             {items === null
               ? 'Loading…'
               : totalCount === 0
-              ? 'Showing 0 of 0'
-              : `Showing 1–${totalCount} of ${totalCount}`}
+              ? '0 of 0'
+              : `1–${totalCount} of ${totalCount}`}
           </span>
           <button
             type="button"

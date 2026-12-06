@@ -101,6 +101,7 @@ export function SandboxedEmailBody({
 }: SandboxedEmailBodyProps) {
   const [showTrimmedContent, setShowTrimmedContent] = useState(false);
   const [iframeHeight, setIframeHeight] = useState<number>(compact ? 96 : 160);
+  const [isFrameReady, setIsFrameReady] = useState(false);
   const quoteId = React.useId();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -263,6 +264,7 @@ export function SandboxedEmailBody({
           setIframeHeight(nextHeight + 2);
         };
         measure();
+        setIsFrameReady(true);
         if (resizeObserverRef.current) {
           resizeObserverRef.current.disconnect();
         }
@@ -297,6 +299,7 @@ export function SandboxedEmailBody({
       }
     } catch {
       // Fallback if cross-origin
+      setIsFrameReady(true);
     }
   }, []);
 
@@ -307,7 +310,11 @@ export function SandboxedEmailBody({
   }, []);
 
   useEffect(() => {
-    const t = setTimeout(syncHeight, 60);
+    setIsFrameReady(false);
+    const t = setTimeout(() => {
+      syncHeight();
+      setIsFrameReady(true);
+    }, 60);
     return () => clearTimeout(t);
   }, [srcDocContent, syncHeight]);
 
@@ -321,7 +328,7 @@ export function SandboxedEmailBody({
         title="Message body"
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         style={{ height: `${iframeHeight}px` }}
-        className="block w-full border-0 bg-white"
+        className={`block w-full border-0 bg-white transition-opacity duration-200 ease-out ${isFrameReady ? 'opacity-100' : 'opacity-0'}`}
       />
 
       {quotedHtml && (
