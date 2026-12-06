@@ -82,6 +82,7 @@ export async function fetchPersistedUserState(
           Authorization: `Bearer ${internalSecret}`,
         },
         cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
       }
     );
     if (!res.ok) throw new Error('Settings unavailable.');
@@ -135,6 +136,7 @@ export async function savePersistedUserState(
 
   const res = await fetch(`${controlPlaneUrl}/api/mail/v1/user-settings`, {
     method: 'PUT',
+    signal: AbortSignal.timeout(8000),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${internalSecret}`,
@@ -166,4 +168,20 @@ export async function settingsWriter(action: 'acquire' | 'release', orgId: strin
   if (response.status === 409) return false;
   if (!response.ok) throw new Error('Settings service unavailable.');
   return true;
+}
+
+export async function resolveSettingsWrite(orgId: string, email: string, writer: string): Promise<'committed' | 'cancelled' | 'unknown'> {
+  const url = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
+  const secret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+  try {
+    const response = await fetch(`${url}/api/mail/v1/user-settings`, {
+      method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(8000),
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resolve', orgId, email, writer }),
+    });
+    const data = response.ok ? await response.json() : null;
+    return data?.outcome === 'committed' || data?.outcome === 'cancelled' ? data.outcome : 'unknown';
+  } catch {
+    return 'unknown';
+  }
 }
