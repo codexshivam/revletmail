@@ -25,7 +25,6 @@ const SUMMARY_EMAIL_PROPERTIES = [
   'mailboxIds',
   'keywords',
   'from',
-  'replyTo',
   'to',
   'cc',
   'subject',
