@@ -19,6 +19,9 @@ export interface MailUserSession {
   exp: number;
   mfaPending?: boolean;
   mfaVerified?: boolean;
+  stalwartAccountId?: string;
+  sharedMailboxes?: SharedMailboxAccess[];
+  aliases?: string[];
 }
 
 /**
@@ -100,6 +103,7 @@ export function createSessionToken(
     email: payload.email,
     orgId: payload.orgId,
     role: payload.role,
+    stalwartAccountId: payload.stalwartAccountId,
     jti: payload.jti || crypto.randomUUID(),
     iat: payload.iat || now,
     exp,
