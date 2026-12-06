@@ -2375,11 +2375,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   }, [dismissUndo, fetchMailbox, fetchLiveEmails]);
 
   const applyMailboxUpdate = useCallback(async (
-    ids: string[],
+    requestedIds: string[],
     action: 'move' | 'destroy' | 'star' | 'unstar' | 'read' | 'unread',
     folder?: JmapFolderRole,
     until?: string,
   ) => {
+    const ids = [...new Set(requestedIds)];
     if (!ids.length) return false;
     const user = currentUserRef.current;
     const generation = authGenerationRef.current;
@@ -2416,6 +2417,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
     const updated = new Set<string>();
     let uncertain = false;
+    let rejectionMessage: string | undefined;
     try {
       for (let i = 0; i < ids.length; i += 250) {
         if (!matchesUser()) return false;
@@ -2433,6 +2435,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           if (confirmedIds.has(id)) updated.add(id);
         }
         if (!res.ok || !confirmedIds.size) uncertain = true;
+        if (!res.ok && typeof data.error === 'string') rejectionMessage ??= data.error;
       }
     } catch (error) {
       console.warn('[mailbox update]', error);
@@ -2444,7 +2447,22 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     if (rejected.length) {
       setEmails(previous => {
         const byId = new Map(previous.map(email => [email.id, email]));
-        for (const [id, email] of rejected) byId.set(id, email);
+        for (const [id, email] of rejected) {
+          const current = byId.get(id);
+          if (action === 'destroy') {
+            if (!current) byId.set(id, email);
+          } else if (current) {
+            byId.set(id, {
+              ...current,
+              ...(action === 'move' && current.folder === folder && current.snoozedUntil === (until || null)
+                ? { folder: email.folder, isInSent: email.isInSent, snoozedUntil: email.snoozedUntil } : {}),
+              ...((action === 'star' || action === 'unstar') && current.isFlagged === (action === 'star')
+                ? { isFlagged: email.isFlagged } : {}),
+              ...((action === 'read' || action === 'unread') && current.isUnread === (action === 'unread')
+                ? { isUnread: email.isUnread } : {}),
+            });
+          }
+        }
         return [...byId.values()];
       });
     }
@@ -2517,7 +2535,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         variant: 'destructive',
         title: updated.size ? 'Some messages could not be deleted' : action === 'destroy'
           ? 'Could not delete messages' : until ? 'Could not snooze messages' : 'Could not update messages',
-        description: 'Try again.',
+        description: rejectionMessage || 'Try again.',
       });
     }
 

@@ -40,8 +40,10 @@ export function snoozeDate(keywords: StoredMessage['keywords'] | undefined) {
 }
 
 function getMailbox(mailboxes: Mailbox[], folder: PhysicalFolder) {
-  return mailboxes.find((item) => item.role?.toLowerCase() === (folder === 'snoozed' ? 'snoozed' : folderDefinitions[folder].role))
-    || mailboxes.find((item) => mailboxRole(item) === folder);
+  const assigned = mailboxes.filter((item) => item.role && mailboxRole(item) === folder);
+  const matching = assigned.length ? assigned : mailboxes.filter((item) => mailboxRole(item) === folder);
+  if (matching.length > 1) throw new Error('Destination folder is ambiguous');
+  return matching[0];
 }
 
 async function inspectMessages(accountId: string, ids: string[]) {
@@ -50,20 +52,28 @@ async function inspectMessages(accountId: string, ids: string[]) {
     ['Email/get', { accountId, ids, properties: ['id', 'keywords', 'mailboxIds'] }, 'messages'],
   ]);
   const methods: MethodResponse[] = response.methodResponses || [];
-  const mailboxes = methods.find(([name]) => name === 'Mailbox/get')?.[1].list as Mailbox[] | undefined;
-  const data = methods.find(([name]) => name === 'Email/get')?.[1];
-  if (!Array.isArray(mailboxes) || !Array.isArray(data?.list) || typeof data.state !== 'string') throw new Error('Mailbox state unavailable');
-  return { mailboxes, messages: data.list as StoredMessage[], state: data.state as string };
+  const folders = methods.find(([name, , tag]) => name === 'Mailbox/get' && tag === 'folders')?.[1];
+  const data = methods.find(([name, , tag]) => name === 'Email/get' && tag === 'messages')?.[1];
+  if (folders?.accountId !== accountId || data?.accountId !== accountId
+    || !Array.isArray(folders.list) || !Array.isArray(data.list) || typeof data.state !== 'string' || !data.state) {
+    throw new Error('Mailbox state unavailable');
+  }
+  const requested = new Set(ids);
+  const messages = (data.list as StoredMessage[]).filter((message) => requested.has(message.id));
+  return { mailboxes: folders.list as Mailbox[], messages, state: data.state as string };
 }
 
 async function provisionMailbox(accountId: string, folder: PhysicalFolder) {
   if (!['archive', 'spam', 'trash', 'snoozed'].includes(folder)) return null;
   const { name, role } = folderDefinitions[folder];
   const result = await callStalwartJmap([['Mailbox/set', { accountId, create: { folder: { name, role } } }, 'create']]);
-  const id = result.methodResponses?.find(([method]: MethodResponse) => method === 'Mailbox/set')?.[1].created?.folder?.id;
-  if (id) return { id, name, role };
+  const created = result.methodResponses?.find(([method, , tag]: MethodResponse) => method === 'Mailbox/set' && tag === 'create')?.[1];
+  const id = created?.created?.folder?.id;
+  if (created?.accountId === accountId && typeof id === 'string' && id) return { id, name, role };
   const lookup = await callStalwartJmap([['Mailbox/get', { accountId, properties: ['id', 'role', 'name', 'parentId'] }, 'folders']]);
-  return getMailbox(lookup.methodResponses?.find(([method]: MethodResponse) => method === 'Mailbox/get')?.[1].list || [], folder);
+  const folders = lookup.methodResponses?.find(([method, , tag]: MethodResponse) => method === 'Mailbox/get' && tag === 'folders')?.[1];
+  if (folders?.accountId !== accountId || !Array.isArray(folders.list)) throw new Error('Destination folder could not be verified');
+  return getMailbox(folders.list, folder);
 }
 
 export async function moveMailMessages(opts: {
@@ -79,13 +89,13 @@ export async function moveMailMessages(opts: {
     const roles = new Map(mailboxes.map((item) => [item.id, mailboxRole(item)]));
     const selected = messages.filter((message) => expectedSnooze === undefined
       || (message.keywords?.[`${snoozePrefix}${expectedSnooze}`]
-        && Object.keys(message.mailboxIds || {}).some((id) => roles.get(id) === 'snoozed')));
+        && Object.entries(message.mailboxIds || {}).some(([id, present]) => present === true && roles.get(id) === 'snoozed')));
     if (!selected.length) return { updated: [], targeted: 0 };
     const target = getMailbox(mailboxes, folder) || await provisionMailbox(accountId, folder);
-    if (!target?.id) throw new Error('Destination unavailable');
+    if (typeof target?.id !== 'string' || !target.id) throw new Error('Destination unavailable');
     const targetId = target.id;
     const update = Object.fromEntries(selected.map((message) => {
-      const mailboxIds = Object.keys(message.mailboxIds || {});
+      const mailboxIds = Object.entries(message.mailboxIds || {}).filter(([, present]) => present === true).map(([id]) => id);
       const patch: Record<string, unknown> = {
         mailboxIds: Object.fromEntries([
           ...mailboxIds
@@ -102,7 +112,7 @@ export async function moveMailMessages(opts: {
       if (folder === 'spam') {
         patch['keywords/$junk'] = true;
         patch['keywords/$notjunk'] = null;
-      } else if (mailboxIds.some((id) => roles.get(id) === 'spam')) {
+      } else if (message.keywords?.$junk === true || mailboxIds.some((id) => roles.get(id) === 'spam')) {
         patch['keywords/$junk'] = null;
         patch['keywords/$notjunk'] = true;
       }
@@ -111,8 +121,9 @@ export async function moveMailMessages(opts: {
     const result = await callStalwartJmap([['Email/set', { accountId, ifInState: state, update }, 'move']]);
     const response = result.methodResponses?.find(([, , tag]: MethodResponse) => tag === 'move');
     if (response?.[0] === 'error' && response[1].type === 'stateMismatch') continue;
-    if (response?.[0] !== 'Email/set') throw new Error('Mailbox update failed');
-    return { updated: Object.keys(response[1].updated || {}), targeted: selected.length };
+    if (response?.[0] !== 'Email/set' || response[1].accountId !== accountId) throw new Error('Mailbox update failed');
+    const updated = response[1].updated || {};
+    return { updated: selected.map(({ id }) => id).filter((id) => Object.hasOwn(updated, id)), targeted: selected.length };
   }
   throw new Error('Mailbox changed while updating');
 }

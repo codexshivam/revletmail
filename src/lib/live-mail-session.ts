@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireSession } from '@/lib/route-auth';
 
-export async function requireLiveMailSession(req: NextRequest): Promise<ReturnType<typeof requireSession>> {
+type LiveMailSessionResult = Awaited<ReturnType<typeof requireSession>>;
+type MailSession = Extract<LiveMailSessionResult, { ok: true }>['session'];
+
+export async function requireLiveMailSession(req: NextRequest): Promise<
+  Exclude<LiveMailSessionResult, { ok: true }> |
+  { ok: true; session: MailSession & { sharedMailboxAddresses?: string[] } }
+> {
   const auth = requireSession(req);
   if (!auth.ok) return auth;
   const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim();
@@ -35,6 +41,8 @@ export async function requireLiveMailSession(req: NextRequest): Promise<ReturnTy
       email: typeof data.mailbox.primaryEmail === 'string' ? data.mailbox.primaryEmail : email,
       stalwartAccountId: typeof data.mailbox.stalwartAccountId === 'string' ? data.mailbox.stalwartAccountId : undefined,
       sharedMailboxes: Array.isArray(data.mailbox.sharedMailboxes) ? data.mailbox.sharedMailboxes : undefined,
+      sharedMailboxAddresses: Array.isArray(data.mailbox.sharedMailboxAddresses)
+        ? data.mailbox.sharedMailboxAddresses : undefined,
       aliases: Array.isArray(data.mailbox.aliases) ? data.mailbox.aliases : undefined,
     } };
   } catch {

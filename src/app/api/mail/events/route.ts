@@ -39,6 +39,7 @@ export async function GET(req: NextRequest) {
       let lastStateKey = '';
       let lastEmailState = '';
       let polling = false;
+      let pollFailed = false;
       let nextSessionCheck = 0;
       let interval: ReturnType<typeof setInterval> | undefined;
       let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -77,26 +78,36 @@ export async function GET(req: NextRequest) {
             ['Email/get', { accountId, ids: [], properties: ['id'] }, 'es'],
             ['Mailbox/get', { accountId, ids: null, properties: ['id', 'role', 'name', 'totalEmails', 'unreadEmails'] }, 'mb'],
           ]);
-          const responses = data?.methodResponses || [];
+          const responses = Array.isArray(data?.methodResponses) ? data.methodResponses : [];
           const esRes = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'es')?.[1];
           const mbRes = responses.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1];
-          const emailState = typeof esRes?.state === 'string' ? esRes.state : '';
-          const mbSummary = Array.isArray(mbRes?.list)
-            ? mbRes.list.map((m: any) => `${m.id}:${m.totalEmails}:${m.unreadEmails}`).join(',')
-            : '';
-          const nextStateKey = `${emailState}|${mbSummary}`;
+          if (esRes?.accountId !== accountId || typeof esRes.state !== 'string' || !esRes.state
+            || mbRes?.accountId !== accountId || !Array.isArray(mbRes.list)) {
+            throw new Error('Incomplete JMAP mailbox state');
+          }
+          const emailState = esRes.state;
+          const counters = mbRes.list.map((mailbox: { id: string; totalEmails: number; unreadEmails: number }) => {
+            if (!mailbox || typeof mailbox.id !== 'string'
+              || !Number.isSafeInteger(mailbox.totalEmails) || !Number.isSafeInteger(mailbox.unreadEmails)) {
+              throw new Error('Invalid JMAP mailbox counters');
+            }
+            return JSON.stringify([mailbox.id, mailbox.totalEmails, mailbox.unreadEmails]);
+          });
+          const nextStateKey = JSON.stringify([emailState, counters.sort()]);
+          pollFailed = false;
 
           if (lastStateKey && nextStateKey !== lastStateKey) {
             sendEvent('mail-update', {
               timestamp: new Date().toISOString(),
-              state: emailState || null,
-              prevState: lastEmailState || null,
+              state: emailState,
+              prevState: lastEmailState,
             });
           }
           lastStateKey = nextStateKey;
-          if (emailState) lastEmailState = emailState;
+          lastEmailState = emailState;
         } catch {
-          // Keep SSE alive on transient Stalwart hiccups
+          if (!pollFailed) console.warn('[Mail events] JMAP state poll failed. Retrying on the next poll.');
+          pollFailed = true;
         } finally {
           polling = false;
         }

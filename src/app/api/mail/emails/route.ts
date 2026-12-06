@@ -89,7 +89,7 @@ function mapRawJmapEmail(
   let isInSent = false;
   if (e.mailboxIds && typeof e.mailboxIds === 'object') {
     const roles = Object.entries(e.mailboxIds)
-      .filter(([, isPresent]) => Boolean(isPresent))
+      .filter(([, isPresent]) => isPresent === true)
       .map(([mbId]) => mailboxRoleMap.get(mbId))
       .filter((r): r is JmapFolderRole => Boolean(r));
 
@@ -217,8 +217,8 @@ function mapRawJmapEmail(
     bodyHtml,
     bodyTruncated,
     receivedAt: e.receivedAt || new Date().toISOString(),
-    isUnread: !e.keywords?.$seen,
-    isFlagged: Boolean(e.keywords?.$flagged),
+    isUnread: e.keywords?.$seen !== true,
+    isFlagged: e.keywords?.$flagged === true,
     hasAttachment: Boolean(e.hasAttachment || parsedAttachments.length > 0),
     attachments: parsedAttachments,
     sizeBytes: e.size || 1024,
@@ -678,12 +678,11 @@ export async function PATCH(req: NextRequest) {
       : body.emailId
       ? [body.emailId]
       : [];
-    const emailIds = [...new Set<string>(rawIds.filter((id: unknown): id is string =>
-      typeof id === 'string' && id.length > 0 && id.length <= 256))];
-
-    if (emailIds.length === 0 || emailIds.length > 250) {
-      return NextResponse.json({ ok: false, error: 'Select between 1 and 250 messages.' }, { status: 400 });
+    if (rawIds.length === 0 || rawIds.length > 250 || !rawIds.every((id: unknown): id is string =>
+      typeof id === 'string' && /^[A-Za-z0-9_-]{1,255}$/.test(id))) {
+      return NextResponse.json({ ok: false, error: 'Select between 1 and 250 valid messages.' }, { status: 400 });
     }
+    const emailIds = [...new Set<string>(rawIds)];
 
     const { action } = body;
     const accountId = await resolveStalwartAccountIdForSession(session);
@@ -693,20 +692,24 @@ export async function PATCH(req: NextRequest) {
 
     // Shared mail is presented from the delegate's account. Authorize using
     // live delegate grants and the stored envelope-facing headers.
-    if (!Array.isArray(session.sharedMailboxes)) {
+    if (!Array.isArray(session.sharedMailboxes) || !Array.isArray(session.sharedMailboxAddresses)) {
       return NextResponse.json({ ok: false, error: 'Mailbox permissions could not be verified.' }, { status: 503 });
     }
     const grants = new Map<string, string>(
       session.sharedMailboxes
         .map(mailbox => [String(mailbox.email).toLowerCase(), String(mailbox.accessLevel)])
     );
+    const sharedAddresses = new Set(session.sharedMailboxAddresses);
     const sharedRecipients = new Set<string>();
-    if (grants.size) {
+    if (sharedAddresses.size) {
       const response = await callStalwartJmap([['Email/get', {
         accountId, ids: emailIds, properties: ['id', 'to', 'cc', 'bcc', 'header:Delivered-To:asText:all', 'header:X-Original-To:asText:all'],
       }, 'permissions']]);
-      const messages = response.find(([name, , tag]: any) => name === 'Email/get' && tag === 'permissions')?.[1]?.list;
-      if (!Array.isArray(messages) || messages.length !== emailIds.length)
+      const permissionData = response.find(([name, , tag]: any) => name === 'Email/get' && tag === 'permissions')?.[1];
+      const messages = permissionData?.list;
+      if (permissionData?.accountId !== accountId || !Array.isArray(messages)
+        || messages.length !== emailIds.length || new Set(messages.map(message => message?.id)).size !== emailIds.length
+        || messages.some(message => !emailIds.includes(message?.id)))
         return NextResponse.json({ ok: false, error: 'Could not verify selected messages.' }, { status: 404 });
       for (const message of messages) {
         const addresses = [
@@ -717,10 +720,10 @@ export async function PATCH(req: NextRequest) {
         for (const address of addresses) {
           const raw = String(address).trim();
           const email = (raw.match(/<([^<>]+)>/)?.[1] || raw).trim().toLowerCase();
-          const grant = grants.get(email);
-          if (grant && grant !== 'FULL_ACCESS')
+          if (!sharedAddresses.has(email)) continue;
+          if (grants.get(email) !== 'FULL_ACCESS')
             return NextResponse.json({ ok: false, error: 'Full access is required to change shared mailbox messages.' }, { status: 403 });
-          if (grant) sharedRecipients.add(email);
+          sharedRecipients.add(email);
         }
       }
     }
@@ -743,8 +746,9 @@ export async function PATCH(req: NextRequest) {
           '0',
         ],
       ]);
-      const setPayload = destroyRes.find((r: any) => r[0] === 'Email/set')?.[1];
-      const updatedIds: string[] = Array.isArray(setPayload?.destroyed) ? setPayload.destroyed : [];
+      const setPayload = destroyRes.find(([name, , tag]: any) => name === 'Email/set' && tag === '0')?.[1];
+      const destroyed = setPayload?.accountId === accountId && Array.isArray(setPayload.destroyed) ? setPayload.destroyed : [];
+      const updatedIds = emailIds.filter(id => destroyed.includes(id));
       const ok = updatedIds.length === emailIds.length;
       return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not delete all selected messages.' }) }, { status: ok ? 200 : 409 });
     }
@@ -813,7 +817,10 @@ export async function PATCH(req: NextRequest) {
 
     const update = Object.fromEntries(emailIds.map((id) => [id, updatePatch]));
     const response = await callStalwartJmap([['Email/set', { accountId, update }, 'update']]);
-    const updatedIds = Object.keys(response.find((item: [string, Record<string, unknown>, string]) => item[0] === 'Email/set')?.[1].updated || {});
+    const result = response.find(([name, , tag]: any) => name === 'Email/set' && tag === 'update')?.[1];
+    const updatedIds = result?.accountId === accountId
+      ? emailIds.filter(id => Object.hasOwn(result.updated || {}, id))
+      : [];
     const ok = updatedIds.length === emailIds.length;
     return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not update all selected messages.' }) }, { status: ok ? 200 : 409 });
   } catch (err: any) {

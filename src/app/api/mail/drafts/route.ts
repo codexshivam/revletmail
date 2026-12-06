@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveAuthoritativeAttachments, verifyLiveSenderAuthorization } from '@/lib/mail-submission';
 import { requireSession } from '@/lib/route-auth';
 import { getMailSubjectError } from '@/lib/mail-subject';
+import { mailboxRole } from '@/lib/mail-folder-actions';
 import {
   callStalwartJmap as callStalwartJmapRaw,
   resolveStalwartAccountIdForSession,
@@ -51,15 +52,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
     }
 
-    // Find Drafts mailbox ID
-    const mbRes = await callStalwartJmap([['Mailbox/get', { accountId, ids: null }, 'mb']]);
-    const mbList: any[] = mbRes.find((r: any) => r[0] === 'Mailbox/get')?.[1]?.list || [];
-    const draftsMb =
-      mbList.find((m) => (m.role || '').toLowerCase() === 'drafts') ||
-      mbList.find((m) => (m.name || '').toLowerCase().includes('draft')) ||
-      mbList[0];
+    const mbRes = await callStalwartJmap([
+      ['Mailbox/get', { accountId, ids: null, properties: ['id', 'role', 'name', 'parentId'] }, 'mb'],
+    ]);
+    const mailboxData = mbRes.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1];
+    if (mailboxData?.accountId !== accountId || !Array.isArray(mailboxData.list)) {
+      return NextResponse.json({ ok: false, error: 'Could not verify the Drafts folder. Try again.' }, { status: 503 });
+    }
 
-    const draftsMailboxId = draftsMb?.id || 'd';
+    const mailboxes = mailboxData.list as Parameters<typeof mailboxRole>[0][];
+    const assigned = mailboxes.filter((mailbox) => mailbox.role === 'drafts');
+    const candidates = assigned.length ? assigned : mailboxes.filter((mailbox) => mailboxRole(mailbox) === 'drafts');
+    const draftsMailboxId = candidates.length === 1 ? candidates[0].id : undefined;
+    if (typeof draftsMailboxId !== 'string' || !draftsMailboxId.trim()) {
+      return NextResponse.json({ ok: false, error: 'No unique Drafts folder is available. Your draft could not be saved.' }, { status: 503 });
+    }
 
     const rawTo: string[] = Array.isArray(body.to) ? body.to : [];
     const rawCc: string[] = Array.isArray(body.cc) ? body.cc : [];
