@@ -4,12 +4,13 @@ import { useEffect, useState } from 'react';
 
 type Result = {
   deliveryState: 'queued' | 'delivered' | 'failed' | 'partial';
-  recipientStatus: Array<{ email: string; state: 'queued' | 'delivered' | 'failed'; providerEvent?: string; smtpReply?: string }>;
+  recipientStatus: Array<{ email: string; state: 'queued' | 'delivered' | 'failed' | 'partial'; providerEvent?: string; smtpReply?: string }>;
 };
 
 const recipientStatus = (state: Result['recipientStatus'][number]) =>
   state.state === 'delivered' ? 'Accepted by recipient’s mail service' :
     state.state === 'failed' ? 'Delivery failed' :
+      state.state === 'partial' ? 'Some group deliveries failed' :
       state.providerEvent === 'Send' || state.smtpReply?.startsWith('250') ? 'Sent for delivery' :
         state.providerEvent === 'DeliveryDelay' ? 'Delivery delayed' : 'Queued';
 

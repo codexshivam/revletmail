@@ -36,7 +36,22 @@ const SUMMARY_EMAIL_PROPERTIES = [
   'messageId',
   'inReplyTo',
   'references',
+  'header:Delivered-To:asText:all',
+  'header:X-Original-To:asText:all',
 ];
+
+const deliveryHeaders = ['Delivered-To', 'X-Original-To'];
+
+function normalizeMailAddress(value: unknown) {
+  return typeof value === 'string' ? (value.match(/<([^<>]+)>/)?.[1] || value).trim().toLowerCase() : '';
+}
+
+function originalRecipients(email: Record<string, unknown>) {
+  return deliveryHeaders.flatMap(header => {
+    const values = email[`header:${header}:asText:all`];
+    return Array.isArray(values) ? values.map(normalizeMailAddress).filter(Boolean) : [];
+  });
+}
 
 function buildMailboxMaps(mailboxes: any[]) {
   const mailboxRoleMap = new Map<string, JmapFolderRole>();
@@ -135,13 +150,14 @@ function mapRawJmapEmail(
   if (folder === 'sent' || folder === 'drafts') {
     targetDelivered = toAddresses[0]?.email || '';
   } else {
-    const sessionAliasesAndShared: string[] = [];
-    const matchedAlias = toAddresses
-      .concat(ccAddresses || [])
-      .find((r: any) => r.email && sessionAliasesAndShared.includes(r.email.toLowerCase()));
-
-    if (matchedAlias?.email) {
-      targetDelivered = matchedAlias.email.toLowerCase();
+    const sessionAliasesAndShared = new Set([
+      ...(session.aliases || []),
+      ...(session.sharedMailboxes || []).map((grant: { email: string }) => grant.email),
+    ].map(normalizeMailAddress));
+    const recipients = [...originalRecipients(e), ...toAddresses.concat(ccAddresses || []).map((recipient: { email: string }) => normalizeMailAddress(recipient.email))];
+    const matchedAddress = recipients.find(address => sessionAliasesAndShared.has(address));
+    if (matchedAddress) {
+      targetDelivered = matchedAddress;
     } else if (toAddresses[0]?.email && toAddresses[0].email.includes('@')) {
       targetDelivered = toAddresses[0].email.toLowerCase();
     }
@@ -246,8 +262,14 @@ function mapRawJmapEmail(
 export async function GET(req: NextRequest) {
   const requestUrl = new URL(req.url);
   const sharedMailbox = requestUrl.searchParams.get('sharedMailbox')?.trim().toLowerCase();
+  const deliveryAddress = requestUrl.searchParams.get('deliveryAddress')?.trim().toLowerCase();
+  const addressFilter = sharedMailbox || deliveryAddress;
+  if (deliveryAddress && (sharedMailbox || !/^[^\s<>@]+@[^\s<>@]+$/.test(deliveryAddress)
+    || deliveryAddress.length > 320 || ['id', 'threadId', 'sinceState'].some(key => requestUrl.searchParams.has(key)))) {
+    return NextResponse.json({ ok: false, error: 'Invalid mailbox address filter.' }, { status: 400 });
+  }
   const isSearch = Boolean(requestUrl.searchParams.get('q')?.trim());
-  const auth = isSearch || sharedMailbox ? await requireLiveMailSession(req) : requireSession(req);
+  const auth = isSearch || addressFilter ? await requireLiveMailSession(req) : requireSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
   if (sharedMailbox && (!session.sharedMailboxes?.some(grant =>
@@ -479,12 +501,12 @@ function parseMailSearch(query: string, mailboxNames: Map<string, Record<string,
 
     // 3. Fast folder-scoped summary query (defaults to 50 conversation summaries for inbox)
     const isSummaryMode = modeParam !== 'full';
-    const effectiveFolder = rawFolder || (q || sharedMailbox ? 'all' : 'inbox');
+    const effectiveFolder = rawFolder || (q || addressFilter ? 'all' : 'inbox');
     const search = parseMailSearch(q, searchMailboxMap, session.email);
     if ('error' in search) return NextResponse.json({ ok: false, error: search.error }, { status: 400 });
     const { scope: searchScope, filenames: exactFilenames } = search;
     const collapseThreads =
-      !sharedMailbox && !exactFilenames.length && !['drafts', 'trash', 'spam', 'junk'].includes(searchScope || effectiveFolder)
+      !addressFilter && !exactFilenames.length && !['drafts', 'trash', 'spam', 'junk'].includes(searchScope || effectiveFolder)
       && (collapseThreadsParam === null ? !q : collapseThreadsParam !== 'false');
     const hiddenFolderConditions = [...mailboxRoleMap]
       .filter(([, role]) => role === 'spam' || role === 'trash')
@@ -513,17 +535,16 @@ function parseMailSearch(query: string, mailboxNames: Map<string, Record<string,
     }
 
     const conditions = [...search.conditions];
-    const sharedHeaders = ['Delivered-To', 'X-Original-To'];
-    if (sharedMailbox) conditions.push({
+    if (addressFilter) conditions.push({
       operator: 'OR',
       conditions: [
-        { to: sharedMailbox }, { cc: sharedMailbox }, { bcc: sharedMailbox }, { from: sharedMailbox },
-        ...sharedHeaders.map(header => ({ header: [header, sharedMailbox] })),
+        { to: addressFilter }, { cc: addressFilter }, { bcc: addressFilter }, { from: addressFilter },
+        ...deliveryHeaders.map(header => ({ header: [header, addressFilter] })),
       ],
     });
     if (folderFilter && !searchScope) conditions.push(folderFilter);
     if ((effectiveFolder === 'starred' || effectiveFolder === 'sent') && !searchScope
-      || (q || sharedMailbox) && (!searchScope || searchScope === 'all' || searchScope === 'starred')) {
+      || (q || addressFilter) && (!searchScope || searchScope === 'all' || searchScope === 'starred')) {
       conditions.push(...hiddenFolderConditions);
     }
     const jmapFilter = conditions.length > 1 ? { operator: 'AND', conditions } : conditions[0];
@@ -552,7 +573,7 @@ function parseMailSearch(query: string, mailboxNames: Map<string, Record<string,
                 properties: [
                   ...SUMMARY_EMAIL_PROPERTIES,
                   ...(exactFilenames.length ? ['attachments'] : []),
-                  ...(sharedMailbox ? ['bcc', ...sharedHeaders.map(header => `header:${header}:asText:all`)] : []),
+                  ...(addressFilter ? ['bcc'] : []),
                 ],
                 fetchTextBodyValues: false,
                 fetchHTMLBodyValues: false,
@@ -594,15 +615,10 @@ function parseMailSearch(query: string, mailboxNames: Map<string, Record<string,
     const rawEmails: any[] = getResponse.list.filter((email: any) => {
       if (!exactFilenames.every(filename => Array.isArray(email.attachments) &&
         email.attachments.some((part: any) => String(part.name || '').toLowerCase() === filename))) return false;
-      if (!sharedMailbox) return true;
+      if (!addressFilter) return true;
       const addresses = [email.from, email.to, email.cc, email.bcc].flatMap(list =>
         Array.isArray(list) ? list.map(item => item?.email) : []);
-      const envelope = sharedHeaders.flatMap(header => {
-        const values = email[`header:${header}:asText:all`];
-        return Array.isArray(values) ? values : [];
-      });
-      return [...addresses, ...envelope].some(address => typeof address === 'string' &&
-        (address.match(/<([^<>]+)>/)?.[1] || address).trim().toLowerCase() === sharedMailbox);
+      return [...addresses.map(normalizeMailAddress), ...originalRecipients(email)].includes(addressFilter);
     });
     const threadCountMap = new Map<string, number>();
     if (Array.isArray(threadResponse?.list)) {

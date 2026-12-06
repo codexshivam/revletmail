@@ -528,7 +528,7 @@ export function FloatingComposeModal() {
 
     orgMailboxes.forEach((m) => pushUnique(`${m.display_name} (${m.department_group})`, m.primary_email, 'MAILBOX'));
     orgEmailAliases.forEach((a) => pushUnique(a.display_name, a.alias_email, 'ALIAS'));
-    orgGroupAliases.forEach((g) => pushUnique(`${g.name} (${g.member_emails.length} members)`, g.group_email, 'GROUP'));
+    orgGroupAliases.forEach((g) => pushUnique(`${g.name} (${g.memberCount ?? g.member_emails.length} members)`, g.group_email, 'GROUP'));
     (sharedMailboxes || []).forEach((sm) => pushUnique(sm.displayName || sm.email, sm.email, 'MAILBOX'));
     (activeMailboxEmails || []).slice(0, 150).forEach((em) => {
       if (em.from?.email) pushUnique(em.from.name || em.from.email, em.from.email, 'CONTACT');

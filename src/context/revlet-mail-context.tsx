@@ -188,7 +188,7 @@ interface RevletMailContextValue {
     options?: { byMessageId?: boolean; signal?: AbortSignal; prefetch?: boolean }
   ) => Promise<JmapEmail[]>;
   loadMoreEmails: () => Promise<boolean>;
-  serverSearchEmails: (query: string, append?: boolean, sharedMailbox?: string) => Promise<boolean>;
+  serverSearchEmails: (query: string, append?: boolean, sharedMailbox?: string, deliveryAddress?: string) => Promise<boolean>;
   searchPage: { query: string; hasMore: boolean; ids: string[] } | null;
   userSettings: UserMailSettings;
   updateUserSettings: (updates: Partial<UserMailSettings>, persistServer?: boolean) => Promise<boolean>;
@@ -932,9 +932,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     }
   }, [fetchMailbox, applyPendingMutations, loadFolderEmails]);
 
-  const serverSearchEmails = useCallback(async (query: string, append = false, sharedMailbox?: string) => {
+  const serverSearchEmails = useCallback(async (query: string, append = false, sharedMailbox?: string, deliveryAddress?: string) => {
     const clean = query.trim();
-    const key = sharedMailbox ? JSON.stringify([sharedMailbox, clean]) : clean;
+    const address = sharedMailbox || deliveryAddress;
+    const key = address ? JSON.stringify([address, clean]) : clean;
     const cursor = searchCursorRef.current;
     if (append && (cursor?.query !== key || !cursor.hasMore)) return false;
     searchAbortRef.current?.abort();
@@ -957,6 +958,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       collapseThreads: String(userSettingsRef.current.conversationView !== false),
     });
     if (sharedMailbox) params.set('sharedMailbox', sharedMailbox);
+    if (deliveryAddress) params.set('deliveryAddress', deliveryAddress);
     setMailSyncError(null);
     try {
       let scanPosition = position;
@@ -1078,7 +1080,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           group_email: g.groupEmail,
           name: g.name,
           description: '',
-          member_emails: Array.isArray(g.memberEmails) ? g.memberEmails : [],
+          member_emails: [],
+          memberCount: g.memberCount,
+          isMember: g.isMember === true,
           created_at: new Date().toISOString(),
         }));
         setGroupAliases(mappedGroups);
@@ -1187,7 +1191,10 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             created_at: new Date().toISOString(),
           };
 
-          const userAliases: EmailAlias[] = [];
+          const aliasAddresses = [...new Set((Array.isArray(user.aliases) ? user.aliases : [])
+            .filter((address): address is string => typeof address === 'string')
+            .map(address => address.trim().toLowerCase())
+            .filter(address => address.includes('@') && address !== user.email.toLowerCase()))];
 
           setOrganizations((prev) => {
             const existing = prev.find((o) => o.id === user.orgId);
@@ -1230,8 +1237,20 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
           // Update active aliases in real time
           setEmailAliases((prev) => {
-            const other = prev.filter((a) => a.mailbox_id !== user.userId);
-            return [...userAliases, ...other];
+            const previous = prev.filter(a => a.org_id === user.orgId && a.mailbox_id === user.userId);
+            const aliases: EmailAlias[] = aliasAddresses.map(address => previous.find(a => a.alias_email === address) ?? {
+              id: `alias-${user.orgId}-${user.userId}-${address}`,
+              org_id: user.orgId,
+              domain_id: domainId,
+              mailbox_id: user.userId,
+              alias_email: address,
+              display_name: localStorage.getItem(`revlet_display_name_${address}`) || userMailbox.display_name,
+              signature_html: localStorage.getItem(`revlet_signature_${address}`) || '',
+              can_send_as: true,
+              created_at: userMailbox.created_at,
+            });
+            const other = prev.filter(a => a.org_id !== user.orgId || a.mailbox_id !== user.userId);
+            return [...aliases, ...other];
           });
 
           if (previousAccount === nextAccountKey) void loadDeferredDirectory(user);
@@ -1251,18 +1270,26 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     await syncAuthAndDirectory();
   }, [mailSyncError, syncEmailDeltas, fetchLiveEmails, syncAuthAndDirectory]);
 
-  // Re-sync directory & shared mailbox delegations when user returns to the tab
+  const hasCurrentUser = Boolean(currentUser);
+  // Refresh address assignments while the mailbox is open and when the user returns.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let lastSync = Date.now();
-    const handleFocus = () => {
-      if (Date.now() - lastSync < 15_000) return;
+    const refreshDirectory = () => {
+      if (document.hidden || !navigator.onLine || Date.now() - lastSync < 15_000) return;
       lastSync = Date.now();
       void syncAuthAndDirectory();
     };
-    window.addEventListener('focus', handleFocus);
-    return () => window.removeEventListener('focus', handleFocus);
-  }, [syncAuthAndDirectory]);
+    if (!hasCurrentUser) return;
+    const timer = setInterval(refreshDirectory, 60_000);
+    window.addEventListener('focus', refreshDirectory);
+    window.addEventListener('online', refreshDirectory);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshDirectory);
+      window.removeEventListener('online', refreshDirectory);
+    };
+  }, [hasCurrentUser, syncAuthAndDirectory]);
 
   // Verified-account hydration + single shared cross-tab SSE + JMAP delta sync
   useEffect(() => {
@@ -1629,11 +1656,12 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const activeMailboxGroups = useMemo(() => {
     if (!activeMailbox) return [];
-    const primaryLower = activeMailbox.primary_email.toLowerCase();
+    const addresses = new Set([activeMailbox.primary_email, ...activeMailboxAliases.map(alias => alias.alias_email)]
+      .map(address => address.trim().toLowerCase()));
     return orgGroupAliases.filter((g) =>
-      g.member_emails.some((m) => m.toLowerCase() === primaryLower)
+      g.isMember ?? g.member_emails.some(m => typeof m === 'string' && addresses.has(m.trim().toLowerCase()))
     );
-  }, [orgGroupAliases, activeMailbox]);
+  }, [orgGroupAliases, activeMailbox, activeMailboxAliases]);
 
   const sharedMailboxes = useMemo<SharedMailboxAccess[]>(() => (currentUser?.sharedMailboxes || [])
     .filter(grant => typeof grant.email === 'string' &&

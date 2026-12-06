@@ -85,6 +85,8 @@ export interface GroupAlias {
   name: string;
   description?: string;
   member_emails: string[];
+  memberCount?: number;
+  isMember?: boolean;
   created_at: string;
 }
 

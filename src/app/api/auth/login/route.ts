@@ -125,7 +125,7 @@ export async function POST(req: NextRequest) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${internalSecret}`,
         },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, webmail: true }),
         cache: 'no-store',
         signal: AbortSignal.timeout(8000),
       });
@@ -147,7 +147,10 @@ export async function POST(req: NextRequest) {
           ok: false,
           error: data.error || 'Authentication failed. Please check your credentials.',
         },
-        { status: res.status >= 400 && res.status < 600 ? res.status : 401 }
+        {
+          status: res.status >= 400 && res.status < 600 ? res.status : 401,
+          ...(res.status === 429 ? { headers: { 'Retry-After': res.headers.get('Retry-After') || '1' } } : {}),
+        }
       );
     }
 

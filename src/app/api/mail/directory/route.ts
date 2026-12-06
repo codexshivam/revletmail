@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 
 /**
  * GET /api/mail/directory
@@ -7,7 +7,7 @@ import { requireSession } from '@/lib/route-auth';
  * Loaded separately after home navigation so login/inbox never wait on org-wide reads.
  */
 export async function GET(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -19,12 +19,12 @@ export async function GET(req: NextRequest) {
   const orgDomain = session.email.split('@')[1] || '';
 
   if (!internalSecret || !orgDomain) {
-    return NextResponse.json({ ok: true, groups: [], mailboxes: [] });
+    return NextResponse.json({ ok: false, error: 'Directory unavailable.' }, { status: 503 });
   }
 
   try {
     const dirRes = await fetch(
-      `${controlPlaneUrl}/api/mail/v1/directory?domain=${encodeURIComponent(orgDomain)}&orgId=${encodeURIComponent(session.orgId)}`,
+      `${controlPlaneUrl}/api/mail/v1/directory?${new URLSearchParams({ domain: orgDomain, orgId: session.orgId, viewerId: session.userId })}`,
       {
         headers: { Authorization: `Bearer ${internalSecret}` },
         cache: 'no-store',
@@ -40,7 +40,13 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({
       ok: true,
-      groups: Array.isArray(dirData.groups) ? dirData.groups : [],
+      groups: Array.isArray(dirData.groups) ? dirData.groups.map((group: any) => ({
+        id: group.id,
+        name: group.name,
+        groupEmail: group.groupEmail,
+        memberCount: Number.isSafeInteger(group.memberCount) && group.memberCount >= 0 ? group.memberCount : 0,
+        isMember: group.isMember === true,
+      })) : [],
       mailboxes: Array.isArray(dirData.mailboxes)
         ? dirData.mailboxes.map((m: any) => ({
             id: m.id,

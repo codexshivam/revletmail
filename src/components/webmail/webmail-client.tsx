@@ -227,7 +227,12 @@ export function JmapWebmailClient({
   const searchTerm = searchQuery.trim();
   const sharedAddress = sharedMailboxes.find(mailbox => mailbox.accessLevel !== 'SEND_AS' &&
     mailbox.email.toLowerCase() === selectedAliasFilter?.toLowerCase())?.email.toLowerCase();
-  const searchKey = sharedAddress ? JSON.stringify([sharedAddress, searchTerm]) : searchTerm;
+  const deliveryAddress = !sharedAddress && selectedAliasFilter && (
+    activeMailboxAliases.some(alias => alias.alias_email.toLowerCase() === selectedAliasFilter.toLowerCase()) ||
+    activeMailboxGroups.some(group => group.group_email.toLowerCase() === selectedAliasFilter.toLowerCase())
+  ) ? selectedAliasFilter.toLowerCase() : undefined;
+  const viewedAddress = sharedAddress || deliveryAddress;
+  const searchKey = viewedAddress ? JSON.stringify([viewedAddress, searchTerm]) : searchTerm;
   const previousSharedAddress = React.useRef(sharedAddress);
   useEffect(() => {
     if (!sharedAddress && previousSharedAddress.current === selectedAliasFilter) {
@@ -237,11 +242,11 @@ export function JmapWebmailClient({
     previousSharedAddress.current = sharedAddress;
   }, [sharedAddress, selectedAliasFilter]);
   useEffect(() => {
-    if (!sharedAddress) return;
+    if (!viewedAddress) return;
     const reconcile = () => setSearchRetry(value => value + 1);
     window.addEventListener('revlet:mail-reconciled', reconcile);
     return () => window.removeEventListener('revlet:mail-reconciled', reconcile);
-  }, [sharedAddress]);
+  }, [viewedAddress]);
   useEffect(() => {
     if (isScheduledFolder || !searchKey) {
       setIsSearchingServer(false);
@@ -253,7 +258,7 @@ export function JmapWebmailClient({
     setIsSearchingServer(true);
     const timer = setTimeout(async () => {
       try {
-        await serverSearchEmails(searchTerm, false, sharedAddress);
+        await serverSearchEmails(searchTerm, false, sharedAddress, deliveryAddress);
       } finally {
         if (current) {
           setResolvedSearchQuery(searchKey);
@@ -265,7 +270,7 @@ export function JmapWebmailClient({
       current = false;
       clearTimeout(timer);
     };
-  }, [searchTerm, searchKey, sharedAddress, pageSize, userSettings?.conversationView, serverSearchEmails, isScheduledFolder, searchRetry]);
+  }, [searchTerm, searchKey, sharedAddress, deliveryAddress, pageSize, userSettings?.conversationView, serverSearchEmails, isScheduledFolder, searchRetry]);
 
   useEffect(() => {
     const handleOutside = (event: PointerEvent) => {
@@ -450,7 +455,7 @@ export function JmapWebmailClient({
     setIsRefreshing(true);
     try {
       await refreshMailbox();
-      if (sharedAddress) setSearchRetry(value => value + 1);
+      if (viewedAddress) setSearchRetry(value => value + 1);
     } catch {
       toast({ title: 'Could not refresh mail', variant: 'destructive' });
     } finally {
@@ -840,7 +845,7 @@ export function JmapWebmailClient({
         return email ? [email] : [];
       });
     }
-    if (sharedAddress || cleanQuery && mailSyncError) return [];
+    if (viewedAddress || cleanQuery && mailSyncError) return [];
     const q = cleanQuery.toLowerCase();
     const tokens = q ? tokenizeSearchQuery(q) : [];
     const inToken = tokens.find((t) => t.startsWith('in:'));
@@ -1024,7 +1029,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, searchKey, sharedAddress, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, searchableTextById, searchKey, viewedAddress, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
 
   // Resolve selected email strictly from explicit selection/route (never auto-select filteredEmails[0])
   // Look up in activeMailboxEmails so thread deep links work even outside the active folder or filter.
@@ -1373,7 +1378,7 @@ export function JmapWebmailClient({
     const loadPage = async () => {
       let loaded = false;
       try {
-        loaded = searchKey ? await serverSearchEmails(trimmedSearch, true, sharedAddress) : await loadMoreEmails();
+        loaded = searchKey ? await serverSearchEmails(trimmedSearch, true, sharedAddress, deliveryAddress) : await loadMoreEmails();
       } finally {
         if (request === pageRequestRef.current) {
           if (!loaded) setRequestedPage(null);
@@ -1382,7 +1387,7 @@ export function JmapWebmailClient({
       }
     };
     void loadPage();
-  }, [requestedPage, currentViewKey, isPageRequestPending, isLoadingMore, loadedPages, hasMorePages, trimmedSearch, searchKey, sharedAddress, selectPage, serverSearchEmails, loadMoreEmails]);
+  }, [requestedPage, currentViewKey, isPageRequestPending, isLoadingMore, loadedPages, hasMorePages, trimmedSearch, searchKey, sharedAddress, deliveryAddress, selectPage, serverSearchEmails, loadMoreEmails]);
 
   const paginatedEmails = useMemo(() => {
     const start = (safePage - 1) * pageSize;
@@ -2809,7 +2814,7 @@ export function JmapWebmailClient({
                       }}
                       className={cn(folderItem, itemHeight, "text-xs", isSelected ? folderActive : folderIdle)}
                       aria-pressed={isSelected}
-                      title={`${grp.name || cleanGroupEmail} (${cleanGroupEmail}) · ${grp.member_emails?.length || 0} member(s)`}
+                      title={`${grp.name || cleanGroupEmail} (${cleanGroupEmail}) · ${grp.memberCount ?? grp.member_emails.length} member(s)`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Users

@@ -81,9 +81,16 @@ export async function enforceRateLimit(params: {
     };
   }
 
-  const count = await cache.incr(redisKey);
-  if (count === 1) await cache.expire(redisKey, windowSec);
-  const ttl = await cache.ttl(redisKey);
+  const [count, ttl] = await cache.eval<[number], [number, number]>(
+    `local count = redis.call('INCR', KEYS[1])
+     local ttl = redis.call('TTL', KEYS[1])
+     if ttl < 0 then
+       redis.call('EXPIRE', KEYS[1], ARGV[1])
+       ttl = tonumber(ARGV[1])
+     end
+     return {count, ttl}`,
+    [redisKey], [windowSec],
+  );
   // Upstash TTL returns seconds; do not divide by 1000.
   const retryAfterSec = ttl !== null ? Math.max(0, ttl) : windowSec;
 
@@ -92,6 +99,6 @@ export async function enforceRateLimit(params: {
     limit,
     remaining: Math.max(0, limit - count),
     retryAfterSec,
-    resetAt,
+    resetAt: Date.now() + retryAfterSec * 1000,
   };
 }
