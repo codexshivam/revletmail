@@ -3,6 +3,7 @@ import { requireSession } from '@/lib/route-auth';
 import { getMailSubjectError } from '@/lib/mail-subject';
 import { evaluateOutboundGovernance } from '@/lib/governance-engine';
 import {
+  MAX_SES_RECIPIENTS,
   fitsOutboundMessageSize,
   resolveAuthoritativeAttachments,
   rewriteInlineImagesToCid,
@@ -135,7 +136,11 @@ export async function POST(req: NextRequest) {
     const cc = Array.isArray(body.cc) ? body.cc.filter((x: unknown) => typeof x === 'string' && x.includes('@')) : [];
     const bcc = Array.isArray(body.bcc) ? body.bcc.filter((x: unknown) => typeof x === 'string' && x.includes('@')) : [];
 
-    if (to.length + cc.length + bcc.length === 0) {
+    const recipientCount = new Set([...to, ...cc, ...bcc].map(address => address.trim().toLowerCase())).size;
+    if (recipientCount > MAX_SES_RECIPIENTS) {
+      return NextResponse.json({ ok: false, error: `Use no more than ${MAX_SES_RECIPIENTS} recipients per message.` }, { status: 400 });
+    }
+    if (recipientCount === 0) {
       return NextResponse.json(
         { ok: false, error: 'At least one recipient (To, Cc, or Bcc) is required.' },
         { status: 400 }
@@ -205,7 +210,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!fitsOutboundMessageSize(gov.bodyText, gov.bodyHtml, subject, new Set([...to, ...cc, ...bcc]).size, attachments)) {
+    if (!fitsOutboundMessageSize(gov.bodyText, gov.bodyHtml, subject, recipientCount, attachments)) {
       return NextResponse.json({ ok: false, error: 'This message is too large once encoded. Reduce attachments or the message body.' }, { status: 413 });
     }
 
