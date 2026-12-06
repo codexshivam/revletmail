@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveAuthoritativeAttachments } from '@/lib/mail-submission';
+import { resolveAuthoritativeAttachments, verifyLiveSenderAuthorization } from '@/lib/mail-submission';
 import { requireSession } from '@/lib/route-auth';
 import { getMailSubjectError } from '@/lib/mail-subject';
 import {
@@ -78,18 +78,15 @@ export async function POST(req: NextRequest) {
       .filter((e) => e.includes('@'))
       .map((e) => ({ name: e.split('@')[0], email: e }));
 
-    const allowedSenders = new Set([
-      session.email.toLowerCase(),
-    ]);
     const requestedFrom =
       typeof body.fromEmail === 'string' && body.fromEmail.trim()
         ? body.fromEmail.trim().toLowerCase()
         : session.email.toLowerCase();
-    if (!allowedSenders.has(requestedFrom)) {
-      return NextResponse.json(
-        { ok: false, error: 'Forbidden: Sender address is not authorized for this account.' },
-        { status: 403 }
-      );
+    if (requestedFrom !== session.email.toLowerCase()) {
+      const grant = await verifyLiveSenderAuthorization({
+        orgId: session.orgId, userId: session.userId, ownerEmail: session.email, requestedFromEmail: requestedFrom,
+      });
+      if (!grant.ok) return NextResponse.json({ ok: false, error: grant.error }, { status: grant.status });
     }
     const senderEmail = requestedFrom;
     const senderName = (typeof body.fromName === 'string' && body.fromName.trim()) || session.email.split('@')[0];
