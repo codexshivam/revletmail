@@ -135,6 +135,7 @@ export async function restoreDueSnoozes() {
   const data = await res.json();
   type SnoozeJob = { id: string; claimId: string; accountId: string; emailId: string; until: number };
   const batches = new Map<string, SnoozeJob[]>();
+  if (!Array.isArray(data.jobs)) throw new Error('Invalid snooze queue response');
   for (const job of data.jobs as SnoozeJob[]) {
     const group = batches.get(job.accountId) || [];
     group.push(job);
@@ -152,7 +153,17 @@ export async function restoreDueSnoozes() {
     const saved = await fetchSnoozeQueue({ method: 'PATCH', body: JSON.stringify({ id: job.id, claimId: job.claimId, complete }) });
     if (!saved.ok) throw new Error('Could not update snooze queue');
   };
-  await Promise.all([...batches.values()].map(async (jobs) => {
-    for (const job of jobs) await restore(job);
+  const results = await Promise.all([...batches.values()].map(async (jobs) => {
+    let failed = false;
+    for (const job of jobs) {
+      try {
+        await restore(job);
+      } catch (error) {
+        failed = true;
+        console.error('[acknowledge snoozed message]', error);
+      }
+    }
+    return failed;
   }));
+  if (results.some(Boolean)) throw new Error('Could not acknowledge all snooze jobs');
 }
