@@ -1402,7 +1402,7 @@ export function FloatingComposeModal() {
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 text-zinc-950 sm:min-h-11 sm:border-zinc-900 sm:bg-zinc-950 sm:px-5 sm:text-white"
+        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200/80 bg-white px-4 text-zinc-950 sm:min-h-11 sm:px-5"
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1417,20 +1417,20 @@ export function FloatingComposeModal() {
           >
             <X className="w-5 h-5" />
           </button>
-          <span className="min-w-0 truncate text-lg font-semibold tracking-tight sm:text-sm sm:tracking-normal">
+          <span className="min-w-0 truncate text-base font-semibold tracking-tight text-zinc-950 sm:text-sm">
             {isMinimized && composeState.subject.trim()
               ? composeState.subject
-              : composeState.replyInReplyTo?.length ? 'Reply' : 'New message'}
+              : composeState.replyInReplyTo?.length ? 'Reply' : 'New Email'}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               setIsMinimized(!isMinimized);
             }}
-            className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors hidden sm:block"
+            className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded-md transition-colors hidden sm:block"
             title={isMinimized ? 'Expand' : 'Minimize'}
           >
             <Minimize2 className="w-3.5 h-3.5" />
@@ -1442,7 +1442,7 @@ export function FloatingComposeModal() {
               setIsExpanded(!isExpanded);
               setIsMinimized(false);
             }}
-            className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors hidden sm:block"
+            className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded-md transition-colors hidden sm:block"
             title={isExpanded ? 'Restore' : 'Maximize'}
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -1453,7 +1453,7 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               handleCloseModal();
             }}
-            className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors hidden sm:block"
+            className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded-md transition-colors hidden sm:block"
             title="Close"
             aria-label="Close composer"
           >
@@ -1465,48 +1465,6 @@ export function FloatingComposeModal() {
       {!isMinimized && (
         <>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-          {/* From: Sender Switcher Row */}
-          <div className="flex shrink-0 items-center gap-3 border-b border-zinc-200 px-4 py-1.5 sm:px-5">
-            <span className="text-xs font-medium text-zinc-500 w-12 shrink-0">
-              From
-            </span>
-            <div className="flex-1 min-w-0">
-              <Select
-                value={selectedIdentity.id}
-                onValueChange={(val) =>
-                  updateComposeState({ fromIdentityId: val, autoMatchedAlias: null })
-                }
-              >
-                <SelectTrigger aria-label="Send from" className="min-h-11 w-full overflow-hidden border-none bg-white px-0 text-sm font-medium text-zinc-900 shadow-none sm:min-h-9 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:overflow-hidden">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {sortedJmapIdentities.map((idItem) => (
-                    <SelectItem
-                      key={idItem.id}
-                      value={idItem.id}
-                      className="text-xs group cursor-pointer focus:bg-zinc-950 focus:text-white data-[highlighted]:bg-zinc-950 data-[highlighted]:text-white"
-                    >
-                      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-                        <span className="min-w-0 truncate font-medium text-zinc-900 group-data-[highlighted]:!text-white group-focus:!text-white">
-                          {idItem.name}
-                        </span>
-                        <span className="min-w-0 truncate text-zinc-600 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
-                          &lt;{idItem.email}&gt;
-                        </span>
-                        {idItem.isPrimary && (
-                          <span className="hidden sm:inline-flex shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
-                            Primary
-                          </span>
-                        )}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
           {/* To, Cc, and Bcc Recipient Rows (Gmail-style chips, drag-and-drop, keyboard-navigable autocomplete) */}
           {(
             [
@@ -1579,13 +1537,13 @@ export function FloatingComposeModal() {
                     } catch {}
                   }}
                   className={cn(
-                    'px-4 py-1.5 border-b border-zinc-200 relative',
+                    'px-4 py-2 sm:px-5 border-b border-zinc-200/80 relative',
                     cfg.rowBg
                   )}
                 >
                   <div className="flex items-start gap-2">
                     <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1.5 flex items-center gap-1">
-                      {cfg.label}
+                      {cfg.label}:
                       {list.length > 2 && (
                         <span className="text-[11px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
                           {list.length}
@@ -1617,13 +1575,19 @@ export function FloatingComposeModal() {
                             }}
                             title={email}
                             className={cn(
-                              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing select-none',
+                              'inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing select-none',
                               valid
-                                ? 'bg-zinc-100 text-zinc-900 border-zinc-200 hover:bg-zinc-200/70'
+                                ? 'bg-white text-zinc-900 border-zinc-200 hover:bg-zinc-50'
                                 : 'bg-red-50 text-red-800 border-red-300'
                             )}
                           >
-                            <button type="button" aria-label={`Edit ${email}`} className="max-w-[200px] truncate text-[11px] hover:underline"
+                            <span className={cn(
+                              'grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-bold uppercase',
+                              valid ? 'bg-zinc-900 text-white' : 'bg-red-600 text-white'
+                            )}>
+                              {(chipLabel.charAt(0) || '?')}
+                            </span>
+                            <button type="button" aria-label={`Edit ${email}`} className="max-w-[200px] truncate text-xs font-medium hover:underline"
                               onClick={() => {
                                 removeChipFromField(cfg.field, email);
                                 cfg.setValue(email);
@@ -2232,24 +2196,250 @@ export function FloatingComposeModal() {
             </div>
           )}
 
-          {/* Bottom Action Footer */}
-          <div className="flex shrink-0 items-center justify-between gap-1 border-t border-zinc-200 bg-white px-3 py-1.5 sm:gap-2 sm:px-4">
-            <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
-              {/* Split Send Button with Scheduled Send */}
-              <div className="inline-flex items-center rounded-lg shadow-xs overflow-hidden border border-zinc-950 bg-zinc-950">
+          {/* Quick Action Toolbar Row */}
+          <div className="flex shrink-0 items-center gap-0.5 border-t border-zinc-100 bg-white px-4 py-1.5 sm:px-5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowFormattingBar((v) => !v)}
+              className={cn(
+                'size-8 shrink-0 rounded-md p-0 transition-colors',
+                showFormattingBar
+                  ? 'bg-zinc-200/80 text-zinc-950'
+                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
+              )}
+              aria-label="Formatting options"
+              aria-pressed={showFormattingBar}
+              title="Formatting options"
+            >
+              <Type className="w-4 h-4" />
+            </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Attach files"
+                  title="Attach files"
+                  className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+                >
+                  <Paperclip aria-hidden="true" className="w-4 h-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem onSelect={() => {
+                  reduceFilesRef.current = false;
+                  fileInputRef.current?.click();
+                }}>Attach original files</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => {
+                  reduceFilesRef.current = true;
+                  fileInputRef.current?.click();
+                }}>Attach smaller images</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setShowFormattingBar(true);
+                openInlineLinkPopover();
+              }}
+              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              title="Insert link (Cmd/Ctrl+K)"
+              aria-label="Insert link"
+            >
+              <Link2 className="w-4 h-4" />
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => inlineImageInputRef.current?.click()}
+              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              title="Insert inline image"
+              aria-label="Insert inline image"
+            >
+              <ImagePlus className="w-4 h-4" />
+            </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+                  aria-label="Insert template"
+                  title="Templates"
+                >
+                  <FileText className="w-4 h-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64 text-xs">
+                <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 flex items-center justify-between">
+                  <span>Templates</span>
+                </div>
+                {userSnippets.length === 0 ? (
+                  <div className="px-3 py-2 text-zinc-400 text-xs italic">
+                    No templates yet
+                  </div>
+                ) : (
+                  userSnippets.map((tmpl) => (
+                    <DropdownMenuItem
+                      key={tmpl.id}
+                      onClick={() => handleApplySnippet(tmpl.body)}
+                      className="cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 mr-2 text-slate-500 shrink-0" />
+                      <span className="truncate">{tmpl.title}</span>
+                    </DropdownMenuItem>
+                  ))
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(
+                        new CustomEvent('revlet_open_settings_tab', { detail: 'snippets' })
+                      );
+                    }
+                  }}
+                  className="cursor-pointer text-zinc-900 hover:text-zinc-700 font-medium"
+                >
+                  <Settings className="w-3.5 h-3.5 mr-2 text-zinc-900" />
+                  <span>Manage templates</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => applyFormatCommand('removeFormat')}
+              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              title="Clear formatting"
+              aria-label="Clear formatting"
+            >
+              <RemoveFormatting className="w-4 h-4" />
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => triggerSaveDraft(true)}
+              disabled={draftStatus === 'saving'}
+              className="ml-auto h-7 gap-1 px-2 text-xs text-zinc-500 hover:text-zinc-950"
+              aria-label="Save draft"
+              title="Save draft"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Save</span>
+            </Button>
+          </div>
+
+          {/* Bottom Action Footer: From pill on left, Discard + Split Send pill on right */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-zinc-200/80 bg-white px-4 py-2.5 sm:px-5">
+            {/* From: Pill Selector */}
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-xs font-medium text-zinc-500 shrink-0">From:</span>
+              <Select
+                value={selectedIdentity.id}
+                onValueChange={(val) =>
+                  updateComposeState({ fromIdentityId: val, autoMatchedAlias: null })
+                }
+              >
+                <SelectTrigger
+                  aria-label="Send from"
+                  className="h-9 max-w-[220px] sm:max-w-[260px] rounded-full border border-zinc-200 bg-white pl-1.5 pr-3 text-xs font-medium text-zinc-900 shadow-none hover:bg-zinc-50 [&>span]:min-w-0 [&>span]:truncate"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-900 text-[10px] font-bold uppercase text-white">
+                      {(selectedIdentity.name || selectedIdentity.email || 'U').charAt(0)}
+                    </span>
+                    <span className="truncate">{selectedIdentity.email}</span>
+                  </div>
+                </SelectTrigger>
+                <SelectContent>
+                  {sortedJmapIdentities.map((idItem) => (
+                    <SelectItem
+                      key={idItem.id}
+                      value={idItem.id}
+                      className="text-xs group cursor-pointer focus:bg-zinc-950 focus:text-white data-[highlighted]:bg-zinc-950 data-[highlighted]:text-white"
+                    >
+                      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+                        <span className="min-w-0 truncate font-medium text-zinc-900 group-data-[highlighted]:!text-white group-focus:!text-white">
+                          {idItem.name}
+                        </span>
+                        <span className="min-w-0 truncate text-zinc-600 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
+                          &lt;{idItem.email}&gt;
+                        </span>
+                        {idItem.isPrimary && (
+                          <span className="hidden sm:inline-flex shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
+                            Primary
+                          </span>
+                        )}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={requestDiscard}
+                className="hidden size-9 rounded-full text-zinc-500 hover:bg-red-50 hover:text-red-700 sm:inline-flex"
+                title="Discard draft"
+                aria-label="Discard draft"
+              >
+                <Trash2 className="w-4 h-4" />
+              </Button>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" aria-label="More compose actions" className="grid size-9 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-100 sm:hidden">
+                    <MoreVertical size={18} aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuItem className="min-h-11" disabled={draftStatus === 'saving'} onSelect={() => void triggerSaveDraft(true)}>Save draft</DropdownMenuItem>
+                  {userSnippets.length > 0 && <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-xs font-medium text-zinc-600">Insert template</DropdownMenuLabel>
+                    {userSnippets.map((snippet) => (
+                      <DropdownMenuItem key={snippet.id} className="min-h-11" onSelect={() => handleApplySnippet(snippet.body)}>{snippet.title}</DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                  </>}
+                  <DropdownMenuItem className="min-h-11 text-red-700" onSelect={requestDiscard}>Discard draft</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {/* Split Send Pill Button with Scheduled Send */}
+              <div className="inline-flex items-center rounded-full shadow-xs overflow-hidden border border-zinc-950 bg-zinc-950">
                 <Button
                   type="button"
                   disabled={deliveryDisabled}
                   data-mail-icon-motion
                   onClick={() => void handleSend()}
-                  className="h-11 px-3 sm:px-4 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
+                  className="h-9 px-4 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
                 >
-                  <Send className="w-3.5 h-3.5" />
                   <span>
                     {uploadsInProgress
                       ? 'Uploading…'
                       : isSending
-                      ? 'Sending...'
+                      ? 'Sending…'
                       : 'Send'}
                   </span>
                 </Button>
@@ -2260,13 +2450,13 @@ export function FloatingComposeModal() {
                       type="button"
                       disabled={deliveryDisabled}
                       aria-label="Schedule send"
-                      className="h-11 min-w-10 sm:min-w-9 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
+                      className="h-9 min-w-8 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
                       title="More sending options"
                     >
                       <ChevronDown className="w-3.5 h-3.5" />
                     </button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-56 text-xs">
+                  <DropdownMenuContent align="end" className="w-56 text-xs">
                     <div className="px-2 py-1 text-xs font-medium text-zinc-600">
                       Send later
                     </div>
@@ -2324,144 +2514,6 @@ export function FloatingComposeModal() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
-
-              {/* Formatting Toolbar Toggle (Gmail-style 'A') */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowFormattingBar((v) => !v)}
-                className={cn(
-                  'size-11 shrink-0 rounded-lg p-0 transition-colors sm:size-9',
-                  showFormattingBar
-                    ? 'bg-zinc-200/80 text-zinc-950'
-                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
-                )}
-                aria-label="Formatting options"
-                aria-pressed={showFormattingBar}
-                title="Formatting options"
-              >
-                <Type className="w-3.5 h-3.5" />
-              </Button>
-
-              {/* Snippet Templates Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="hidden min-h-11 gap-1 border-zinc-200 bg-white text-xs text-zinc-700 hover:bg-zinc-100 sm:inline-flex"
-                    aria-label="Insert saved text"
-                    title="Insert saved text"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-slate-600" />
-                    <span>Saved text</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64 text-xs">
-                  <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400  flex items-center justify-between">
-                    <span>Saved text</span>
-                  </div>
-                  {userSnippets.length === 0 ? (
-                    <div className="px-3 py-2 text-zinc-400 text-xs italic">
-                      No saved text yet
-                    </div>
-                  ) : (
-                    userSnippets.map((tmpl) => (
-                      <DropdownMenuItem
-                        key={tmpl.id}
-                        onClick={() => handleApplySnippet(tmpl.body)}
-                        className="cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5 mr-2 text-slate-500 shrink-0" />
-                        <span className="truncate">{tmpl.title}</span>
-                      </DropdownMenuItem>
-                    ))
-                  )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => {
-                      if (typeof window !== 'undefined') {
-                        window.dispatchEvent(
-                          new CustomEvent('revlet_open_settings_tab', { detail: 'snippets' })
-                        );
-                      }
-                    }}
-                    className="cursor-pointer text-zinc-900 hover:text-zinc-700 font-medium"
-                  >
-                    <Settings className="w-3.5 h-3.5 mr-2 text-zinc-900" />
-                    <span>Manage saved text</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" aria-label="Attach files" className="size-11 shrink-0 gap-1.5 border-none p-0 shadow-none sm:w-auto sm:px-3">
-                    <Paperclip aria-hidden="true" className="size-4" />
-                    <span className="hidden sm:inline">Attach</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuItem onSelect={() => {
-                    reduceFilesRef.current = false;
-                    fileInputRef.current?.click();
-                  }}>Attach original files</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => {
-                    reduceFilesRef.current = true;
-                    fileInputRef.current?.click();
-                  }}>Attach smaller images</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              {/* Save Draft Button */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => triggerSaveDraft(true)}
-                disabled={draftStatus === 'saving'}
-                className="hidden min-h-11 gap-1 px-2 text-xs text-zinc-600 hover:text-zinc-900 sm:inline-flex"
-                aria-label="Save draft"
-                title="Save draft"
-              >
-                <Save className="w-3.5 h-3.5 text-zinc-500" />
-                <span className="hidden md:inline">Save</span>
-              </Button>
-            </div>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button type="button" aria-label="More compose actions" className="grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100 sm:hidden">
-                  <MoreVertical size={19} aria-hidden="true" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem className="min-h-11" disabled={draftStatus === 'saving'} onSelect={() => void triggerSaveDraft(true)}>Save draft</DropdownMenuItem>
-                {userSnippets.length > 0 && <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="text-xs font-medium text-zinc-600">Insert saved text</DropdownMenuLabel>
-                  {userSnippets.map((snippet) => (
-                    <DropdownMenuItem key={snippet.id} className="min-h-11" onSelect={() => handleApplySnippet(snippet.body)}>{snippet.title}</DropdownMenuItem>
-                  ))}
-                  <DropdownMenuSeparator />
-                </>}
-                <DropdownMenuItem className="min-h-11 text-red-700" onSelect={requestDiscard}>Discard draft</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={requestDiscard}
-                className="hidden size-11 rounded-lg text-zinc-600 hover:bg-red-50 hover:text-red-700 sm:inline-flex"
-                title="Discard draft"
-                aria-label="Discard draft"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </Button>
             </div>
           </div>
         </>

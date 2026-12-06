@@ -815,7 +815,7 @@ export function GmailSettingsModal({
     },
     {
       id: 'signin-security',
-      label: 'Multi-factor Authentication',
+      label: 'Sign-in Security',
       description: 'Passkeys, verification codes and account activity',
       icon: KeyRound,
       group: 'security',
@@ -843,8 +843,17 @@ export function GmailSettingsModal({
     },
   ];
 
+  const imapPopDirty =
+    orgImapPopPolicy?.allowUserOverride !== false &&
+    (popStatus !== (userSettings?.imapPop?.popStatus ?? 'disabled') ||
+      popDeleteBehavior !== (userSettings?.imapPop?.popDeleteBehavior ?? 'keep') ||
+      imapEnabled !== (userSettings?.imapPop?.imapEnabled ?? true) ||
+      imapAutoExpunge !== (userSettings?.imapPop?.imapAutoExpunge ?? true) ||
+      imapExpungeAction !== (userSettings?.imapPop?.imapExpungeAction ?? 'archive') ||
+      imapFolderSizeLimit !== (userSettings?.imapPop?.imapFolderSizeLimit ?? 'unlimited'));
+
   const activeSectionMeta = settingsSections.find(section => section.id === activeTab) ?? settingsSections[0];
-  const canSaveSettings = generalDirty || identityDirty || filtersDirty;
+  const canSaveSettings = generalDirty || identityDirty || filtersDirty || imapPopDirty;
   const showSave = canSaveSettings || activeTab === 'general' || activeTab === 'accounts' || activeTab === 'filters' || activeTab === 'imap-pop';
   const passwordTab = activeTab === 'password';
   const busy = isSaving || isUpdatingPassword;
@@ -876,7 +885,7 @@ export function GmailSettingsModal({
                 <ChevronLeft aria-hidden="true" />
               </Button>
             )}
-            <DialogTitle className="min-w-0 text-lg font-semibold tracking-tight">Settings</DialogTitle>
+            <DialogTitle className="min-w-0 font-headline text-lg font-semibold tracking-tight">Settings</DialogTitle>
           </div>
           <Button type="button" size="icon" variant="ghost" aria-label="Close settings" className="size-11 shrink-0" onClick={requestClose}>
             <X aria-hidden="true" />
@@ -885,28 +894,32 @@ export function GmailSettingsModal({
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <nav aria-label="Settings sections" className={cn(
-            'min-h-0 w-full shrink-0 overflow-y-auto overscroll-contain bg-zinc-50 px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 lg:block lg:w-60 lg:border-r lg:border-zinc-200 lg:px-3',
+            'min-h-0 w-full shrink-0 overflow-y-auto overscroll-contain bg-zinc-50/90 px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 lg:block lg:w-60 lg:border-r lg:border-zinc-200/80 lg:px-3.5',
             mobileView === 'detail' && 'hidden',
           )}>
             {(['preferences', 'security'] as const).map(group => (
-              <div key={group} className="mb-6 last:mb-0">
-                <h2 className="mb-2 px-2 text-xs font-semibold text-zinc-600">
-                  {group === 'preferences' ? 'Mail preferences' : 'Account & security'}
-                </h2>
-                <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white lg:space-y-1 lg:divide-y-0 lg:overflow-visible lg:border-0 lg:bg-transparent">
+              <div key={group} className={cn(group === 'security' ? 'mt-5' : '')}>
+                {group === 'security' && (
+                  <h2 className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Account &amp; security
+                  </h2>
+                )}
+                <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white lg:space-y-0.5 lg:divide-y-0 lg:overflow-visible lg:border-0 lg:bg-transparent">
                   {settingsSections.filter(section => section.group === group).map(section => (
                     <button key={section.id} type="button" aria-current={activeTab === section.id ? 'true' : undefined}
                       onClick={() => switchTab(section.id)}
                       className={cn(
-                        'group flex min-h-16 w-full items-center gap-3 px-3 py-2.5 text-left text-zinc-800 transition-colors hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500 motion-reduce:transition-none lg:min-h-10 lg:rounded-lg lg:py-2',
-                        activeTab === section.id && 'lg:bg-zinc-900 lg:text-white lg:hover:bg-zinc-800',
+                        'group flex min-h-14 w-full items-center gap-2.5 px-3 py-2 text-left text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500 motion-reduce:transition-none lg:min-h-9 lg:rounded-lg lg:py-2',
+                        activeTab === section.id && 'lg:bg-zinc-950 lg:text-white lg:hover:bg-zinc-900 lg:hover:text-white',
                       )}>
                       <section.icon className="size-4 shrink-0" aria-hidden="true" />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-medium leading-snug">{section.label}</span>
-                        <span className="mt-1 block text-xs leading-relaxed text-zinc-600 lg:hidden">{section.description}</span>
+                        <span className="block text-[13px] font-medium leading-snug">{section.label}</span>
+                        <span className="mt-1 block text-xs leading-relaxed text-zinc-500 lg:hidden">{section.description}</span>
                       </span>
-                      {dirtyByTab[section.id] && <span className="size-2 shrink-0 rounded-full bg-current"><span className="sr-only">Unsaved changes</span></span>}
+                      {(dirtyByTab[section.id] || (section.id === 'imap-pop' && imapPopDirty)) && (
+                        <span className="size-2 shrink-0 rounded-full bg-current"><span className="sr-only">Unsaved changes</span></span>
+                      )}
                       <ChevronRight className="size-4 shrink-0 text-zinc-400 lg:hidden" aria-hidden="true" />
                     </button>
                   ))}
@@ -915,176 +928,91 @@ export function GmailSettingsModal({
             ))}
           </nav>
 
-          <div className={cn('min-w-0 flex-1 flex-col', mobileView === 'menu' ? 'hidden lg:flex' : 'flex')}>
-            <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-zinc-50/60">
-              <section aria-labelledby="mail-settings-section-title" className="mx-auto max-w-3xl space-y-5 px-4 py-5 text-sm text-zinc-800 sm:px-6 lg:px-8 lg:py-7">
-                <div className="border-b border-zinc-200 pb-4">
-                  <h2 id="mail-settings-section-title" className="text-xl font-semibold leading-tight tracking-tight text-zinc-950 sm:text-2xl">
+          <div className={cn('min-w-0 flex-1 flex-col bg-white', mobileView === 'menu' ? 'hidden lg:flex' : 'flex')}>
+            <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-white">
+              <section aria-labelledby="mail-settings-section-title" className="mx-auto max-w-3xl space-y-6 px-5 py-6 text-sm text-zinc-800 sm:px-8 lg:py-7">
+                <div className="border-b border-zinc-200/80 pb-4">
+                  <h2 id="mail-settings-section-title" className="font-headline text-xl font-semibold leading-tight tracking-tight text-zinc-950">
                     {activeSectionMeta.label}
                   </h2>
-                  <p className="mt-1.5 text-sm leading-relaxed text-zinc-600">{activeSectionMeta.description}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-500">{activeSectionMeta.description}</p>
                 </div>
           {/* 1. GENERAL TAB */}
           {activeTab === 'general' && (
-            <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-5 divide-y divide-slate-100 max-w-none">
-              {/* Maximum Page Size */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
-                <Label htmlFor="mail-page-size" className="text-xs font-semibold text-slate-900">Maximum conversations per page</Label>
-                <div className="md:col-span-2 flex items-center gap-2.5">
-                  <div className="relative inline-flex items-center">
-                    <select
-                      id="mail-page-size"
-                      aria-describedby="mail-page-size-help"
-                      value={pageSize}
-                      onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
-                      className="h-10 max-w-full pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
-                    >
-                      {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
-                    </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="space-y-6 max-w-none">
+              {/* READING & INBOX */}
+              <div className="space-y-2.5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Reading &amp; Inbox
+                </h3>
+                <div className="rounded-xl border border-zinc-200/90 bg-white divide-y divide-zinc-200/80">
+                  {/* Maximum conversations per page */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
+                    <div className="space-y-0.5">
+                      <Label htmlFor="mail-page-size" className="text-sm font-medium text-zinc-950">
+                        Maximum conversations per page
+                      </Label>
+                      <p id="mail-page-size-help" className="text-xs text-zinc-500 max-w-md leading-relaxed">
+                        Sets the list limit per page. Counts individual messages when Conversation view is off.
+                      </p>
+                    </div>
+                    <div className="relative inline-flex items-center shrink-0">
+                      <select
+                        id="mail-page-size"
+                        aria-describedby="mail-page-size-help"
+                        value={pageSize}
+                        onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
+                        className="h-9 min-w-[116px] pl-3 pr-9 appearance-none rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-900 focus:outline-none focus:border-zinc-400 cursor-pointer"
+                      >
+                        {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-zinc-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
                   </div>
-                  <span id="mail-page-size-help" className="text-[11px] leading-relaxed text-slate-500">Sets the limit for each page. With Conversation view off, counts individual messages.</span>
-                </div>
-              </div>
 
-              {/* Undo Send */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center pt-5">
-                <div className="text-xs font-semibold text-slate-900">Undo Send</div>
-                <div className="md:col-span-2 flex items-center gap-3">
-                  <div className="relative inline-flex items-center">
-                    <select
-                      value={undoSendSeconds}
-                      onChange={(e) => setUndoSendSeconds(e.target.value)}
-                      className="h-10 max-w-full pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-slate-400 font-semibold cursor-pointer shadow-2xs"
-                    >
-                      <option value="5">5 seconds</option>
-                      <option value="10">10 seconds</option>
-                      <option value="20">20 seconds</option>
-                      <option value="30">30 seconds</option>
-                    </select>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
-                  <span className="text-[11px] text-slate-500">
-                    Window to cancel an email after clicking send.
-                  </span>
-                </div>
-              </div>
-
-              {/* Default Reply Behavior */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center pt-5">
-                <div className="text-xs font-semibold text-slate-900">Default reply behavior</div>
-                <div className="md:col-span-2 flex items-center gap-6 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="defaultReply"
-                      value="reply"
-                      checked={defaultReplyBehavior === 'reply'}
-                      onChange={() => setDefaultReplyBehavior('reply')}
-                      className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
-                    />
-                    <span className="font-medium text-slate-800">Reply</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="defaultReply"
-                      value="reply_all"
-                      checked={defaultReplyBehavior === 'reply_all'}
-                      onChange={() => setDefaultReplyBehavior('reply_all')}
-                      className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
-                    />
-                    <span className="font-medium text-slate-800">Reply all</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Conversation View & Sort */}
-              <div className="pt-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-                <div>
-                  <div className="text-xs font-semibold text-slate-900">Conversation view</div>
-                  <div className="text-[11px] text-slate-500">Group related replies into threads</div>
-                </div>
-                <div className="md:col-span-2 space-y-2.5 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={conversationView}
-                      onChange={(e) => setConversationView(e.target.checked)}
-                      className="rounded border-slate-300 accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
-                    />
-                    <span className="font-medium text-slate-800">Group emails into conversations</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newestOnTop}
-                      onChange={(e) => setNewestOnTop(e.target.checked)}
-                      className="rounded border-slate-300 accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
-                    />
-                    <span className="font-medium text-slate-800">Show newest messages on top inside threads</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Keyboard Shortcuts */}
-              <div className="pt-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-                <div>
-                  <div className="text-xs font-semibold text-slate-900">Keyboard shortcuts</div>
-                  <div className="text-[11px] text-slate-500">Navigate and act with single keys</div>
-                </div>
-                <div className="md:col-span-2 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-5">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="keyboard-shortcuts"
-                        checked={keyboardShortcuts === true}
-                        onChange={() => {
-                          setKeyboardShortcuts(true);
-                          try {
-                          } catch {}
-                          void updateUserSettings({ keyboardShortcuts: true });
-                        }}
-                        className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
+                  {/* Conversation view + inset Show newest messages on top */}
+                  <div className="px-5 py-4 space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-0.5">
+                        <div className="text-sm font-medium text-zinc-950">Conversation view</div>
+                        <p className="text-xs text-zinc-500">
+                          Group related replies together into single threads in your inbox.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={conversationView}
+                        onCheckedChange={(checked: boolean) => setConversationView(checked)}
+                        aria-label="Conversation view"
                       />
-                      <span className="font-medium text-slate-800">Keyboard shortcuts on</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="keyboard-shortcuts"
-                        checked={keyboardShortcuts === false}
-                        onChange={() => {
-                          setKeyboardShortcuts(false);
-                          try {
-                          } catch {}
-                          void updateUserSettings({ keyboardShortcuts: false });
-                        }}
-                        className="accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
-                      />
-                      <span className="font-medium text-slate-800">Keyboard shortcuts off</span>
-                    </label>
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    Use <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">j</kbd>/<kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">k</kbd> to navigate, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">e</kbd> to archive, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">r</kbd> to reply, <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">s</kbd> to star, and <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[11px] font-mono">?</kbd> for all shortcuts.
-                  </p>
-                </div>
-              </div>
+                    </div>
 
-              {/* Desktop Notifications */}
-              <div className="pt-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
-                <div>
-                  <div className="text-xs font-semibold text-slate-900">Desktop notifications</div>
-                  <div className="text-[11px] text-slate-500">Browser alerts for new incoming mail</div>
-                </div>
-                <div className="md:col-span-2 flex flex-wrap items-center gap-3 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
+                    <div className="flex items-center justify-between gap-4 rounded-lg border border-zinc-200/70 bg-zinc-50/90 px-4 py-3">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-medium text-zinc-900">Show newest messages on top</div>
+                        <p className="text-xs text-zinc-500">
+                          Order replies from newest to oldest inside open threads.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={newestOnTop}
+                        disabled={!conversationView}
+                        onCheckedChange={(checked: boolean) => setNewestOnTop(checked)}
+                        aria-label="Show newest messages on top"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Desktop notifications */}
+                  <div className="flex items-center justify-between gap-4 px-5 py-4">
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-medium text-zinc-950">Desktop notifications</div>
+                      <p className="text-xs text-zinc-500">
+                        Browser alerts for new incoming mail.
+                      </p>
+                    </div>
+                    <Switch
                       checked={desktopNotifications}
-                      onChange={async (e) => {
-                        const checked = e.target.checked;
+                      onCheckedChange={async (checked: boolean) => {
                         if (checked && typeof window !== 'undefined' && 'Notification' in window) {
                           const perm = await Notification.requestPermission();
                           if (perm !== 'granted') {
@@ -1101,10 +1029,118 @@ export function GmailSettingsModal({
                         setDesktopNotifications(checked);
                         void updateUserSettings({ desktopNotifications: checked });
                       }}
-                      className="rounded border-slate-300 accent-zinc-950 text-zinc-950 focus:ring-zinc-950 cursor-pointer"
+                      aria-label="Desktop notifications"
                     />
-                    <span className="font-medium text-slate-800">New mail desktop notifications</span>
-                  </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* SENDING & SHORTCUTS */}
+              <div className="space-y-2.5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Sending &amp; Shortcuts
+                </h3>
+                <div className="rounded-xl border border-zinc-200/90 bg-white divide-y divide-zinc-200/80">
+                  {/* Undo Send */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-medium text-zinc-950">Undo Send</div>
+                      <p className="text-xs text-zinc-500">
+                        Cancellation window available immediately after clicking send.
+                      </p>
+                    </div>
+                    <div className="relative inline-flex items-center shrink-0">
+                      <select
+                        aria-label="Undo Send window"
+                        value={undoSendSeconds}
+                        onChange={(e) => setUndoSendSeconds(e.target.value)}
+                        className="h-9 min-w-[128px] pl-3 pr-9 appearance-none rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-900 focus:outline-none focus:border-zinc-400 cursor-pointer"
+                      >
+                        <option value="5">5 seconds</option>
+                        <option value="10">10 seconds</option>
+                        <option value="20">20 seconds</option>
+                        <option value="30">30 seconds</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-zinc-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  {/* Default reply behavior */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4">
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-medium text-zinc-950">Default reply behavior</div>
+                      <p className="text-xs text-zinc-500">
+                        Choose whether replying defaults to the sender or all recipients.
+                      </p>
+                    </div>
+                    <div className="inline-flex shrink-0 items-center rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setDefaultReplyBehavior('reply')}
+                        className={cn(
+                          'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                          defaultReplyBehavior === 'reply'
+                            ? 'bg-white text-zinc-950 shadow-2xs'
+                            : 'text-zinc-600 hover:text-zinc-950'
+                        )}
+                      >
+                        Reply
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDefaultReplyBehavior('reply_all')}
+                        className={cn(
+                          'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                          defaultReplyBehavior === 'reply_all'
+                            ? 'bg-white text-zinc-950 shadow-2xs'
+                            : 'text-zinc-600 hover:text-zinc-950'
+                        )}
+                      >
+                        Reply all
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Keyboard shortcuts */}
+                  <div className="flex items-start justify-between gap-4 px-5 py-4">
+                    <div className="space-y-2">
+                      <div className="space-y-0.5">
+                        <div className="text-sm font-medium text-zinc-950">Keyboard shortcuts</div>
+                        <p className="text-xs text-zinc-500">Navigate and act with single keys.</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600">
+                        <span className="inline-flex items-center gap-1">
+                          <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-800">j</kbd>
+                          <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-800">k</kbd>
+                          <span>navigate</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-800">e</kbd>
+                          <span>archive</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-800">r</kbd>
+                          <span>reply</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-800">s</kbd>
+                          <span>star</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-800">?</kbd>
+                          <span>all shortcuts</span>
+                        </span>
+                      </div>
+                    </div>
+                    <Switch
+                      checked={keyboardShortcuts}
+                      onCheckedChange={(checked: boolean) => {
+                        setKeyboardShortcuts(checked);
+                        void updateUserSettings({ keyboardShortcuts: checked });
+                      }}
+                      aria-label="Keyboard shortcuts"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1112,13 +1148,16 @@ export function GmailSettingsModal({
 
           {/* 2. ACCOUNTS & SIGNATURES TAB */}
           {activeTab === 'accounts' && (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-6 divide-y divide-slate-100">
+            <div className="space-y-2.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                Identity &amp; Signature
+              </h3>
+              <div className="rounded-xl border border-zinc-200/90 bg-white p-5 space-y-5 divide-y divide-zinc-200/80">
                 <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h3 className="font-bold text-slate-900 text-sm">Send Mail As</h3>
-                    <p className="text-[11px] text-slate-500">
+                    <h3 className="font-medium text-zinc-950 text-sm">Send Mail As</h3>
+                    <p className="text-xs text-zinc-500">
                       Select which address to configure display name and signature for.
                     </p>
                   </div>
@@ -1205,12 +1244,15 @@ export function GmailSettingsModal({
 
           {/* 3. SNIPPETS & TEMPLATES TAB */}
           {activeTab === 'snippets' && (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-6 divide-y divide-slate-100">
+            <div className="space-y-2.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                Reusable Templates
+              </h3>
+              <div className="rounded-xl border border-zinc-200/90 bg-white p-5 space-y-5 divide-y divide-zinc-200/80">
                 <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="font-bold text-slate-900 text-sm">Custom Snippets &amp; Templates</h3>
-                  <p className="text-[11px] text-slate-500">
+                  <h3 className="font-medium text-zinc-950 text-sm">Custom Snippets &amp; Templates</h3>
+                  <p className="text-xs text-zinc-500">
                     Create reusable response snippets with dynamic variables. Access them directly in the compose window.
                   </p>
                 </div>
@@ -1474,11 +1516,14 @@ export function GmailSettingsModal({
 
           {/* 7. PASSWORD TAB */}
           {activeTab === 'password' && (
-            <div className="space-y-6 max-w-xl">
-              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-5 divide-y divide-slate-100">
+            <div className="space-y-2.5 max-w-xl">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                Account Password
+              </h3>
+              <div className="rounded-xl border border-zinc-200/90 bg-white p-5 space-y-5 divide-y divide-zinc-200/80">
                 <div className="space-y-1">
-                <h3 className="font-bold text-slate-900 text-sm">Change Mailbox Password</h3>
-                <p className="text-[11px] text-slate-500">
+                <h3 className="font-medium text-zinc-950 text-sm">Change Mailbox Password</h3>
+                <p className="text-xs text-zinc-500">
                   Update the password you use to sign in to RevletMail. New password must be at least 8 characters long.
                 </p>
               </div>
@@ -1578,14 +1623,16 @@ export function GmailSettingsModal({
 
           {/* 4. FILTERS & BLOCKED SENDERS TAB */}
           {activeTab === 'filters' && (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-6 divide-y divide-slate-100">
-                {/* Blocked Senders Section */}
-              <div className="space-y-3">
+            <div className="space-y-6">
+              <div className="space-y-2.5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Blocked Senders
+                </h3>
+                <div className="rounded-xl border border-zinc-200/90 bg-white p-5 space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="font-bold text-slate-900 text-sm">Blocked Senders</h3>
-                    <p className="text-[11px] text-slate-500">
+                    <h3 className="font-medium text-zinc-950 text-sm">Blocked addresses</h3>
+                    <p className="text-xs text-zinc-500">
                       New messages from these addresses go to Spam.
                     </p>
                   </div>
@@ -1632,12 +1679,17 @@ export function GmailSettingsModal({
                   )}
                 </div>
               </div>
+              </div>
 
               {/* Filter Rules Section */}
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+              <div className="space-y-2.5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Automation &amp; Rules
+                </h3>
+                <div className="rounded-xl border border-zinc-200/90 bg-white px-5 py-4 flex items-center justify-between gap-4">
                 <div>
-                  <h4 className="font-bold text-slate-900 text-xs">Email Filter Rules</h4>
-                  <p className="text-[11px] text-slate-500">
+                  <h4 className="font-medium text-zinc-950 text-sm">Email Filter Rules</h4>
+                  <p className="text-xs text-zinc-500">
                     Configure automatic rules to filter, star, or organize incoming mail.
                   </p>
                 </div>
@@ -1650,14 +1702,14 @@ export function GmailSettingsModal({
                       onClose();
                       onOpenRules();
                     }}
-                    className="h-8 text-xs font-semibold border-slate-300 text-slate-800 hover:bg-slate-100 gap-1.5"
+                    className="h-8 text-xs font-medium border-zinc-200 text-zinc-900 hover:bg-zinc-50 gap-1.5"
                   >
-                    <Sliders className="w-3.5 h-3.5 text-slate-700" />
+                    <Sliders className="w-3.5 h-3.5 text-zinc-700" />
                     <span>Open Filter Rule Builder</span>
                   </Button>
                 )}
               </div>
-            </div>
+              </div>
           </div>
           )}
 
@@ -1665,43 +1717,43 @@ export function GmailSettingsModal({
           {activeTab === 'imap-pop' && (() => {
             const orgLocked = orgImapPopPolicy?.externalClientsEnabled === false || orgImapPopPolicy?.allowUserOverride === false;
             return (
-              <div className="divide-y divide-zinc-200/80 border-y border-zinc-200/80 max-w-none">
+              <div className="space-y-6 max-w-none">
                 {orgImapPopPolicy?.externalClientsEnabled === false && (
-                  <div className="py-3.5">
-                    <div className="border-l-2 border-zinc-900 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700">
-                      <span className="font-semibold text-zinc-900">Disabled by organization:</span>{' '}
-                      Your organization administrator has disabled external IMAP and POP mail clients. Contact your administrator to re-enable external access.
-                    </div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs text-zinc-700">
+                    <span className="font-semibold text-zinc-950">Disabled by organization:</span>{' '}
+                    Your organization administrator has disabled external IMAP and POP mail clients. Contact your administrator to re-enable external access.
                   </div>
                 )}
 
                 {orgImapPopPolicy?.externalClientsEnabled !== false && orgImapPopPolicy?.allowUserOverride === false && (
-                  <div className="py-3.5">
-                    <div className="border-l-2 border-zinc-900 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700">
-                      <span className="font-semibold text-zinc-900">Managed by organization:</span>{' '}
-                      IMAP &amp; POP settings are locked to your organization&apos;s defaults and cannot be changed per account.
-                    </div>
+                  <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs text-zinc-700">
+                    <span className="font-semibold text-zinc-950">Managed by organization:</span>{' '}
+                    IMAP &amp; POP settings are locked to your organization&apos;s defaults and cannot be changed per account.
                   </div>
                 )}
 
                 {/* POP download */}
-                <div className="py-5 space-y-4">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-zinc-950">POP download</h3>
-                      <p className="text-xs text-zinc-500 mt-0.5">
-                        Download your RevletMail messages into desktop or third-party mail clients over POP3.
-                      </p>
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">POP download</h3>
                     <a
                       href="https://revlet.me/docs/mailconfiguration#pop"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-950 underline underline-offset-4"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-950 underline underline-offset-4"
                     >
                       <span>Learn more</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </a>
+                  </div>
+                  <div className="rounded-xl border border-zinc-200/90 bg-white p-5 space-y-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-medium text-zinc-950">POP3 access &amp; retention</h4>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Download your RevletMail messages into desktop or third-party mail clients over POP3.
+                      </p>
+                    </div>
                   </div>
 
                   <div className="space-y-3 pl-0.5">
@@ -1780,26 +1832,31 @@ export function GmailSettingsModal({
                       </a>
                     </div>
                   </div>
+                  </div>
                 </div>
 
                 {/* IMAP access */}
-                <div className="py-5 space-y-4">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-zinc-950">IMAP access</h3>
-                      <p className="text-xs text-zinc-500 mt-0.5">
-                        Access RevletMail from other clients using IMAP (two-way folder sync).
-                      </p>
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">IMAP access</h3>
                     <a
                       href="https://revlet.me/docs/mailconfiguration#imap"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-950 underline underline-offset-4"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-950 underline underline-offset-4"
                     >
                       <span>Learn more</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </a>
+                  </div>
+                  <div className="rounded-xl border border-zinc-200/90 bg-white p-5 space-y-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-medium text-zinc-950">Two-way IMAP synchronization</h4>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Access RevletMail from other clients using IMAP.
+                      </p>
+                    </div>
                   </div>
 
                   <div className="space-y-4 pl-0.5">
@@ -1958,6 +2015,7 @@ export function GmailSettingsModal({
                       </a>
                     </div>
                   </div>
+                  </div>
                 </div>
               </div>
             );
@@ -1965,8 +2023,22 @@ export function GmailSettingsModal({
 
           {/* 5. APP PASSWORDS TAB */}
           {activeTab === 'app-passwords' && (
-            <div className="space-y-6 max-w-none">
-              <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 space-y-4">
+            <div className="space-y-2.5 max-w-none">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Device Passwords &amp; Client Setup
+                </h3>
+                <a
+                  href="https://revlet.me/docs/mailconfiguration#app-passwords"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-950 underline underline-offset-4"
+                >
+                  <span>Configuration guide</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </a>
+              </div>
+              <div className="rounded-xl border border-zinc-200/90 bg-white p-5 space-y-4">
                 {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
               </div>
             </div>
@@ -2545,94 +2617,73 @@ export function GmailSettingsModal({
             </div>
           )}
                 {activeTab === 'data-privacy' && (
-                  <div className="divide-y divide-zinc-200/80 border-y border-zinc-200/80">
-                    <div className="py-4">
-                      <h3 className="text-xs font-semibold text-zinc-900 mb-2">Security &amp; Encryption Architecture</h3>
-                      <dl className="divide-y divide-zinc-100 text-xs">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
-                          <dt className="text-zinc-500">Transport &amp; Inbound TLS</dt>
-                          <dd className="font-mono text-zinc-900">TLS 1.3 · MTA-STS Enforced</dd>
-                        </div>
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
-                          <dt className="text-zinc-500">Session &amp; Token Cryptography</dt>
-                          <dd className="font-mono text-zinc-900">AES-256-GCM · HttpOnly Signed Cookies</dd>
-                        </div>
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
-                          <dt className="text-zinc-500">Mail &amp; Attachment Storage</dt>
-                          <dd className="font-mono text-zinc-900">Stalwart JMAP · Cloudflare R2 (APAC)</dd>
-                        </div>
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-2.5">
-                          <dt className="text-zinc-500">Inbound Malware &amp; Spam Filtering</dt>
-                          <dd className="font-mono text-zinc-900">ClamAV Milter · Stalwart Content Filter</dd>
-                        </div>
-                      </dl>
-                    </div>
-
-                    <div className="divide-y divide-zinc-100">
+                  <div className="space-y-2.5">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      Policies &amp; Telemetry
+                    </h3>
+                    <div className="rounded-xl border border-zinc-200/90 bg-white divide-y divide-zinc-200/80">
                       {privacyLinks.map(link => (
                         <a key={link.href} href={link.href}
                           target="_blank" rel="noopener noreferrer"
-                          className="flex min-h-14 items-center gap-3 py-3 hover:bg-zinc-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500">
+                          className="flex min-h-14 items-center gap-3 px-5 py-3.5 hover:bg-zinc-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-500">
                           <span className="min-w-0 flex-1">
                             <span className="block text-sm font-medium text-zinc-950">{link.label}</span>
-                            <span className="mt-0.5 block break-words text-xs text-zinc-600">{link.detail}</span>
+                            <span className="mt-0.5 block break-words text-xs text-zinc-500">{link.detail}</span>
                           </span>
                           <ArrowUpRight className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
                         </a>
                       ))}
-                    </div>
 
-                    <div className="flex items-center justify-between gap-4 py-4">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-zinc-950">Optional Telemetry</p>
-                        <p className="mt-0.5 text-xs text-zinc-600">
-                          Share anonymized performance and page-view diagnostics (off by default).
-                        </p>
+                      <div className="flex items-center justify-between gap-4 px-5 py-4">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-zinc-950">Optional Telemetry</p>
+                          <p className="mt-0.5 text-xs text-zinc-500">
+                            Share anonymized performance and page-view diagnostics (off by default).
+                          </p>
+                        </div>
+                        <Switch
+                          checked={telemetryEnabled}
+                          onCheckedChange={(checked: boolean) => {
+                            setTelemetryEnabled(checked);
+                            try {
+                              window.localStorage.setItem(
+                                'revlet_cookie_preferences_v1',
+                                JSON.stringify({ telemetry: checked, updatedAt: new Date().toISOString(), policyVersion: '2026-12-05' })
+                              );
+                              window.dispatchEvent(new Event('revlet-telemetry-consent-changed'));
+                            } catch {
+                              // Non-fatal
+                            }
+                          }}
+                          aria-label="Optional Telemetry"
+                        />
                       </div>
-                      <Switch
-                        checked={telemetryEnabled}
-                        onCheckedChange={(checked: boolean) => {
-                          setTelemetryEnabled(checked);
-                          try {
-                            window.localStorage.setItem(
-                              'revlet_cookie_preferences_v1',
-                              JSON.stringify({ telemetry: checked, updatedAt: new Date().toISOString(), policyVersion: '2026-12-05' })
-                            );
-                            window.dispatchEvent(new Event('revlet-telemetry-consent-changed'));
-                          } catch {
-                            // Non-fatal
-                          }
-                        }}
-                        aria-label="Optional Telemetry"
-                      />
                     </div>
                   </div>
                 )}
               </section>
             </div>
-            {(showSave || passwordTab || hasUnsavedChanges) && (
-              <footer className="shrink-0 border-t border-zinc-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:pb-3">
-                <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-end gap-2">
-                  {hasUnsavedChanges && (
-                    <p role="status" className="mr-auto min-w-0 py-1 text-xs font-medium text-zinc-600">
-                      Unsaved changes
-                    </p>
-                  )}
-                  <Button type="button" variant="outline" onClick={requestClose} disabled={busy} className="h-10 shrink-0">
-                    {hasUnsavedChanges ? 'Cancel' : 'Close'}
+            <footer className="shrink-0 border-t border-zinc-200/80 bg-white px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 lg:pb-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p role="status" className="min-w-0 text-xs text-zinc-500">
+                  {hasUnsavedChanges || imapPopDirty ? 'Unsaved changes' : 'All changes saved'}
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" onClick={requestClose} disabled={busy} className="h-9 shrink-0 rounded-lg border-zinc-200 bg-white px-4 text-xs font-medium text-zinc-900 hover:bg-zinc-50">
+                    {hasUnsavedChanges || imapPopDirty ? 'Cancel' : 'Close'}
                   </Button>
                   {passwordTab ? (
-                    <Button type="button" onClick={() => void handleUpdatePassword()} loading={isUpdatingPassword} disabled={busy || !passwordDirty} className="h-10 shrink-0">
+                    <Button type="button" onClick={() => void handleUpdatePassword()} loading={isUpdatingPassword} disabled={busy || !passwordDirty} className="h-9 shrink-0 rounded-lg px-4 text-xs font-medium">
                       {isUpdatingPassword ? 'Updating…' : 'Update password'}
                     </Button>
                   ) : showSave ? (
-                    <Button type="button" onClick={handleSaveAll} loading={isSaving} disabled={busy || !canSaveSettings} className="h-10 shrink-0">
+                    <Button type="button" onClick={handleSaveAll} loading={isSaving} disabled={busy || !canSaveSettings} className="h-9 shrink-0 rounded-lg px-4 text-xs font-medium">
                       {isSaving ? 'Saving…' : 'Save changes'}
                     </Button>
                   ) : null}
                 </div>
-              </footer>
-            )}
+              </div>
+            </footer>
           </div>
         </div>
         {security.dialog}

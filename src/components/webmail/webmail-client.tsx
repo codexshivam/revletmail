@@ -26,7 +26,6 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { ScheduledMessages } from './scheduled-messages';
 import { useToast } from '@/hooks/use-toast';
 import { localMailDay } from '@/lib/mail-day';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
@@ -39,6 +38,7 @@ import {
   Trash2,
   Archive,
   FileEdit,
+  SquarePen,
   AlertOctagon,
   Ban,
   Search,
@@ -177,7 +177,7 @@ export function JmapWebmailClient({
   const { toast } = useToast();
   const router = useRouter();
   const pathname = usePathname();
-  const isScheduledFolder = pathname === '/mail/scheduled';
+  const isScheduledFolder = false;
   const VALID_URL_FOLDERS = useMemo(
     () => new Set<JmapFolderRole>(['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'archive', 'spam', 'trash']),
     []
@@ -217,6 +217,65 @@ export function JmapWebmailClient({
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Scheduled messages synced into Sent folder & reading pane
+  interface ScheduledMailItem {
+    id: string;
+    subject: string;
+    to?: string[];
+    cc?: string[];
+    bcc?: string[];
+    sendAt: string;
+    status: 'scheduled' | 'dispatching' | 'failed';
+    canRetry: boolean;
+    hasDraft: boolean;
+  }
+  const [scheduledItems, setScheduledItems] = useState<ScheduledMailItem[]>([]);
+  const [selectedScheduledId, setSelectedScheduledId] = useState<string | null>(null);
+  const [scheduledDialog, setScheduledDialog] = useState<{ item: ScheduledMailItem; mode: 'time' | 'cancel' } | null>(null);
+  const [scheduledTimeInput, setScheduledTimeInput] = useState('');
+  const [scheduledBusy, setScheduledBusy] = useState(false);
+  const [scheduledError, setScheduledError] = useState('');
+
+  const loadScheduledItems = useCallback(async (signal?: AbortSignal) => {
+    if (!currentUser || currentUser.mfaPending) return;
+    try {
+      const res = await fetch('/api/mail/scheduled', { cache: 'no-store', signal });
+      const data = await res.json();
+      if (res.ok && data?.ok && Array.isArray(data.scheduled)) {
+        setScheduledItems(data.scheduled);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.mfaPending) {
+      setScheduledItems([]);
+      return;
+    }
+    const controller = new AbortController();
+    const sync = () => {
+      if (!document.hidden) void loadScheduledItems(controller.signal);
+    };
+    sync();
+    const timer = window.setInterval(sync, 30_000);
+    window.addEventListener('revlet-scheduled-changed', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('revlet-scheduled-changed', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [currentUser, loadScheduledItems]);
+
+  useEffect(() => {
+    if (activeFolder !== 'sent') {
+      setSelectedScheduledId(null);
+    }
+  }, [activeFolder]);
 
   useEffect(() => {
     const reconnect = () => void refreshMailbox();
@@ -448,7 +507,10 @@ export function JmapWebmailClient({
     if (isRefreshing) return;
     setIsRefreshing(true);
     try {
-      await refreshMailbox();
+      await Promise.all([
+        refreshMailbox(),
+        activeFolder === 'sent' ? loadScheduledItems() : Promise.resolve(),
+      ]);
       if (searchKey) setSearchRetry(value => value + 1);
     } catch {
       toast({ title: 'Could not refresh mail', variant: 'destructive' });
@@ -1650,6 +1712,8 @@ export function JmapWebmailClient({
       if (slug === 'scheduled') {
         setUnknownFolderSlug(null);
         setSelectedEmailId(null);
+        setActiveFolder('sent');
+        router.replace('/mail/sent');
       } else if (VALID_URL_FOLDERS.has(slug as JmapFolderRole)) {
         setUnknownFolderSlug(null);
         if (activeFolder !== slug) {
@@ -2564,10 +2628,13 @@ export function JmapWebmailClient({
     }
   };
 
-  // User display name & org display name from database
+  // User display name & org display name from primary JMAP identity / database
+  const primaryIdentityName = sortedJmapIdentities.find((i) => i.isPrimary)?.name?.trim();
   const userDisplayName =
+    primaryIdentityName ||
+    activeMailbox?.display_name?.trim() ||
     currentUser?.email?.split('@')[0] ||
-    activeMailbox?.display_name || 'User';
+    'User';
   const orgDisplayName = activeOrg?.name || 'Revlet';
   const userPrimaryEmail =
     currentUser?.email || activeMailbox?.primary_email || '';
@@ -2599,18 +2666,43 @@ export function JmapWebmailClient({
           )}
         </div>
 
-        {/* Compose Action */}
-        <div className="shrink-0 px-3 pb-3">
+        {/* Compose + Archive Action */}
+        <div className="shrink-0 px-3 pb-3 flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => {
               openComposeNew(selectedAliasFilter || undefined);
               if (isMobileDrawer) setIsMobileDrawerOpen(false);
             }}
-            className={cn("flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-3 text-xs font-semibold text-white shadow-xs transition-all duration-150 hover:bg-zinc-800 active:scale-[0.98]", isMobileDrawer ? "min-h-11" : "h-9")}
+            className={cn("flex flex-1 items-center justify-center gap-2 rounded-lg bg-zinc-950 px-3 text-xs font-semibold text-white shadow-xs transition-all duration-150 hover:bg-zinc-800 active:scale-[0.98]", isMobileDrawer ? "min-h-11" : "h-9")}
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             <span>Compose</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedAliasFilter(null);
+              setSelectedEmailId(null);
+              setSelectedScheduledId(null);
+              setSearchQuery('');
+              setActiveFolder('archive');
+              router.push('/mail/archive');
+              if (isMobileDrawer) setIsMobileDrawerOpen(false);
+            }}
+            data-mail-icon-motion
+            aria-label="Archive"
+            title="Archive"
+            aria-current={activeFolder === 'archive' && !selectedAliasFilter ? 'page' : undefined}
+            className={cn(
+              "grid shrink-0 place-items-center rounded-lg border transition-colors",
+              isMobileDrawer ? "size-11" : "size-9",
+              activeFolder === 'archive' && !selectedAliasFilter
+                ? "border-zinc-900 bg-zinc-900 text-white"
+                : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
+            )}
+          >
+            <Archive className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -2622,16 +2714,13 @@ export function JmapWebmailClient({
               { id: 'starred', label: 'Starred', icon: Star, count: 0 },
               { id: 'snoozed', label: 'Snoozed', icon: Clock, count: folderCounts.snoozedCount },
               { id: 'sent', label: 'Sent', icon: Send, count: 0 },
-              { id: 'scheduled', label: 'Scheduled', icon: CalendarClock, count: 0 },
-              { id: 'drafts', label: 'Drafts', icon: FileEdit, count: folderCounts.draftsCount },
-              { id: 'archive', label: 'Archive', icon: Archive, count: 0 },
+              { id: 'drafts', label: 'Drafts', icon: SquarePen, count: folderCounts.draftsCount },
               { id: 'spam', label: 'Spam', icon: AlertOctagon, count: folderCounts.spamCount },
               { id: 'trash', label: 'Trash', icon: Trash2, count: folderCounts.trashCount },
             ] as const
           ).map((folder) => {
-            const isActive = folder.id === 'scheduled' ? isScheduledFolder
-              : !isScheduledFolder && activeFolder === folder.id && !selectedAliasFilter;
-            const canDrop = folder.id !== 'drafts' && folder.id !== 'scheduled' && folder.id !== 'snoozed';
+            const isActive = activeFolder === folder.id && !selectedAliasFilter;
+            const canDrop = folder.id !== 'drafts' && folder.id !== 'snoozed';
             const showBadge = folder.id !== 'sent' && folder.count > 0;
 
             return (
@@ -2663,8 +2752,9 @@ export function JmapWebmailClient({
                 onClick={() => {
                   setSelectedAliasFilter(null);
                   setSelectedEmailId(null);
+                  setSelectedScheduledId(null);
                   setSearchQuery('');
-                  if (folder.id !== 'scheduled') setActiveFolder(folder.id);
+                  setActiveFolder(folder.id);
                   router.push(`/mail/${folder.id}`);
                   if (isMobileDrawer) setIsMobileDrawerOpen(false);
                 }}
@@ -2675,7 +2765,6 @@ export function JmapWebmailClient({
                 className={cn(
                   folderItem, itemHeight,
                   dragOverFolder === folder.id ? 'bg-zinc-200 text-zinc-950' : isActive ? folderActive : folderIdle,
-                  folder.id === 'archive' && 'mt-2',
                 )}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -2935,7 +3024,7 @@ export function JmapWebmailClient({
     return parts.slice(0, 2).map((part) => Array.from(part)[0]).join('').toLocaleUpperCase() || '–';
   }
 
-  const isReading = Boolean(selectedEmailId || pathname?.startsWith('/mail/thread/') || unknownFolderSlug);
+  const isReading = Boolean(selectedEmailId || selectedScheduledId || pathname?.startsWith('/mail/thread/') || unknownFolderSlug);
   const showSearchSuggestions = isSearchFocused && !isSearchFilterOpen && !isScheduledFolder;
   const searchWaiting = Boolean(searchKey && (isSearchingServer || resolvedSearchQuery !== searchKey));
   const searchFailed = Boolean(searchKey && !searchWaiting && mailSyncError?.startsWith('Could not load search results'));
@@ -3000,7 +3089,7 @@ export function JmapWebmailClient({
           <div ref={searchContainerRef} className={cn("mr-auto min-w-0 max-w-2xl flex-1 md:relative", isScheduledFolder && "hidden")}>
             <div className="relative flex w-full items-center">
               {searchWaiting ? (
-                <Loader2 className="mail-search-spinner absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-700 pointer-events-none" aria-hidden="true" />
+                <Loader2 className="animate-spin absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-700 pointer-events-none" aria-hidden="true" />
               ) : (
                 <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               )}
@@ -3115,7 +3204,10 @@ export function JmapWebmailClient({
                 {searchTerm && (
                   <div aria-busy={searchWaiting} className="max-h-56 divide-y divide-zinc-100 overflow-y-auto overscroll-contain">
                     {searchWaiting ? (
-                      <p role="status" className="px-4 py-3 text-sm text-zinc-600">Searching mail…</p>
+                      <div role="status" className="flex items-center gap-2 px-4 py-3 text-sm text-zinc-600">
+                        <Loader2 className="size-3.5 animate-spin text-zinc-700" aria-hidden="true" />
+                        <span>Searching mail…</span>
+                      </div>
                     ) : searchFailed ? (
                       <div className="flex items-center justify-between gap-2 px-4 py-2 text-sm text-zinc-700">
                         Could not search mail
@@ -3394,18 +3486,6 @@ export function JmapWebmailClient({
               <Plus size={16} aria-hidden="true" />
               Compose
             </button>
-            {/* Refresh mail */}
-            <button
-              type="button"
-              onClick={handleManualRefresh}
-              data-mail-icon-motion
-              className={cn("hidden md:inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 transition-colors disabled:opacity-50", isScheduledFolder && 'md:hidden')}
-              disabled={isRefreshing}
-              title="Refresh mail"
-              aria-label="Refresh mail"
-            >
-              <RefreshCw className={cn('w-3.5 h-3.5', isRefreshing && 'animate-spin text-zinc-950')} />
-            </button>
 
             {/* Profile Widget: (Avatar) Name | Organization Name */}
             <button
@@ -3443,7 +3523,6 @@ export function JmapWebmailClient({
           </div>
         )}
 
-        {isScheduledFolder ? <ScheduledMessages key={currentUser?.email} onCompose={openComposeNew} /> : <>
         {/* Folder actions — flush to left & right edges */}
         <div className={cn("flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-2.5 text-zinc-800 md:px-3", isReading && "hidden md:flex")}>
           <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
@@ -3638,6 +3717,17 @@ export function JmapWebmailClient({
           </div>
 
           <nav aria-label="Email list pagination" aria-busy={isLoadingPage} className={cn("flex shrink-0 items-center gap-2 sm:gap-2.5", checkedIds.size > 0 && "hidden md:flex")}>
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              data-mail-icon-motion
+              className="inline-flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 transition-colors disabled:opacity-50 shadow-2xs"
+              disabled={isRefreshing}
+              title="Refresh mail"
+              aria-label="Refresh mail"
+            >
+              <RefreshCw className={cn('w-3.5 h-3.5', isRefreshing && 'animate-spin text-zinc-950')} />
+            </button>
             <span className="text-xs font-medium tabular-nums text-zinc-700" aria-live="polite">
               {isLoadingPage
                 ? "Loading…"
@@ -3735,9 +3825,15 @@ export function JmapWebmailClient({
                 </button>
               </p>
             )}
-            {(isEmailsLoading || isRefreshing || (searchKey && isSearchingServer)) && !paginatedEmails.length ? (
-              <div aria-label="Loading messages" role="status" className="divide-y divide-zinc-200/60">
-                <span className="sr-only">Loading messages…</span>
+            {(isEmailsLoading || isRefreshing || searchWaiting) && !paginatedEmails.length && !(activeFolder === 'sent' && !trimmedSearch && !selectedAliasFilter && safePage === 1 && scheduledItems.length > 0) ? (
+              <div aria-label={searchWaiting ? 'Searching messages' : 'Loading messages'} role="status" className="divide-y divide-zinc-200/60">
+                {searchWaiting && (
+                  <div className="flex items-center gap-2 border-b border-zinc-200 bg-zinc-50 px-4 py-2.5 text-xs font-medium text-zinc-700">
+                    <Loader2 className="size-3.5 animate-spin text-zinc-900" aria-hidden="true" />
+                    <span>Searching messages…</span>
+                  </div>
+                )}
+                <span className="sr-only">{searchWaiting ? 'Searching messages…' : 'Loading messages…'}</span>
                 {Array.from({ length: 10 }, (_, i) => (
                   <div key={i} aria-hidden="true" className="flex h-[68px] gap-2.5 bg-white px-4 py-3 motion-safe:animate-pulse">
                     <div className="mt-0.5 size-3.5 shrink-0 rounded bg-zinc-200/70" />
@@ -3752,7 +3848,7 @@ export function JmapWebmailClient({
                   </div>
                 ))}
               </div>
-            ) : paginatedEmails.length === 0 && mailSyncError ? null : paginatedEmails.length === 0 ? (
+            ) : paginatedEmails.length === 0 && mailSyncError ? null : paginatedEmails.length === 0 && !(activeFolder === 'sent' && !trimmedSearch && !selectedAliasFilter && safePage === 1 && scheduledItems.length > 0) ? (
               <div className="p-8 text-center space-y-2 m-auto">
                 <Inbox className="w-8 h-8 text-zinc-300 mx-auto stroke-[1.25]" />
                 <p className="text-base font-semibold text-zinc-900">{searchQuery.trim() ? "No matching messages" : folderTitle === "Inbox" ? "Inbox is clear" : `No messages in ${folderTitle}`}</p>
@@ -3773,6 +3869,61 @@ export function JmapWebmailClient({
                 aria-label={trimmedSearch ? 'Search results' : `${folderTitle} messages`}
               >
                 <ul className="list-none divide-y divide-zinc-200 p-0">
+                  {activeFolder === 'sent' && !trimmedSearch && !selectedAliasFilter && safePage === 1 && scheduledItems.map((sched) => {
+                    const isSchedSelected = selectedScheduledId === sched.id;
+                    const schedTo = sched.to?.length ? sched.to.join(', ') : '(No recipient)';
+                    const schedDate = new Date(sched.sendAt);
+                    const schedLabel = Number.isFinite(schedDate.getTime())
+                      ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(schedDate)
+                      : '';
+                    return (
+                      <li
+                        key={`scheduled:${sched.id}`}
+                        onClick={() => {
+                          setSelectedEmailId(null);
+                          setSelectedScheduledId(sched.id);
+                          setIsSearchFocused(false);
+                        }}
+                        className={cn(
+                          'group relative px-3.5 py-3.5 cursor-pointer transition-colors text-left flex gap-2.5',
+                          isSchedSelected ? 'bg-zinc-100/90' : 'bg-white hover:bg-zinc-50/90'
+                        )}
+                      >
+                        {isSchedSelected && (
+                          <span className="hidden md:block absolute left-0 top-0 bottom-0 w-1 bg-zinc-950" />
+                        )}
+                        <div className="pt-0.5 shrink-0">
+                          <CalendarClock className="w-3.5 h-3.5 text-zinc-500" aria-hidden="true" />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[13px] font-semibold text-zinc-900">
+                              to: {schedTo}
+                            </span>
+                            <span
+                              className={cn(
+                                'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                                sched.status === 'failed'
+                                  ? 'bg-red-50 text-red-700 border border-red-200'
+                                  : 'bg-zinc-900 text-white'
+                              )}
+                              title={schedLabel ? `Scheduled for ${schedLabel}` : 'Scheduled'}
+                            >
+                              {sched.status === 'failed' ? 'Failed' : sched.status === 'dispatching' ? 'Sending' : 'Scheduled'}
+                            </span>
+                          </div>
+                          <div className="truncate text-[13px] font-semibold text-zinc-800">
+                            {sched.subject || '(No Subject)'}
+                          </div>
+                          {schedLabel && (
+                            <div className="truncate text-xs text-zinc-500">
+                              Scheduled for {schedLabel}
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
                   {paginatedEmails.map((email) => {
                     const isSelected = selectedEmail?.id === email.id;
                     const isChecked = checkedIds.has(email.id);
@@ -3801,6 +3952,7 @@ export function JmapWebmailClient({
                       }
                       threadOpenedInAppRef.current = true;
                       setIsSearchFocused(false);
+                      setSelectedScheduledId(null);
                       setSelectedEmailId(email.id);
                       router.push(`/mail/thread/${encodeURIComponent(email.threadId || email.id)}`);
                       if (!isRowUnread) return;
@@ -3850,7 +4002,6 @@ export function JmapWebmailClient({
                           className="pt-0.5 shrink-0"
                           onClick={(e) => {
                             e.stopPropagation();
-                            toggleSelectRow(email.id);
                           }}
                         >
                           <Checkbox
@@ -4123,7 +4274,153 @@ export function JmapWebmailClient({
                   <div className="h-3.5 w-2/3 bg-slate-100 rounded" />
                 </div>
               </div>
-            ) : !selectedEmail ? (
+            ) : selectedScheduledId && scheduledItems.some((s) => s.id === selectedScheduledId) ? (() => {
+              const selectedScheduledItem = scheduledItems.find((s) => s.id === selectedScheduledId)!;
+              const schedDate = new Date(selectedScheduledItem.sendAt);
+              const schedFormatted = Number.isFinite(schedDate.getTime())
+                ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(schedDate)
+                : selectedScheduledItem.sendAt;
+              return (
+                <div className="mx-auto flex w-full max-w-[54rem] flex-1 flex-col space-y-4 p-4 md:p-6 lg:px-8">
+                  {/* Mobile Back Bar */}
+                  <div className="sticky top-0 z-20 -mx-4 -mt-4 flex min-h-12 shrink-0 items-center justify-between gap-1 border-b border-slate-200 bg-white px-3 md:hidden">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedScheduledId(null)}
+                      className="inline-flex min-h-11 items-center gap-1 px-2 -ml-1 rounded-lg text-sm font-medium text-zinc-800 active:bg-zinc-100"
+                    >
+                      <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                      <span>Sent</span>
+                    </button>
+                  </div>
+
+                  {/* Scheduled Status Notice Banner */}
+                  <div className={cn(
+                    'flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3',
+                    selectedScheduledItem.status === 'failed'
+                      ? 'border-red-200 bg-red-50/70 text-red-900'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-900'
+                  )}>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <CalendarClock className={cn('w-4 h-4 mt-0.5 shrink-0', selectedScheduledItem.status === 'failed' ? 'text-red-600' : 'text-zinc-700')} />
+                      <div className="min-w-0 text-xs">
+                        <p className="font-semibold">
+                          {selectedScheduledItem.status === 'failed'
+                            ? 'Scheduled send failed'
+                            : selectedScheduledItem.status === 'dispatching'
+                            ? 'Sending scheduled message…'
+                            : `Scheduled to send on ${schedFormatted}`}
+                        </p>
+                        <p className="mt-0.5 text-zinc-600">
+                          {selectedScheduledItem.status === 'failed'
+                            ? 'Reschedule or cancel to move back to Drafts.'
+                            : 'This message will be delivered automatically at the scheduled time and synced with your Sent folder.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {(selectedScheduledItem.status === 'scheduled' || selectedScheduledItem.canRetry) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={scheduledBusy}
+                          onClick={async () => {
+                            setScheduledBusy(true);
+                            try {
+                              const sendNowAt = new Date(Date.now() + 2000).toISOString();
+                              const res = await fetch('/api/mail/scheduled', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ id: selectedScheduledItem.id, sendAt: sendNowAt }),
+                              });
+                              const data = await res.json();
+                              if (!res.ok || !data?.ok) {
+                                toast({ title: data?.error || 'Could not send now', variant: 'destructive' });
+                                return;
+                              }
+                              toast({ title: 'Sending now', description: 'Message queued for immediate delivery.' });
+                              window.dispatchEvent(new Event('revlet-scheduled-changed'));
+                              setTimeout(() => void handleManualRefresh(), 2500);
+                            } finally {
+                              setScheduledBusy(false);
+                            }
+                          }}
+                          className="h-8 text-xs border-zinc-300 bg-white hover:bg-zinc-100"
+                        >
+                          <Send className="w-3.5 h-3.5 mr-1.5" />
+                          Send now
+                        </Button>
+                      )}
+                      {(selectedScheduledItem.status === 'scheduled' || selectedScheduledItem.canRetry) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={scheduledBusy}
+                          onClick={() => {
+                            const base = Math.max(Date.now() + 60_000, Date.parse(selectedScheduledItem.sendAt) || 0);
+                            const dt = new Date(base);
+                            setScheduledError('');
+                            setScheduledTimeInput(new Date(dt.getTime() - dt.getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
+                            setScheduledDialog({ item: selectedScheduledItem, mode: 'time' });
+                          }}
+                          className="h-8 text-xs border-zinc-300 bg-white hover:bg-zinc-100"
+                        >
+                          <Clock className="w-3.5 h-3.5 mr-1.5" />
+                          Reschedule
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={scheduledBusy || selectedScheduledItem.status === 'dispatching'}
+                        onClick={() => {
+                          setScheduledError('');
+                          setScheduledDialog({ item: selectedScheduledItem, mode: 'cancel' });
+                        }}
+                        className="h-8 text-xs border-red-200 text-red-700 bg-white hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                        {selectedScheduledItem.hasDraft ? 'Cancel & move to Drafts' : 'Cancel send'}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Scheduled Message Header Details */}
+                  <div className="space-y-3 border-b border-zinc-200 pb-4">
+                    <h2 className="text-lg font-semibold text-zinc-950">
+                      {selectedScheduledItem.subject || '(No Subject)'}
+                    </h2>
+                    <div className="space-y-1 text-xs text-zinc-600">
+                      <div>
+                        <span className="font-medium text-zinc-500">From: </span>
+                        <span className="font-medium text-zinc-900">{userPrimaryEmail}</span>
+                      </div>
+                      {selectedScheduledItem.to && selectedScheduledItem.to.length > 0 && (
+                        <div>
+                          <span className="font-medium text-zinc-500">To: </span>
+                          <span className="text-zinc-900">{selectedScheduledItem.to.join(', ')}</span>
+                        </div>
+                      )}
+                      {selectedScheduledItem.cc && selectedScheduledItem.cc.length > 0 && (
+                        <div>
+                          <span className="font-medium text-zinc-500">Cc: </span>
+                          <span className="text-zinc-900">{selectedScheduledItem.cc.join(', ')}</span>
+                        </div>
+                      )}
+                      {selectedScheduledItem.bcc && selectedScheduledItem.bcc.length > 0 && (
+                        <div>
+                          <span className="font-medium text-zinc-500">Bcc: </span>
+                          <span className="text-zinc-900">{selectedScheduledItem.bcc.join(', ')}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })() : !selectedEmail ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-slate-50/50 px-6 text-center">
                 <span aria-hidden="true" className="grid size-12 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 shadow-2xs">
                   <MailOpen className="mail-envelope" size={20} strokeWidth={1.6} />
@@ -5490,7 +5787,6 @@ export function JmapWebmailClient({
             )}
           </div>
         </div>
-        </>}
       </div>
 
       {!isReading && !isScheduledFolder && !isSearchFocused && (
@@ -5500,6 +5796,102 @@ export function JmapWebmailClient({
           Compose
         </button>
       )}
+
+      <Dialog open={Boolean(scheduledDialog)} onOpenChange={(open) => { if (!open && !scheduledBusy) setScheduledDialog(null); }}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-xl">
+          <DialogHeader>
+            <DialogTitle>
+              {scheduledDialog?.mode === 'cancel' ? 'Cancel scheduled send?' : 'Reschedule send'}
+            </DialogTitle>
+            <DialogDescription>
+              {scheduledDialog?.mode === 'cancel'
+                ? scheduledDialog.item.hasDraft
+                  ? 'This message will not be sent and will return to Drafts.'
+                  : 'This scheduled message will be cancelled and removed.'
+                : 'Choose a new date and time to send this message.'}
+            </DialogDescription>
+          </DialogHeader>
+          {scheduledDialog?.mode === 'time' && (
+            <div className="space-y-2 py-2">
+              <Label htmlFor="scheduled-reschedule-input" className="text-xs font-medium text-zinc-700">
+                Send date &amp; time
+              </Label>
+              <Input
+                id="scheduled-reschedule-input"
+                type="datetime-local"
+                value={scheduledTimeInput}
+                onChange={(e) => {
+                  setScheduledTimeInput(e.target.value);
+                  setScheduledError('');
+                }}
+              />
+            </div>
+          )}
+          {scheduledError && (
+            <p className="text-xs text-red-600">{scheduledError}</p>
+          )}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={scheduledBusy} onClick={() => setScheduledDialog(null)}>
+              Keep as is
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={scheduledDialog?.mode === 'cancel' ? 'destructive' : 'default'}
+              disabled={scheduledBusy}
+              onClick={async () => {
+                if (!scheduledDialog || scheduledBusy) return;
+                const { item, mode } = scheduledDialog;
+                if (mode === 'time') {
+                  const nextDate = new Date(scheduledTimeInput);
+                  if (!Number.isFinite(nextDate.getTime()) || nextDate.getTime() <= Date.now()) {
+                    setScheduledError('Choose a valid time in the future.');
+                    return;
+                  }
+                  setScheduledBusy(true);
+                  try {
+                    const res = await fetch('/api/mail/scheduled', {
+                      method: 'PATCH',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ id: item.id, sendAt: nextDate.toISOString() }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data?.ok) {
+                      setScheduledError(data?.error || 'Could not update schedule.');
+                      return;
+                    }
+                    setScheduledDialog(null);
+                    toast({ title: 'Send time updated' });
+                    window.dispatchEvent(new Event('revlet-scheduled-changed'));
+                    void loadScheduledItems();
+                  } finally {
+                    setScheduledBusy(false);
+                  }
+                } else {
+                  setScheduledBusy(true);
+                  try {
+                    const res = await fetch(`/api/mail/scheduled?id=${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+                    const data = await res.json();
+                    if (!res.ok || !data?.ok) {
+                      setScheduledError(data?.error || 'Could not cancel scheduled send.');
+                      return;
+                    }
+                    setScheduledDialog(null);
+                    setSelectedScheduledId(null);
+                    toast({ title: item.hasDraft ? 'Moved back to Drafts' : 'Scheduled send cancelled' });
+                    window.dispatchEvent(new Event('revlet-scheduled-changed'));
+                    void Promise.all([loadScheduledItems(), refreshMailbox()]);
+                  } finally {
+                    setScheduledBusy(false);
+                  }
+                }
+              }}
+            >
+              {scheduledBusy ? 'Saving…' : scheduledDialog?.mode === 'cancel' ? 'Cancel send' : 'Save time'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(snoozeDialog)} onOpenChange={(open) => { if (!open && !snoozeSaving) setSnoozeDialog(null); }}>
         <DialogContent className="w-[calc(100%-2rem)] max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl">
