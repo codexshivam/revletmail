@@ -385,12 +385,6 @@ export function JmapWebmailClient({
 
   // Quick reply & thread expansion state (drafts scoped by thread key)
   const [quickReplyDrafts, setQuickReplyDrafts] = useState<Record<string, string>>({});
-  const quickReplyThreadKey = selectedEmail?.threadId || selectedEmail?.id || '';
-  const quickReplyText = quickReplyThreadKey ? (quickReplyDrafts[quickReplyThreadKey] || '') : '';
-  const setQuickReplyText = (next: string) => {
-    if (!quickReplyThreadKey) return;
-    setQuickReplyDrafts((prev) => ({ ...prev, [quickReplyThreadKey]: next }));
-  };
   const [isSendingQuickReply, setIsSendingQuickReply] = useState(false);
   const [expandedThreadIds, setExpandedThreadIds] = useState<Set<string>>(new Set());
   const [showRecipientsDetails, setShowRecipientsDetails] = useState(false);
@@ -1051,6 +1045,13 @@ export function JmapWebmailClient({
       selectedEmail.to
     );
   }, [selectedEmail, sortedJmapIdentities]);
+
+  const quickReplyThreadKey = selectedEmail?.threadId || selectedEmail?.id || '';
+  const quickReplyText = quickReplyThreadKey ? (quickReplyDrafts[quickReplyThreadKey] || '') : '';
+  const setQuickReplyText = (next: string) => {
+    if (!quickReplyThreadKey) return;
+    setQuickReplyDrafts((prev) => ({ ...prev, [quickReplyThreadKey]: next }));
+  };
 
   const folderCounts = useMemo(() => {
     const localInboxUnread = activeMailboxEmails.filter(
@@ -5365,7 +5366,7 @@ export function JmapWebmailClient({
                                   ? latestThreadMessage.replyTo.map((r) => r.email.trim()).filter(Boolean)
                                   : [latestThreadMessage.from.email];
                               const targetToSet = new Set(replyToTargets.map((e) => e.toLowerCase()));
-                              const ownedSet = new Set(identities.map((id) => id.email.trim().toLowerCase()));
+                              const ownedSet = new Set(sortedJmapIdentities.map((id) => id.email.trim().toLowerCase()));
                               ownedSet.add(matchedReplyIdentity.email.toLowerCase());
                               const quickCc: string[] = [];
                               if (userSettings.defaultReplyMode === "reply_all") {
