@@ -49,8 +49,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const contentLength = Number(req.headers.get('content-length') || '0');
-  if (contentLength > MAX_BODY_BYTES || contentLength === 0) {
+  const contentLength = req.headers.get('content-length');
+  if (contentLength !== null && Number(contentLength) > MAX_BODY_BYTES) {
     return NextResponse.json({ ok: false }, { status: 413 });
   }
 
@@ -78,10 +78,13 @@ export async function POST(req: NextRequest) {
     reader.releaseLock();
   }
 
+  if (!bytes) return NextResponse.json({ ok: false, error: 'Missing webhook body.' }, { status: 400 });
   const body = Buffer.concat(chunks, bytes);
 
   // Forward sanitized headers to control plane (no CR/LF injection).
-  const sanitizedHeaders: Record<string, string> = {};
+  const upstreamSecret = (process.env.STALWART_MTA_HOOK_SECRET || '').trim();
+  if (!upstreamSecret) return NextResponse.json({ ok: false, error: 'Rspamd forwarding unavailable.' }, { status: 503 });
+  const sanitizedHeaders: Record<string, string> = { 'X-Stalwart-Mta-Hook-Secret': upstreamSecret };
   const contentType = sanitizeHeaderValue(req.headers.get('content-type'));
   if (contentType) sanitizedHeaders['Content-Type'] = contentType;
   const spamAction = sanitizeHeaderValue(req.headers.get('x-spam-action'));
