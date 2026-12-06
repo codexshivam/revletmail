@@ -56,6 +56,7 @@ export async function GET(req: NextRequest) {
         {
           headers: { Authorization: `Bearer ${internalSecret}` },
           cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
         }
       );
 
@@ -112,6 +113,12 @@ export async function GET(req: NextRequest) {
       // Sync role from control plane if changed
       if (liveMb.role && liveMb.role !== session.role) {
         updatedSession.role = liveMb.role;
+        tokenNeedsRefresh = true;
+      }
+
+      const accountId = typeof liveMb.stalwartAccountId === 'string' ? liveMb.stalwartAccountId : undefined;
+      if (accountId !== session.stalwartAccountId) {
+        updatedSession.stalwartAccountId = accountId;
         tokenNeedsRefresh = true;
       }
 
