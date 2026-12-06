@@ -127,6 +127,7 @@ export async function POST(req: NextRequest) {
         },
         body: JSON.stringify({ email, password }),
         cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
       });
     } catch (fetchErr: any) {
       return NextResponse.json(
@@ -179,6 +180,7 @@ export async function POST(req: NextRequest) {
       email: data.mailbox.primaryEmail,
       role: data.mailbox.role || 'MEMBER',
       orgId: data.organization.id,
+      stalwartAccountId: typeof data.mailbox.stalwartAccountId === 'string' ? data.mailbox.stalwartAccountId : undefined,
       mfaPending,
       mfaVerified: !mfaPending,
       uaHash: computeUaHash(req.headers.get('user-agent')),
