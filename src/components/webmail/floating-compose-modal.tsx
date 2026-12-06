@@ -813,7 +813,7 @@ export function FloatingComposeModal() {
     setIsUploadingAttachment(uploadsInFlightRef.current > 0);
   };
 
-  const uploadSingleAttachment = async (rawFile: File, existingUploadId?: string, reduce = false) => {
+  const uploadSingleAttachment = async (rawFile: File, existingUploadId?: string, reduce = true) => {
     const generation = beginUpload();
     const uploadId = existingUploadId || crypto.randomUUID();
     const controller = new AbortController();
@@ -824,9 +824,9 @@ export function FloatingComposeModal() {
     ]);
     try {
       let file = rawFile;
-      if (reduce && /^(image\/(png|jpeg|webp))$/i.test(file.type)) {
+      if (reduce) {
         const optimized = await optimizeAttachmentForUpload(rawFile, { preserveImageFormat: true });
-        if (optimized.wasCompressed && optimized.file.type === rawFile.type) file = optimized.file;
+        if (optimized.wasCompressed && optimized.file.size < rawFile.size) file = optimized.file;
       }
       if (generation !== uploadGenerationRef.current || controller.signal.aborted) return false;
       const attachment = await uploadMailAttachment(file, controller.signal, (percent) => {
@@ -854,7 +854,7 @@ export function FloatingComposeModal() {
     }
   };
 
-  const handleFileUpload = async (files: FileList | null, reduce = false) => {
+  const handleFileUpload = async (files: FileList | null, reduce = true) => {
     if (!files || files.length === 0) return;
     const generation = uploadGenerationRef.current;
     let successCount = 0;
@@ -2006,7 +2006,7 @@ export function FloatingComposeModal() {
               multiple
               className="hidden"
               onChange={(event) => {
-                void handleFileUpload(event.target.files, reduceFilesRef.current);
+                void handleFileUpload(event.target.files, true);
                 event.target.value = '';
               }}
             />
@@ -2222,30 +2222,17 @@ export function FloatingComposeModal() {
               <Type className="w-4 h-4" />
             </Button>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Attach files"
-                  title="Attach files"
-                  className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
-                >
-                  <Paperclip aria-hidden="true" className="w-4 h-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuItem onSelect={() => {
-                  reduceFilesRef.current = false;
-                  fileInputRef.current?.click();
-                }}>Attach original files</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => {
-                  reduceFilesRef.current = true;
-                  fileInputRef.current?.click();
-                }}>Attach smaller images</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Attach files"
+              title="Attach files"
+              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+            >
+              <Paperclip aria-hidden="true" className="w-4 h-4" />
+            </Button>
 
             <Button
               type="button"

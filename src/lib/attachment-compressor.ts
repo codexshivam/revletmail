@@ -27,11 +27,11 @@ const COMPRESSION_ENABLED =
   (process.env.NEXT_PUBLIC_ATTACHMENT_COMPRESSION_ENABLED ?? 'true').toLowerCase() !== 'false';
 const MAX_IMAGE_DIM = Math.max(
   800,
-  Number.parseInt(process.env.NEXT_PUBLIC_IMAGE_MAX_DIMENSION || '2048', 10) || 2048
+  Number.parseInt(process.env.NEXT_PUBLIC_IMAGE_MAX_DIMENSION || '1920', 10) || 1920
 );
 const IMAGE_QUALITY = Math.min(
   0.95,
-  Math.max(0.6, Number.parseFloat(process.env.NEXT_PUBLIC_IMAGE_QUALITY || '0.84') || 0.84)
+  Math.max(0.6, Number.parseFloat(process.env.NEXT_PUBLIC_IMAGE_QUALITY || '0.80') || 0.80)
 );
 
 const MIN_IMAGE_BYTES = 40 * 1024; // Skip tiny icons < 40 KB
