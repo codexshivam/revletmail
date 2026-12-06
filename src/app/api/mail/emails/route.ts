@@ -40,8 +40,7 @@ const SUMMARY_EMAIL_PROPERTIES = [
 
 function buildMailboxMaps(mailboxes: any[]) {
   const mailboxRoleMap = new Map<string, JmapFolderRole>();
-  const roleToMailboxId = new Map<JmapFolderRole, string>();
-  const searchMailboxMap = new Map<string, string>();
+  const searchMailboxMap = new Map<string, Record<string, unknown>>();
   const folderCounts: Record<JmapFolderRole, { total: number; unread: number }> = {
     inbox: { total: 0, unread: 0 },
     starred: { total: 0, unread: 0 },
@@ -57,21 +56,26 @@ function buildMailboxMaps(mailboxes: any[]) {
     if (!mb?.id) continue;
     const role = (mb.role || '').toLowerCase();
     const name = (mb.name || '').toLowerCase();
-    if (role) searchMailboxMap.set(role, String(mb.id));
-    if (name) searchMailboxMap.set(name, String(mb.id));
+    if (role) searchMailboxMap.set(role, { inMailbox: String(mb.id) });
+    if (name) searchMailboxMap.set(name, { inMailbox: String(mb.id) });
 
     const mapped = mailboxRole(mb);
     if (!mapped) continue;
     mailboxRoleMap.set(String(mb.id), mapped);
-    if (!roleToMailboxId.has(mapped) || role) {
-      roleToMailboxId.set(mapped, String(mb.id));
-      searchMailboxMap.set(mapped, String(mb.id));
-    }
     folderCounts[mapped].total += Number(mb.totalEmails || 0);
     folderCounts[mapped].unread += Number(mb.unreadEmails || 0);
   }
 
-  return { mailboxRoleMap, roleToMailboxId, searchMailboxMap, folderCounts };
+  const folderFilters = new Map<JmapFolderRole, Record<string, unknown>>();
+  for (const folder of Object.keys(folderCounts) as JmapFolderRole[]) {
+    const conditions = [...mailboxRoleMap].filter(([, role]) => role === folder).map(([id]) => ({ inMailbox: id }));
+    if (!conditions.length) continue;
+    const filter = conditions.length === 1 ? conditions[0] : { operator: 'OR', conditions };
+    folderFilters.set(folder, filter);
+    searchMailboxMap.set(folder, filter);
+    if (folder === 'spam') searchMailboxMap.set('junk', filter);
+  }
+  return { mailboxRoleMap, folderFilters, searchMailboxMap, folderCounts };
 }
 
 function mapRawJmapEmail(
@@ -79,24 +83,24 @@ function mapRawJmapEmail(
   session: any,
   mailboxRoleMap: Map<string, JmapFolderRole>,
   isSummaryOnly: boolean,
-  threadCounts?: Map<string, number>,
-  preferredFolder?: string
+  threadCounts?: Map<string, number>
 ): JmapEmail {
   let folder: JmapFolderRole = 'inbox';
+  let isInSent = false;
   if (e.mailboxIds && typeof e.mailboxIds === 'object') {
     const roles = Object.entries(e.mailboxIds)
       .filter(([, isPresent]) => Boolean(isPresent))
       .map(([mbId]) => mailboxRoleMap.get(mbId))
       .filter((r): r is JmapFolderRole => Boolean(r));
 
+    isInSent = roles.includes('sent');
     if (roles.includes('trash')) folder = 'trash';
     else if (roles.includes('spam')) folder = 'spam';
     else if (roles.includes('snoozed')) folder = 'snoozed';
-    else if (preferredFolder === 'sent' && roles.includes('sent')) folder = 'sent';
     else if (roles.includes('archive')) folder = 'archive';
     else if (roles.includes('drafts')) folder = 'drafts';
-    else if (roles.includes('sent')) folder = 'sent';
     else if (roles.includes('inbox')) folder = 'inbox';
+    else if (isInSent) folder = 'sent';
     else if (roles.length > 0) folder = roles[0];
   }
 
@@ -162,7 +166,7 @@ function mapRawJmapEmail(
     String(header?.name || '').toLowerCase() === 'x-revlet-submission'
   )?.value : undefined;
   const revletSubmissionId = typeof correlationHeader === 'string'
-    ? correlationHeader.trim().match(/^([a-zA-Z0-9_-]{1,128})\.[a-f0-9]{64}$/)?.[1]
+    ? correlationHeader.trim().match(/^(?:v2\.[a-zA-Z0-9_-]{1,128}\.)?([a-zA-Z0-9_-]{1,128})\.[a-f0-9]{64}$/)?.[1]
     : undefined;
   const listUnsubHeader = rawHeaders.find(
     (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
@@ -195,6 +199,7 @@ function mapRawJmapEmail(
     mailboxId: session.userId,
     orgId: session.orgId,
     folder,
+    isInSent,
     snoozedUntil: folder === 'snoozed' ? snoozeDate(e.keywords) : null,
     category,
     listUnsubscribe,
@@ -239,15 +244,22 @@ function mapRawJmapEmail(
  * - Delta sync mode (?sinceState=...): returns JMAP Email/changes (created/updated/destroyed) by ID.
  */
 export async function GET(req: NextRequest) {
-  const isSearch = Boolean(new URL(req.url).searchParams.get('q')?.trim());
-  const auth = isSearch ? await requireLiveMailSession(req) : requireSession(req);
+  const requestUrl = new URL(req.url);
+  const sharedMailbox = requestUrl.searchParams.get('sharedMailbox')?.trim().toLowerCase();
+  const isSearch = Boolean(requestUrl.searchParams.get('q')?.trim());
+  const auth = isSearch || sharedMailbox ? await requireLiveMailSession(req) : requireSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
+  if (sharedMailbox && (!session.sharedMailboxes?.some(grant =>
+    typeof grant.email === 'string' && grant.email.toLowerCase() === sharedMailbox && ['READ_ONLY', 'FULL_ACCESS'].includes(grant.accessLevel)
+  ) || requestUrl.searchParams.has('id') || requestUrl.searchParams.has('threadId') || requestUrl.searchParams.has('sinceState'))) {
+    return NextResponse.json({ ok: false, error: 'Shared mailbox access is unavailable.' }, { status: 403 });
+  }
 
   try {
     const accountId = await resolveStalwartAccountIdForSession(session);
 
-function parseMailSearch(query: string, mailboxNames: Map<string, string>, self: string) {
+function parseMailSearch(query: string, mailboxNames: Map<string, Record<string, unknown>>, self: string) {
   const conditions: Record<string, unknown>[] = [];
   const filenames: string[] = [];
   const text: string[] = [];
@@ -274,7 +286,7 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
       if (!['all', 'anywhere', 'starred'].includes(lower) && !mailboxNames.has(lower)) return invalid('Unknown search folder.');
       scope = lower;
       if (lower === 'starred') condition = { hasKeyword: '$flagged' };
-      else if (mailboxNames.has(lower)) condition = { inMailbox: mailboxNames.get(lower) };
+      else if (mailboxNames.has(lower)) condition = mailboxNames.get(lower);
     } else if (key === 'filename') {
       if (negated) return invalid('Excluded attachment filenames are not supported.');
       filenames.push(lower);
@@ -310,7 +322,9 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
     const singleId = (url.searchParams.get('id') || '').trim();
     const threadIdParam = (url.searchParams.get('threadId') || '').trim();
     const sinceState = (url.searchParams.get('sinceState') || '').trim();
-    const rawFolder = (url.searchParams.get('folder') || '').toLowerCase().trim();
+    const queryState = url.searchParams.get('queryState');
+    const requestedFolder = (url.searchParams.get('folder') || '').toLowerCase().trim();
+    const rawFolder = requestedFolder === 'junk' ? 'spam' : requestedFolder;
     const q = (url.searchParams.get('q') || '').trim();
     if (q.length > 2048) return NextResponse.json({ ok: false, error: 'Search query is too long.' }, { status: 400 });
     const modeParam = (url.searchParams.get('mode') || '').toLowerCase().trim();
@@ -322,9 +336,18 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
     // Fetch lightweight Mailbox/get metadata (role -> id + sidebar counters)
     const mbOnlyRes = await callStalwartJmap([
       ['Mailbox/get', { accountId, ids: null, properties: ['id', 'name', 'role', 'parentId', 'totalEmails', 'unreadEmails'] }, 'mb'],
+      ...(!sinceState && !singleId && !threadIdParam
+        ? [['Email/get', { accountId, ids: [], properties: ['id'] }, 'checkpoint'] as [string, Record<string, unknown>, string]]
+        : []),
     ]);
-    const mailboxes: any[] = mbOnlyRes.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1]?.list || [];
-    const { mailboxRoleMap, roleToMailboxId, searchMailboxMap, folderCounts } = buildMailboxMaps(mailboxes);
+    const mailboxes: any[] | undefined = mbOnlyRes.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1]?.list;
+    if (!Array.isArray(mailboxes)) {
+      return NextResponse.json({ ok: false, error: 'Could not load mail folders.' }, { status: 502 });
+    }
+    // Start from the state observed before querying IDs, so mail arriving during
+    // the query will still appear in the next Email/changes response.
+    const checkpoint = mbOnlyRes.find((r: any) => r[0] === 'Email/get' && r[2] === 'checkpoint')?.[1]?.state;
+    const { mailboxRoleMap, folderFilters, searchMailboxMap, folderCounts } = buildMailboxMaps(mailboxes);
 
     // 1. On-demand full thread or single message fetch (preserves reading, printing, export)
     if (threadIdParam || singleId) {
@@ -373,7 +396,7 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
         total: fullEmails.length,
         position: 0,
         hasMore: false,
-        state: typeof getResponse?.state === 'string' ? getResponse.state : null,
+        state: typeof checkpoint === 'string' ? checkpoint : null,
         folderCounts,
         mode: 'full',
       });
@@ -425,7 +448,10 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
             'th',
           ],
         ]);
-        const rawList: any[] = fetchRes.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1]?.list || [];
+        const rawList: any[] | undefined = fetchRes.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1]?.list;
+        if (!Array.isArray(rawList) || !fetchIds.every(id => rawList.some(email => email.id === id))) {
+          return NextResponse.json({ ok: true, delta: true, needsFullRefresh: true, folderCounts });
+        }
         const threadList: any[] = fetchRes.find((r: any) => r[0] === 'Thread/get' && r[2] === 'th')?.[1]?.list || [];
         const threadCountMap = new Map<string, number>();
         for (const t of threadList) {
@@ -453,12 +479,12 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
 
     // 3. Fast folder-scoped summary query (defaults to 50 conversation summaries for inbox)
     const isSummaryMode = modeParam !== 'full';
-    const effectiveFolder = rawFolder || (q ? 'all' : 'inbox');
+    const effectiveFolder = rawFolder || (q || sharedMailbox ? 'all' : 'inbox');
     const search = parseMailSearch(q, searchMailboxMap, session.email);
     if ('error' in search) return NextResponse.json({ ok: false, error: search.error }, { status: 400 });
     const { scope: searchScope, filenames: exactFilenames } = search;
     const collapseThreads =
-      !exactFilenames.length && !['drafts', 'trash', 'spam', 'junk'].includes(searchScope || effectiveFolder)
+      !sharedMailbox && !exactFilenames.length && !['drafts', 'trash', 'spam', 'junk'].includes(searchScope || effectiveFolder)
       && (collapseThreadsParam === null ? !q : collapseThreadsParam !== 'false');
     const hiddenFolderConditions = [...mailboxRoleMap]
       .filter(([, role]) => role === 'spam' || role === 'trash')
@@ -468,8 +494,8 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
     if (effectiveFolder === 'starred') {
       folderFilter = { hasKeyword: '$flagged' };
     } else if (effectiveFolder !== 'all') {
-      const targetMbId = roleToMailboxId.get(effectiveFolder as JmapFolderRole);
-      if (!targetMbId) {
+      folderFilter = folderFilters.get(effectiveFolder as JmapFolderRole);
+      if (!folderFilter) {
         // Folder doesn't exist yet on Stalwart (e.g. snoozed before first snooze)
         return NextResponse.json({
           ok: true,
@@ -477,19 +503,27 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
           total: 0,
           position: 0,
           hasMore: false,
-          state: null,
+          state: typeof checkpoint === 'string' ? checkpoint : null,
           folderCounts,
+          mailboxes,
           folder: effectiveFolder,
           mode: isSummaryMode ? 'summary' : 'full',
         });
       }
-      folderFilter = { inMailbox: targetMbId };
     }
 
     const conditions = [...search.conditions];
+    const sharedHeaders = ['Delivered-To', 'X-Original-To'];
+    if (sharedMailbox) conditions.push({
+      operator: 'OR',
+      conditions: [
+        { to: sharedMailbox }, { cc: sharedMailbox }, { bcc: sharedMailbox }, { from: sharedMailbox },
+        ...sharedHeaders.map(header => ({ header: [header, sharedMailbox] })),
+      ],
+    });
     if (folderFilter && !searchScope) conditions.push(folderFilter);
-    if (effectiveFolder === 'starred' && !searchScope
-      || q && (!searchScope || searchScope === 'all' || searchScope === 'starred')) {
+    if ((effectiveFolder === 'starred' || effectiveFolder === 'sent') && !searchScope
+      || (q || sharedMailbox) && (!searchScope || searchScope === 'all' || searchScope === 'starred')) {
       conditions.push(...hiddenFolderConditions);
     }
     const jmapFilter = conditions.length > 1 ? { operator: 'AND', conditions } : conditions[0];
@@ -515,7 +549,11 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
           '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
           ...(isSummaryMode
             ? {
-                properties: exactFilenames.length ? [...SUMMARY_EMAIL_PROPERTIES, 'attachments'] : SUMMARY_EMAIL_PROPERTIES,
+                properties: [
+                  ...SUMMARY_EMAIL_PROPERTIES,
+                  ...(exactFilenames.length ? ['attachments'] : []),
+                  ...(sharedMailbox ? ['bcc', ...sharedHeaders.map(header => `header:${header}:asText:all`)] : []),
+                ],
                 fetchTextBodyValues: false,
                 fetchHTMLBodyValues: false,
               }
@@ -548,11 +586,24 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
     if (!Array.isArray(qResponse?.ids) || !Array.isArray(getResponse?.list)) {
       return NextResponse.json({ ok: false, error: 'Could not load this page of mail.' }, { status: 502 });
     }
+    if (position > 0 && queryState && queryState !== qResponse.queryState) {
+      return NextResponse.json({ ok: false, needsFullRefresh: true }, { status: 409 });
+    }
     const nextPosition = position + qResponse.ids.length;
 
-    const rawEmails: any[] = getResponse.list.filter((email: any) => exactFilenames.every(filename =>
-      Array.isArray(email.attachments) && email.attachments.some((part: any) => String(part.name || '').toLowerCase() === filename)
-    ));
+    const rawEmails: any[] = getResponse.list.filter((email: any) => {
+      if (!exactFilenames.every(filename => Array.isArray(email.attachments) &&
+        email.attachments.some((part: any) => String(part.name || '').toLowerCase() === filename))) return false;
+      if (!sharedMailbox) return true;
+      const addresses = [email.from, email.to, email.cc, email.bcc].flatMap(list =>
+        Array.isArray(list) ? list.map(item => item?.email) : []);
+      const envelope = sharedHeaders.flatMap(header => {
+        const values = email[`header:${header}:asText:all`];
+        return Array.isArray(values) ? values : [];
+      });
+      return [...addresses, ...envelope].some(address => typeof address === 'string' &&
+        (address.match(/<([^<>]+)>/)?.[1] || address).trim().toLowerCase() === sharedMailbox);
+    });
     const threadCountMap = new Map<string, number>();
     if (Array.isArray(threadResponse?.list)) {
       for (const t of threadResponse.list) {
@@ -563,7 +614,7 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
     }
 
     const liveEmails: JmapEmail[] = rawEmails.map((e: any) =>
-      mapRawJmapEmail(e, session, mailboxRoleMap, isSummaryMode, threadCountMap, effectiveFolder)
+      mapRawJmapEmail(e, session, mailboxRoleMap, isSummaryMode, threadCountMap)
     );
 
     const folderTotal =
@@ -583,12 +634,13 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
       total: totalCount,
       position,
       nextPosition,
-      totalIsExact: !exactFilenames.length && typeof qResponse.total === 'number',
+      totalIsExact: !sharedMailbox && !exactFilenames.length && typeof qResponse.total === 'number',
       hasMore:
         qResponse.ids.length > 0 && (typeof qResponse.total === 'number'
           ? nextPosition < qResponse.total
           : qResponse.ids.length >= limit),
-      state: typeof getResponse?.state === 'string' ? getResponse.state : null,
+      state: typeof checkpoint === 'string' ? checkpoint : null,
+      queryState: typeof qResponse.queryState === 'string' ? qResponse.queryState : null,
       folderCounts,
       mailboxes,
       folder: effectiveFolder,
@@ -615,7 +667,7 @@ function parseMailSearch(query: string, mailboxNames: Map<string, string>, self:
  * Supports single emailId or batch emailIds.
  */
 export async function PATCH(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -641,23 +693,11 @@ export async function PATCH(req: NextRequest) {
 
     // Shared mail is presented from the delegate's account. Authorize using
     // live delegate grants and the stored envelope-facing headers.
-    const base = process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me';
-    const directoryUrl = new URL('/api/mail/v1/session', base);
-    directoryUrl.search = new URLSearchParams({ orgId: session.orgId, userId: session.userId }).toString();
-    const directory = await fetch(directoryUrl, {
-      headers: { Authorization: `Bearer ${process.env.REVLET_MAIL_INTERNAL_SECRET || ''}` },
-      cache: 'no-store', signal: AbortSignal.timeout(5000),
-    });
-    const live = directory.ok ? await directory.json() : null;
-    if (!live?.active || !Array.isArray(live.mailbox?.sharedMailboxes)) {
+    if (!Array.isArray(session.sharedMailboxes)) {
       return NextResponse.json({ ok: false, error: 'Mailbox permissions could not be verified.' }, { status: 503 });
     }
-    const revokedAt = live.mailbox.sessionsRevokedAt;
-    if (typeof revokedAt === 'number' && revokedAt > 0 && (typeof session.iat !== 'number' || session.iat <= revokedAt)) {
-      return NextResponse.json({ ok: false, error: 'Mailbox session is no longer active.' }, { status: 401 });
-    }
     const grants = new Map<string, string>(
-      [...live.mailbox.sharedMailboxes]
+      session.sharedMailboxes
         .map(mailbox => [String(mailbox.email).toLowerCase(), String(mailbox.accessLevel)])
     );
     const sharedRecipients = new Set<string>();
@@ -688,7 +728,7 @@ export async function PATCH(req: NextRequest) {
     if (action === 'destroy') {
       const policy = await fetchOrgGovernancePolicy(session.orgId, { fresh: true });
       if (!policy) return NextResponse.json({ ok: false, error: 'Retention policy unavailable.' }, { status: 503 });
-      const addresses = new Set([session.email, ...(Array.isArray(live.mailbox.aliases) ? live.mailbox.aliases : []), ...sharedRecipients].map(email => email.toLowerCase()));
+      const addresses = new Set([session.email, ...(Array.isArray(session.aliases) ? session.aliases : []), ...sharedRecipients].map(email => email.toLowerCase()));
       if (policy.legalHolds.some(hold => hold.status.toLowerCase() === 'active' &&
         (hold.holdAllMailboxes || !hold.custodianEmails?.length || hold.custodianEmails.some(email => email === '*' || addresses.has(email.toLowerCase()))))) {
         return NextResponse.json({ ok: false, error: 'This mailbox is under legal hold.' }, { status: 403 });
