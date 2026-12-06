@@ -223,6 +223,7 @@ export interface JmapEmail {
   mailboxId: string; // Owner mailbox ID
   orgId: string;
   folder: JmapFolderRole;
+  isInSent?: boolean;
   category?: 'primary' | 'updates' | 'promotions';
   listUnsubscribe?: string;
   dispositionNotificationTo?: string;
@@ -275,10 +276,8 @@ export interface OutboundDeliveryLog {
   used_alias: boolean;
   to_emails: string[];
   subject: string;
-  status: 'DELIVERED_SES' | 'REJECTED_QUOTA_451' | 'BOUNCED_SNS' | 'PAUSED_ORG';
+  status: 'DELIVERED_SES' | 'SUBMITTED' | 'PARTIAL_DELIVERY' | 'DELIVERY_FAILED' | 'SUBMISSION_UNCONFIRMED' | 'REJECTED';
   smtp_response: string;
-  ses_message_id?: string;
-  ses_configuration_set: string;
 }
 
 export interface PurgeExecutionReport {
