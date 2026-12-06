@@ -225,8 +225,25 @@ export function JmapWebmailClient({
   }, [refreshMailbox]);
 
   const searchTerm = searchQuery.trim();
+  const sharedAddress = sharedMailboxes.find(mailbox => mailbox.accessLevel !== 'SEND_AS' &&
+    mailbox.email.toLowerCase() === selectedAliasFilter?.toLowerCase())?.email.toLowerCase();
+  const searchKey = sharedAddress ? JSON.stringify([sharedAddress, searchTerm]) : searchTerm;
+  const previousSharedAddress = React.useRef(sharedAddress);
   useEffect(() => {
-    if (isScheduledFolder || !searchTerm) {
+    if (!sharedAddress && previousSharedAddress.current === selectedAliasFilter) {
+      setSelectedAliasFilter(null);
+      setSelectedEmailId(null);
+    }
+    previousSharedAddress.current = sharedAddress;
+  }, [sharedAddress, selectedAliasFilter]);
+  useEffect(() => {
+    if (!sharedAddress) return;
+    const reconcile = () => setSearchRetry(value => value + 1);
+    window.addEventListener('revlet:mail-reconciled', reconcile);
+    return () => window.removeEventListener('revlet:mail-reconciled', reconcile);
+  }, [sharedAddress]);
+  useEffect(() => {
+    if (isScheduledFolder || !searchKey) {
       setIsSearchingServer(false);
       setResolvedSearchQuery('');
       void serverSearchEmails('');
@@ -236,10 +253,10 @@ export function JmapWebmailClient({
     setIsSearchingServer(true);
     const timer = setTimeout(async () => {
       try {
-        await serverSearchEmails(searchTerm);
+        await serverSearchEmails(searchTerm, false, sharedAddress);
       } finally {
         if (current) {
-          setResolvedSearchQuery(searchTerm);
+          setResolvedSearchQuery(searchKey);
           setIsSearchingServer(false);
         }
       }
@@ -248,7 +265,7 @@ export function JmapWebmailClient({
       current = false;
       clearTimeout(timer);
     };
-  }, [searchTerm, pageSize, userSettings?.conversationView, serverSearchEmails, isScheduledFolder, searchRetry]);
+  }, [searchTerm, searchKey, sharedAddress, pageSize, userSettings?.conversationView, serverSearchEmails, isScheduledFolder, searchRetry]);
 
   useEffect(() => {
     const handleOutside = (event: PointerEvent) => {
@@ -433,6 +450,7 @@ export function JmapWebmailClient({
     setIsRefreshing(true);
     try {
       await refreshMailbox();
+      if (sharedAddress) setSearchRetry(value => value + 1);
     } catch {
       toast({ title: 'Could not refresh mail', variant: 'destructive' });
     } finally {
@@ -812,17 +830,17 @@ export function JmapWebmailClient({
     return null;
   };
 
-  // Filtered emails based on active folder, alias selection, search query, and blocked senders
+  // Filtered emails based on active folder, alias selection, and search query
   const filteredEmails = useMemo(() => {
     const cleanQuery = searchQuery.trim();
-    if (cleanQuery && searchPage?.query === cleanQuery) {
+    if (searchKey && searchPage?.query === searchKey) {
       const byId = new Map(activeMailboxEmails.map(email => [email.id, email]));
       return searchPage.ids.flatMap(id => {
         const email = byId.get(id);
         return email ? [email] : [];
       });
     }
-    if (cleanQuery && mailSyncError) return [];
+    if (sharedAddress || cleanQuery && mailSyncError) return [];
     const q = cleanQuery.toLowerCase();
     const tokens = q ? tokenizeSearchQuery(q) : [];
     const inToken = tokens.find((t) => t.startsWith('in:'));
@@ -830,13 +848,6 @@ export function JmapWebmailClient({
     const searchScope = rawScope === 'junk' ? 'spam' : rawScope;
 
     const matching = activeMailboxEmails.filter((email) => {
-      // 1. Blocked sender check
-      const isBlocked =
-        (userSettings?.blockedSenders || []).includes(email.from.email.toLowerCase());
-      if (isBlocked) {
-        if (activeFolder === 'inbox' && !searchScope) return false;
-      }
-
       // Folder / Starred / Search Scope filter (Gmail-style: search spans All Mail by default)
       if (searchScope === 'anywhere') {
         // Include all folders including Trash and Spam
@@ -856,7 +867,8 @@ export function JmapWebmailClient({
         activeFolder === 'inbox'
       ) {
         if (email.folder !== 'inbox' && email.folder !== 'sent') return false;
-      } else if (email.folder !== activeFolder) {
+      } else if (email.folder !== activeFolder && !(activeFolder === 'sent' && email.isInSent
+        && email.folder !== 'spam' && email.folder !== 'trash')) {
         return false;
       }
 
@@ -1012,7 +1024,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, userSettings?.blockedSenders, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, searchableTextById, searchKey, sharedAddress, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
 
   // Resolve selected email strictly from explicit selection/route (never auto-select filteredEmails[0])
   // Look up in activeMailboxEmails so thread deep links work even outside the active folder or filter.
@@ -1312,11 +1324,11 @@ export function JmapWebmailClient({
   const pageSettingsKey = `${pageSize}:${userSettings?.conversationView !== false}`;
   const currentViewKey = JSON.stringify([currentUser?.orgId, currentUser?.userId, activeMailbox?.id,
     isScheduledFolder ? 'scheduled' : activeFolder, selectedAliasFilter, trimmedSearch, pageSettingsKey]);
-  const hasMorePages = trimmedSearch
-    ? searchPage?.query === trimmedSearch && searchPage.hasMore
+  const hasMorePages = searchKey
+    ? searchPage?.query === searchKey && searchPage.hasMore
     : hasMoreEmails;
   const isLoadingPage = isLoadingMore || requestedPage !== null;
-  const isFilteredList = Boolean(trimmedSearch || selectedAliasFilter || userSettings?.blockedSenders?.length);
+  const isFilteredList = Boolean(trimmedSearch || selectedAliasFilter);
   const exactTotal = !hasMorePages
     ? filteredEmails.length
     : !isFilteredList && emailTotal >= filteredEmails.length ? emailTotal : null;
@@ -1361,7 +1373,7 @@ export function JmapWebmailClient({
     const loadPage = async () => {
       let loaded = false;
       try {
-        loaded = trimmedSearch ? await serverSearchEmails(trimmedSearch, true) : await loadMoreEmails();
+        loaded = searchKey ? await serverSearchEmails(trimmedSearch, true, sharedAddress) : await loadMoreEmails();
       } finally {
         if (request === pageRequestRef.current) {
           if (!loaded) setRequestedPage(null);
@@ -1370,7 +1382,7 @@ export function JmapWebmailClient({
       }
     };
     void loadPage();
-  }, [requestedPage, currentViewKey, isPageRequestPending, isLoadingMore, loadedPages, hasMorePages, trimmedSearch, selectPage, serverSearchEmails, loadMoreEmails]);
+  }, [requestedPage, currentViewKey, isPageRequestPending, isLoadingMore, loadedPages, hasMorePages, trimmedSearch, searchKey, sharedAddress, selectPage, serverSearchEmails, loadMoreEmails]);
 
   const paginatedEmails = useMemo(() => {
     const start = (safePage - 1) * pageSize;
@@ -1447,8 +1459,12 @@ export function JmapWebmailClient({
   // Fetch summaries for this folder and the current page size.
   useEffect(() => {
     if (!currentUser || currentUser.mfaPending || isScheduledFolder) return;
-    void loadFolderEmails(activeFolder);
-  }, [activeFolder, isScheduledFolder, currentUser, loadFolderEmails, pageSize, userSettings?.conversationView]);
+    void loadFolderEmails(activeFolder).then(messages => {
+      for (const message of messages?.slice(0, 2) || []) {
+        if (message.isSummaryOnly) void loadFullThread(message.threadId, message.id, { prefetch: true });
+      }
+    });
+  }, [activeFolder, isScheduledFolder, currentUser, loadFolderEmails, loadFullThread, pageSize, userSettings?.conversationView]);
 
   // Save & restore scroll position + page when switching folders or returning from a thread
   useEffect(() => {
@@ -2825,12 +2841,12 @@ export function JmapWebmailClient({
           )}
 
           {/* Shared Mailboxes Section */}
-          {sharedMailboxes && sharedMailboxes.length > 0 && (
+          {sharedMailboxes.some(mailbox => mailbox.accessLevel !== 'SEND_AS') && (
             <div className="mt-4 space-y-0.5 border-t border-zinc-200 pt-3">
               <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 Shared mailboxes
               </div>
-              {sharedMailboxes.map((sm) => {
+              {sharedMailboxes.filter(mailbox => mailbox.accessLevel !== 'SEND_AS').map((sm) => {
                 const cleanSharedEmail = normalizeAddress(sm.email);
                 const isSelected = selectedAliasFilter?.toLowerCase() === cleanSharedEmail;
                 return (
@@ -2919,8 +2935,8 @@ export function JmapWebmailClient({
 
   const isReading = Boolean(selectedEmailId || pathname?.startsWith('/mail/thread/') || unknownFolderSlug);
   const showSearchSuggestions = isSearchFocused && !isSearchFilterOpen && !isScheduledFolder;
-  const searchWaiting = Boolean(searchTerm && (isSearchingServer || resolvedSearchQuery !== searchTerm));
-  const searchFailed = Boolean(searchTerm && !searchWaiting && mailSyncError?.startsWith('Could not load search results'));
+  const searchWaiting = Boolean(searchKey && (isSearchingServer || resolvedSearchQuery !== searchKey));
+  const searchFailed = Boolean(searchKey && !searchWaiting && mailSyncError?.startsWith('Could not load search results'));
 
 
   const animateButtonIcon = (event: React.MouseEvent) => {
@@ -3711,14 +3727,14 @@ export function JmapWebmailClient({
                 <span>{mailSyncError.replace(/\s*Try again\.?$/, '')}</span>
                 <button type="button" className="ml-3 min-h-11 px-2 font-semibold underline underline-offset-4" onClick={() => {
                   if (mailSyncError.startsWith('Could not load the next page')) void goToPage(safePage + 1);
-                  else if (searchTerm && searchFailed) setSearchRetry((index) => index + 1);
+                  else if (searchKey && searchFailed) setSearchRetry((index) => index + 1);
                   else void handleManualRefresh();
                 }}>
                   Try again
                 </button>
               </p>
             )}
-            {(isEmailsLoading || isRefreshing || (trimmedSearch && isSearchingServer)) && !paginatedEmails.length ? (
+            {(isEmailsLoading || isRefreshing || (searchKey && isSearchingServer)) && !paginatedEmails.length ? (
               <div aria-label="Loading messages" role="status" className="divide-y divide-zinc-200/60">
                 <span className="sr-only">Loading messages…</span>
                 {Array.from({ length: 10 }, (_, i) => (
