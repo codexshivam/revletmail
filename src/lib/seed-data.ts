@@ -18,7 +18,6 @@ import {
   JmapEmail,
   Mailbox,
   Organization,
-  OutboundDeliveryLog,
   PurgeExecutionReport,
   StalwartSyncLog,
   StalwartContact,
@@ -774,57 +773,6 @@ export const INITIAL_STALWART_SYNC_LOGS: StalwartSyncLog[] = [
     },
     status_code: 200,
     summary: 'Provisioned 1-to-Many group list faculty@apex.edu.np (3 members)',
-  },
-];
-
-export const INITIAL_DELIVERY_LOGS: OutboundDeliveryLog[] = [
-  {
-    id: 'dlv-init-1',
-    org_id: 'org-apex-01',
-    timestamp: hoursAgo(1),
-    mailbox_id: 'mb-shivam-principal',
-    from_email: 'principal@apex.edu.np',
-    from_display_name: 'Office of the Principal',
-    used_alias: true,
-    to_emails: ['faculty@apex.edu.np'],
-    subject: 'Welcome to the Autumn 2026 Academic Session',
-    status: 'DELIVERED_SES',
-    smtp_response:
-      '250 2.0.0 OK <01020193-88fa120c-ses-ap-south-1.amazonaws.com> [X-SES-CONFIGURATION-SET: revlet-ses-cfg-rev-apex01]',
-    ses_message_id: '01020193-88fa120c-ses-ap-south-1.amazonaws.com',
-    ses_configuration_set: 'revlet-ses-cfg-rev-apex01',
-  },
-  {
-    id: 'dlv-init-2',
-    org_id: 'org-apex-01',
-    timestamp: hoursAgo(3),
-    mailbox_id: 'mb-shivam-principal',
-    from_email: 'admissions@apex.edu.np',
-    from_display_name: 'Apex Admissions Desk',
-    used_alias: true,
-    to_emails: ['applicant.ravi@gmail.com'],
-    subject: 'Conditional Offer of Admission — Fall 2026 Cohort',
-    status: 'DELIVERED_SES',
-    smtp_response:
-      '250 2.0.0 OK <01020193-41bc902e-ses-ap-south-1.amazonaws.com> [X-SES-CONFIGURATION-SET: revlet-ses-cfg-rev-apex01]',
-    ses_message_id: '01020193-41bc902e-ses-ap-south-1.amazonaws.com',
-    ses_configuration_set: 'revlet-ses-cfg-rev-apex01',
-  },
-  {
-    id: 'dlv-init-3',
-    org_id: 'org-apex-01',
-    timestamp: hoursAgo(6),
-    mailbox_id: 'mb-rahul-teacher',
-    from_email: 'exams@apex.edu.np',
-    from_display_name: 'Controller of Examinations',
-    used_alias: true,
-    to_emails: ['grade12@apex.edu.np'],
-    subject: 'Midterm Assessment Seating Arrangement',
-    status: 'DELIVERED_SES',
-    smtp_response:
-      '250 2.0.0 OK <01020193-19de551a-ses-ap-south-1.amazonaws.com> [X-SES-CONFIGURATION-SET: revlet-ses-cfg-rev-apex01]',
-    ses_message_id: '01020193-19de551a-ses-ap-south-1.amazonaws.com',
-    ses_configuration_set: 'revlet-ses-cfg-rev-apex01',
   },
 ];
 
