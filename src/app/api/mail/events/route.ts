@@ -8,6 +8,7 @@ import {
 } from '@/lib/mail-server-client';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 25;
 
 /**
  * GET /api/mail/events
@@ -15,6 +16,7 @@ export const dynamic = 'force-dynamic';
  * so the webmail client applies targeted deltas via /api/mail/emails?sinceState=...
  */
 export async function GET(req: NextRequest) {
+  try {
   const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
@@ -43,11 +45,13 @@ export async function GET(req: NextRequest) {
       let nextSessionCheck = 0;
       let interval: ReturnType<typeof setInterval> | undefined;
       let heartbeat: ReturnType<typeof setInterval> | undefined;
+      let maxLifetimeTimer: ReturnType<typeof setTimeout> | undefined;
       const close = () => {
         if (closed) return;
         closed = true;
         clearInterval(interval);
         clearInterval(heartbeat);
+        if (maxLifetimeTimer) clearTimeout(maxLifetimeTimer);
         req.signal.removeEventListener('abort', close);
         try { controller.close(); } catch {}
       };
@@ -131,6 +135,9 @@ export async function GET(req: NextRequest) {
         }
       }, 25000);
 
+      // Close cleanly before serverless gateway timeout (~28s) to avoid HTTP 500/504
+      maxLifetimeTimer = setTimeout(close, 22_000);
+
       req.signal.addEventListener('abort', close, { once: true });
       if (req.signal.aborted) close();
     },
@@ -144,4 +151,10 @@ export async function GET(req: NextRequest) {
       Connection: 'keep-alive',
     },
   });
+  } catch {
+    return new Response(
+      JSON.stringify({ ok: false, retryable: true, error: 'Event stream unavailable' }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
 }

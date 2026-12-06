@@ -1503,6 +1503,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     let isUnmounted = false;
     let isLeader = false;
     let isSseConnected = false;
+    let sseFailures = 0;
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let releaseLock: (() => void) | null = null;
@@ -1536,15 +1537,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     };
 
     const startLeaderSse = () => {
-      if (isUnmounted || typeof EventSource === 'undefined' || document.hidden || !navigator.onLine) return;
+      if (isUnmounted || typeof EventSource === 'undefined' || document.hidden || !navigator.onLine || sseFailures >= 3) return;
       if (eventSource) eventSource.close();
       eventSource = new EventSource('/api/mail/events');
       eventSource.addEventListener('connected', () => {
         isSseConnected = true;
+        sseFailures = 0;
         void syncEmailDeltas();
       });
       eventSource.addEventListener('mail-update', () => {
         isSseConnected = true;
+        sseFailures = 0;
         void syncEmailDeltas().then(() => {
           const activeSearch = lastSearchParamsRef.current;
           if (activeSearch) {
@@ -1562,15 +1565,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       });
       eventSource.onerror = () => {
         isSseConnected = false;
+        sseFailures += 1;
         if (eventSource) {
           eventSource.close();
           eventSource = null;
         }
-        if (!isUnmounted && !document.hidden && navigator.onLine && !reconnectTimer) {
+        if (!isUnmounted && !document.hidden && navigator.onLine && !reconnectTimer && sseFailures < 3) {
+          const delayMs = sseFailures === 1 ? 15_000 : 45_000;
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
             startLeaderSse();
-          }, 10_000);
+          }, delayMs);
         }
       };
     };
