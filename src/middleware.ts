@@ -175,12 +175,14 @@ async function handleRequest(request: NextRequest) {
     (process.env.NODE_ENV === 'production' ? 'https://mail.revlet.me' : request.nextUrl.origin)).origin;
 
   // 2.5. CSRF Origin check on state-changing browser API requests
+  const isRspamdWebhook = pathname === '/api/mail/v1/rspamd-webhook' && request.method === 'POST';
   const isStateChanging =
     request.method !== 'GET' &&
     request.method !== 'HEAD' &&
     request.method !== 'OPTIONS';
   if (
     isStateChanging &&
+    !isRspamdWebhook &&
     pathname.startsWith('/api/') &&
     !pathname.startsWith('/api/webhooks') &&
     !pathname.startsWith('/api/cron')
@@ -190,7 +192,7 @@ async function handleRequest(request: NextRequest) {
   }
 
   const sessionCookie = request.cookies.get('revlet_mail_session')?.value;
-  const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const isPublic = isRspamdWebhook || PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const isProtected =
     !isPublic &&
     (pathname === '/' ||
