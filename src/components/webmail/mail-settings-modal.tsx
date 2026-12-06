@@ -1531,7 +1531,7 @@ export function GmailSettingsModal({
                   <div>
                     <h3 className="font-bold text-slate-900 text-sm">Blocked Senders</h3>
                     <p className="text-[11px] text-slate-500">
-                      Messages from these addresses will be automatically moved to Spam or Trash.
+                      New messages from these addresses go to Spam.
                     </p>
                   </div>
                 </div>
