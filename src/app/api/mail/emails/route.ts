@@ -607,12 +607,28 @@ function parseMailSearch(query: string, mailboxNames: Map<string, Record<string,
       ]);
     }
 
-    const responses = await callStalwartJmap(queryCalls);
-    const qResponse = responses.find((r: any) => r[0] === 'Email/query' && r[2] === 'q')?.[1];
-    const getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1];
-    const threadResponse = responses.find((r: any) => r[0] === 'Thread/get' && r[2] === 'th')?.[1];
+    let responses = await callStalwartJmap(queryCalls);
+    let qResponse = responses.find((r: any) => r[0] === 'Email/query' && r[2] === 'q')?.[1];
+    let getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1];
+    let threadResponse = responses.find((r: any) => r[0] === 'Thread/get' && r[2] === 'th')?.[1];
+
+    if (Array.isArray(qResponse?.ids) && !Array.isArray(getResponse?.list) && isSummaryMode) {
+      const errDetail = responses.find((r: any) => r[0] === 'error' && r[2] === 'g')?.[1];
+      console.error('[GET /api/mail/emails] Summary Email/get failed, retrying with core properties:', errDetail);
+      const coreProps = SUMMARY_EMAIL_PROPERTIES.filter((p) => !p.startsWith('header:'));
+      const retryCalls = queryCalls.map((call) =>
+        call[2] === 'g'
+          ? [call[0], { ...call[1], properties: coreProps }, call[2]] as [string, Record<string, unknown>, string]
+          : call
+      );
+      responses = await callStalwartJmap(retryCalls);
+      qResponse = responses.find((r: any) => r[0] === 'Email/query' && r[2] === 'q')?.[1];
+      getResponse = responses.find((r: any) => r[0] === 'Email/get' && r[2] === 'g')?.[1];
+      threadResponse = responses.find((r: any) => r[0] === 'Thread/get' && r[2] === 'th')?.[1];
+    }
 
     if (!Array.isArray(qResponse?.ids) || !Array.isArray(getResponse?.list)) {
+      console.error('[GET /api/mail/emails] JMAP query/get failed:', JSON.stringify(responses.filter((r: any) => r[0] === 'error')));
       return NextResponse.json({ ok: false, error: 'Could not load this page of mail.' }, { status: 502 });
     }
     if (position > 0 && queryState && queryState !== qResponse.queryState) {
