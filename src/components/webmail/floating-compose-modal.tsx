@@ -930,7 +930,7 @@ export function FloatingComposeModal() {
         setAttachments(nextAttachments);
         setUploadAnnouncement(`Attachment uploaded. ${nextAttachments.length} attached.`);
         updateComposeState({ attachments: nextAttachments });
-        const previewUrl = `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&type=${encodeURIComponent(att.type)}&inline=1`;
+        const previewUrl = `/api/mail/attachments?blobId=${encodeURIComponent(att.blobId)}&name=${encodeURIComponent(att.name)}&inline=1&uploadToken=${encodeURIComponent(att.verificationToken || '')}`;
         const el = editorRef.current;
         if (el) {
           el.focus();
@@ -1299,9 +1299,20 @@ export function FloatingComposeModal() {
     }
 
     let undoAvailable = true;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!undoAvailable) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', handleBeforeUnload);
+    }
     const timer = setTimeout(() => {
       if (!undoAvailable) return;
       undoAvailable = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      }
       undoTimeoutRef.current = null;
       pendingSend.dismiss();
       void dispatchMessage();
@@ -1321,6 +1332,9 @@ export function FloatingComposeModal() {
           onClick={() => {
             if (!undoAvailable) return;
             undoAvailable = false;
+            if (typeof window !== 'undefined') {
+              window.removeEventListener('beforeunload', handleBeforeUnload);
+            }
             clearTimeout(timer);
             undoTimeoutRef.current = null;
             restoreStashedCompose();

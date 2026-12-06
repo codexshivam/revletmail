@@ -1,12 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveAuthoritativeAttachments, verifyLiveSenderAuthorization } from '@/lib/mail-submission';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 import { getMailSubjectError } from '@/lib/mail-subject';
 import { mailboxRole } from '@/lib/mail-folder-actions';
+import { fetchOrgGovernancePolicy } from '@/lib/governance-engine';
 import {
   callStalwartJmap as callStalwartJmapRaw,
   resolveStalwartAccountIdForSession,
 } from '@/lib/mail-server-client';
+
+async function checkDraftLegalHold(session: { orgId: string; email: string; aliases?: string[] }) {
+  const policy = await fetchOrgGovernancePolicy(session.orgId, { fresh: true });
+  if (!policy) {
+    return NextResponse.json({ ok: false, error: 'Retention policy unavailable.' }, { status: 503 });
+  }
+  const addresses = new Set(
+    [session.email, ...(Array.isArray(session.aliases) ? session.aliases : [])].map((e) => e.toLowerCase())
+  );
+  if (
+    policy.legalHolds.some(
+      (hold) =>
+        hold.status.toLowerCase() === 'active' &&
+        (hold.holdAllMailboxes ||
+          !hold.custodianEmails?.length ||
+          hold.custodianEmails.some((email) => email === '*' || addresses.has(email.toLowerCase())))
+    )
+  ) {
+    return NextResponse.json({ ok: false, error: 'This mailbox is under legal hold.' }, { status: 403 });
+  }
+  return null;
+}
 
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
   const data = await callStalwartJmapRaw(methodCalls);
@@ -36,7 +59,7 @@ function extractEmail(raw: string): string {
  * Saves or updates a draft email in Stalwart Drafts mailbox.
  */
 export async function POST(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -151,29 +174,37 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // In JMAP RFC 8621, Email message body and headers are immutable.
-      // Replacing a draft is done atomically: create the new draft and destroy the previous draft.
-      const replaceRes = await callStalwartJmap([
-        [
-          'Email/set',
-          {
-            accountId,
-            create: {
-              d1: draftData,
-            },
-            ...(isValidDraft ? { destroy: [draftId] } : {}),
-          },
-          'dReplace',
-        ],
-      ]);
-
-      const replaceData = replaceRes.find((r: any) => r[2] === 'dReplace')?.[1];
-      const created = replaceData?.created?.d1;
-      if (created?.id) {
-        return NextResponse.json({ ok: true, draftId: created.id });
+      if (isValidDraft) {
+        const holdErr = await checkDraftLegalHold(session);
+        if (holdErr) return holdErr;
       }
 
-      console.warn('[Draft replace] Failed to replace draft, falling back to fresh creation:', replaceData?.notCreated?.d1);
+      // Create the new draft first so the previous version is never lost on failure.
+      const createNewRes = await callStalwartJmap([
+        ['Email/set', { accountId, create: { d1: draftData } }, 'dCreateNew'],
+      ]);
+      const createData = createNewRes.find((r: any) => r[2] === 'dCreateNew')?.[1];
+      const created = createData?.created?.d1;
+      if (!created?.id) {
+        return NextResponse.json(
+          { ok: false, error: createData?.notCreated?.d1?.description || 'Failed to save draft.' },
+          { status: 500 }
+        );
+      }
+
+      if (isValidDraft) {
+        const destroyOldRes = await callStalwartJmap([
+          ['Email/set', { accountId, destroy: [draftId] }, 'dDestroyOld'],
+        ]);
+        const destroyData = destroyOldRes.find((r: any) => r[2] === 'dDestroyOld')?.[1];
+        if (!Array.isArray(destroyData?.destroyed) || !destroyData.destroyed.includes(draftId)) {
+          return NextResponse.json(
+            { ok: false, error: 'Saved new draft, but failed to remove previous draft version.', draftId: created.id },
+            { status: 500 }
+          );
+        }
+      }
+      return NextResponse.json({ ok: true, draftId: created.id });
     }
 
     // Create new draft
@@ -208,7 +239,7 @@ export async function POST(req: NextRequest) {
  * Discards a draft email from Stalwart.
  */
 export async function DELETE(req: NextRequest) {
-  const auth = requireSession(req);
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
@@ -239,6 +270,9 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
+    const holdErr = await checkDraftLegalHold(session);
+    if (holdErr) return holdErr;
+
     const delRes = await callStalwartJmap([
       [
         'Email/set',
@@ -250,10 +284,14 @@ export async function DELETE(req: NextRequest) {
       ],
     ]);
     const delResp = delRes.find((r: any) => r[2] === 'del')?.[1];
-    if (delResp?.notDestroyed?.[draftId.trim()]) {
+    if (
+      delResp?.notDestroyed?.[draftId.trim()] ||
+      !Array.isArray(delResp?.destroyed) ||
+      !delResp.destroyed.includes(draftId.trim())
+    ) {
       const desc =
-        delResp.notDestroyed[draftId.trim()]?.description ||
-        delResp.notDestroyed[draftId.trim()]?.type ||
+        delResp?.notDestroyed?.[draftId.trim()]?.description ||
+        delResp?.notDestroyed?.[draftId.trim()]?.type ||
         'Mail server rejected draft deletion.';
       return NextResponse.json({ ok: false, error: String(desc) }, { status: 500 });
     }
