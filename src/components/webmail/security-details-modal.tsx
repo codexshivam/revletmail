@@ -142,6 +142,11 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
             <h4 className="text-sm font-semibold text-zinc-800">
               Sender checks
             </h4>
+            {(email.folder === 'sent' || email.folder === 'drafts') && (
+              <p className="text-[11px] text-zinc-500">
+                Inbound SPF, DKIM, and DMARC verification applies to received messages rather than outbound {email.folder === 'sent' ? 'Sent' : 'Draft'} copies.
+              </p>
+            )}
             <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
               <div className="flex items-center justify-between p-3 gap-3">
                 <div>

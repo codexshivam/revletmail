@@ -157,6 +157,8 @@ function upgradeSessionIfPending(
     email: session.email,
     role: session.role,
     orgId: session.orgId,
+    ...(session.stalwartAccountId ? { stalwartAccountId: session.stalwartAccountId } : {}),
+    ...(session.aliases ? { aliases: session.aliases } : {}),
     mfaPending: false,
     mfaVerified: true,
     uaHash: computeUaHash(userAgent),

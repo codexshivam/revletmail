@@ -72,20 +72,42 @@ export function getStalwartConfig() {
   return { baseUrl, user, pass, authHeader };
 }
 
+const READ_ONLY_JMAP_METHODS = new Set([
+  'Email/get',
+  'Email/query',
+  'Email/changes',
+  'Mailbox/get',
+  'Thread/get',
+  'Identity/get',
+  'SieveScript/get',
+]);
+
 export async function callStalwartJmap(
   methodCalls: any[],
   using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission', 'urn:stalwart:jmap']
 ) {
   const { baseUrl, authHeader } = getStalwartConfig();
-  const res = await stalwartFetch(`${baseUrl}/jmap/`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: authHeader,
-    },
-    body: JSON.stringify({ using, methodCalls }),
-    timeoutMs: 7000,
-  });
+  const isReadOnlyBatch =
+    Array.isArray(methodCalls) &&
+    methodCalls.length > 0 &&
+    methodCalls.every((call) => Array.isArray(call) && typeof call[0] === 'string' && READ_ONLY_JMAP_METHODS.has(call[0]));
+
+  const attempt = () =>
+    stalwartFetch(`${baseUrl}/jmap/`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: authHeader,
+      },
+      body: JSON.stringify({ using, methodCalls }),
+      timeoutMs: 7000,
+    });
+
+  let res = await attempt();
+  if (isReadOnlyBatch && [502, 503, 504].includes(res.status)) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    res = await attempt();
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');

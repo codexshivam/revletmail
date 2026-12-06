@@ -110,11 +110,11 @@ export async function initMailFirebaseTelemetry(): Promise<{
     return { app: null, analytics: null, performance: null, crashlytics: null };
   }
 
-  const crashlytics = getOrInitMailCrashlytics(app);
   const consented = hasTelemetryConsent();
   if (mailAnalytics) setAnalyticsCollectionEnabled(mailAnalytics, consented);
   if (mailPerformance) mailPerformance.dataCollectionEnabled = consented;
-  if (!consented) return { app, crashlytics, analytics: null, performance: null };
+  if (!consented) return { app, crashlytics: null, analytics: null, performance: null };
+  const crashlytics = getOrInitMailCrashlytics(app);
 
   if (!mailPerformance) {
     try {
@@ -147,7 +147,7 @@ export function reportMailCrashException(
   error: unknown,
   meta: MailCrashReportMeta = {}
 ): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !hasTelemetryConsent()) return;
 
   const description = error instanceof TypeError ? 'TypeError'
     : error instanceof RangeError ? 'RangeError'

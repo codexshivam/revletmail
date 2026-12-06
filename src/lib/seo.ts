@@ -88,6 +88,14 @@ export function buildPageMetadata({
       type: 'website',
       siteName: SITE_NAME,
       locale: 'en_US',
+      images: [
+        {
+          url: `${canonicalUrl}/opengraph-image`,
+          width: 1200,
+          height: 630,
+          alt: `${SITE_NAME} — ${socialTitle}`,
+        },
+      ],
     },
     twitter: {
       card: 'summary_large_image',
@@ -95,6 +103,7 @@ export function buildPageMetadata({
       creator: '@revletme',
       title: socialTitle,
       description: socialDescription,
+      images: [`${canonicalUrl}/twitter-image`],
     },
     robots: {
       index: true,

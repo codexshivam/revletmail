@@ -1,20 +1,22 @@
 # RevletMail (mail.revlet.me)
 
-> Fast, ad-free business webmail on your custom domain — powered by Revlet (`https://revlet.me`).
+> Fast, ad-free business webmail on your custom domain — powered by Revlet Platform (`https://revlet.me`).
 
 RevletMail gives organizations, teams, and schools an ad-free inbox on their own `@yourcompany.com` domain. Start free on the Standard Plan (`$0/mo`) with up to 1,000 mailboxes per organization, 25 aliases per user, unlimited free incoming mail, and 1,000 outbound emails per month.
 
 ## Key Capabilities
 - **Custom Domain Business Inbox**: Read, compose, and organize email on your own company domain.
-- **Shared Team Mailboxes & Aliases**: Collaborate on `hello@`, `support@`, and `billing@` with role-based permissions, synced sent folders, and 25 aliases per user — no shared passwords.
-- **Productivity Built In**: Fast search, conversation threading, scheduled send, undo send delay, snooze, and custom filter rules.
+- **Shared Team Mailboxes & Aliases**: Collaborate on `hello@`, `support@`, and `billing@` with role-based permissions (`FULL_ACCESS`, `SEND_AS`, `READ_ONLY`), synced sent folders, and 25 aliases per user — no shared passwords.
+- **Productivity & External Clients**: Full-text search, conversation threading, scheduled send, undo send delay, snooze, custom filter rules, IMAP/POP3 with device app passwords, and automatic 14-day Spam & Trash retention.
 - **Passkey & 2-Step Verification**: Sign in safely with passkeys, hardware keys, or authenticator apps.
 
 ## Ecosystem & Official Links
 - **Marketing & Pricing**: https://revlet.me/mail/ & https://revlet.me/pricing/
+- **Setup Guide**: https://revlet.me/mail/setup/
 - **Webmail Sign In**: https://mail.revlet.me/login
 - **Admin Console**: https://app.revlet.me/login
-- **Help & Support**: https://app.revlet.me/support (`hello@revlet.me`)
+- **Security & Legal**: https://revlet.me/security/whitepaper/ · https://revlet.me/privacy/ · https://revlet.me/terms/
+- **Help & Support**: https://revlet.me/contact/ (`hello@revlet.me`)
 - **Official Social Channels**:
   - Instagram: https://www.instagram.com/revlet.me
   - Facebook: https://www.facebook.com/revletplatform

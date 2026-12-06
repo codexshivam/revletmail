@@ -5,25 +5,60 @@ import type { CalendarInviteData, EmailSecurityDetails } from '@/types/schema';
  * from JMAP / MIME email headers.
  */
 export function parseSecurityDetails(
-  headers?: Array<{ name: string; value: string }> | Record<string, string | string[]>
+  headers?: Array<{ name: string; value: string }> | Record<string, string | string[]> | string
 ): EmailSecurityDetails {
   const unknown: EmailSecurityDetails = {
     spf: 'NONE', dkim: 'NONE', dmarc: 'NONE', tlsVersion: 'Not reported', cipher: 'Not reported',
   };
-  const trustedService = (process.env.STALWART_AUTH_RESULTS_ID || '').trim().toLowerCase();
-  if (process.env.STALWART_TRUST_AUTH_RESULTS !== 'true' || !Array.isArray(headers) || !trustedService) return unknown;
+  const trustedServices = new Set(
+    (process.env.STALWART_AUTH_RESULTS_ID || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (process.env.STALWART_TRUST_AUTH_RESULTS !== 'true' || trustedServices.size === 0) return unknown;
 
-  // Only the first trace block can be attributed to our ingress server. Require
-  // ingress to strip inbound Authentication-Results using its own service ID.
-  const receivedIndex = headers.findIndex((h) => h.name.toLowerCase() === 'received');
-  if (receivedIndex < 0) return unknown;
-  const nextHop = headers.findIndex((h, index) => index > receivedIndex && h.name.toLowerCase() === 'received');
-  const trace = headers.slice(0, nextHop < 0 ? headers.length : nextHop);
-  const candidates = trace.filter((h) => h.name.toLowerCase() === 'authentication-results');
-  const received = String(headers[receivedIndex].value || '');
-  const receivedBy = received.match(/\bby\s+([a-z0-9.-]+)(?=\s|;|$)/i)?.[1]?.toLowerCase();
-  if (receivedBy !== trustedService || candidates.length !== 1) return unknown;
-  const result = String(candidates[0].value || '');
+  let result = '';
+  let received = '';
+  if (typeof headers === 'string') {
+    result = headers;
+  } else if (Array.isArray(headers)) {
+    // Only the first trace block can be attributed to our ingress server. Require
+    // ingress to strip inbound Authentication-Results using its own service ID.
+    const receivedIndex = headers.findIndex((h) => h.name.toLowerCase() === 'received');
+    const nextHop = receivedIndex >= 0
+      ? headers.findIndex((h, index) => index > receivedIndex && h.name.toLowerCase() === 'received')
+      : -1;
+    const trace = headers.slice(0, nextHop < 0 ? headers.length : nextHop);
+    const candidates = trace.filter((h) => h.name.toLowerCase() === 'authentication-results');
+    received = receivedIndex >= 0 ? String(headers[receivedIndex].value || '') : '';
+    const matched = candidates.find((candidate) => {
+      let stripped = String(candidate.value || '');
+      for (;;) {
+        const next = stripped.replace(/\((?:\\.|[^()\\])*\)/g, ' ');
+        if (next === stripped) break;
+        stripped = next;
+      }
+      const authserv = stripped.split(';')[0].trim().match(/^([a-z0-9.-]+)(?:\s+\d+)?$/i)?.[1]?.toLowerCase();
+      return Boolean(authserv && trustedServices.has(authserv));
+    });
+    if (!matched) {
+      const receivedBy = received.match(/\bby\s+([a-z0-9.-]+)(?=\s|;|$)/i)?.[1]?.toLowerCase();
+      if (!receivedBy || !trustedServices.has(receivedBy) || candidates.length !== 1) {
+        return {
+          ...unknown,
+          tlsVersion: received.match(/\bTLSv?\s?(1\.[0-3])\b/i)?.[1]?.replace(/^/, 'TLSv') || unknown.tlsVersion,
+          cipher: received.match(/\b(?:TLS_[A-Z0-9_]+|[A-Z0-9]+-[A-Z0-9-]+-SHA[0-9]+)\b/)?.[0] || unknown.cipher,
+        };
+      }
+      result = String(candidates[0].value || '');
+    } else {
+      result = String(matched.value || '');
+    }
+  } else {
+    return unknown;
+  }
+
   // Ignore comments, including semicolons inside comments, before parsing the optional version.
   let normalized = result;
   for (;;) {
@@ -32,7 +67,7 @@ export function parseSecurityDetails(
     normalized = next;
   }
   const authserv = normalized.split(';')[0].trim().match(/^([a-z0-9.-]+)(?:\s+\d+)?$/i)?.[1];
-  if (authserv?.toLowerCase() !== trustedService) return unknown;
+  if (!authserv || !trustedServices.has(authserv.toLowerCase())) return unknown;
 
   const method = (name: 'spf' | 'dkim' | 'dmarc') => normalized.split(';').slice(1)
     .map((part) => part.trim().match(/^([a-z]+)\s*=\s*([a-z]+)\b/i))

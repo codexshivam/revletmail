@@ -387,7 +387,11 @@ export async function PUT(req: NextRequest) {
       const { email, name, htmlSignature } = body.identityOverride;
       if (typeof email === 'string' && email.trim()) {
         const normEmail = email.trim().toLowerCase();
-        if (![session.email].some(e => e.toLowerCase() === normEmail))
+        const allowedIdentities = [
+          session.email,
+          ...(Array.isArray(session.aliases) ? session.aliases : []),
+        ].map((e) => e.trim().toLowerCase());
+        if (!allowedIdentities.includes(normEmail))
           return NextResponse.json({ ok: false, error: 'Unknown sending identity.' }, { status: 403 });
         state.identityOverrides[normEmail] = {
           name: typeof name === 'string' ? name.trim() : '',
@@ -444,29 +448,39 @@ export async function PUT(req: NextRequest) {
       state.rules = body.rules;
     } else if (Array.isArray(body.sieveRules)) {
       const existing = new Map(state.rules.map(rule => [rule.id, rule]));
-      state.rules = body.sieveRules.map((rule: ReturnType<typeof visualRule>) => {
-        const previous = existing.get(rule.id);
-        const baseline = previous ? visualRule(previous) : undefined;
-        const condition: PersistedUserState['rules'][number]['conditions'][number] = {
-          field: rule.conditionField,
-          operator: rule.conditionOperator === 'is' ? 'equals' : rule.conditionOperator,
-          value: rule.conditionValue.trim(),
-        };
-        const action: PersistedUserState['rules'][number]['actions'][number] =
-          rule.action === 'apply_folder'
-            ? { type: 'move_to', targetMailboxRole: rule.actionTarget === 'spam' ? 'junk' : rule.actionTarget || 'archive' }
-            : { type: rule.action };
-        const sameCondition = baseline && baseline.conditionField === rule.conditionField &&
-          baseline.conditionOperator === rule.conditionOperator && baseline.conditionValue === rule.conditionValue;
-        const sameAction = baseline && baseline.action === rule.action &&
-          (rule.action !== 'apply_folder' || baseline.actionTarget === rule.actionTarget);
-        return {
-          id: rule.id, name: rule.name.trim(), enabled: rule.is_active !== false,
-          matchType: previous?.matchType ?? 'all',
-          conditions: sameCondition && previous ? previous.conditions : [condition, ...(previous?.conditions.slice(1) ?? [])],
-          actions: sameAction && previous ? previous.actions : [action, ...(previous?.actions.slice(1) ?? [])],
-        };
-      });
+      state.rules = body.sieveRules
+        .filter((rule: unknown): rule is ReturnType<typeof visualRule> => Boolean(rule && typeof rule === 'object'))
+        .map((rule: ReturnType<typeof visualRule>, idx: number) => {
+          const ruleId = typeof rule.id === 'string' && rule.id.trim() ? rule.id.trim() : `rule-${Date.now()}-${idx}`;
+          const ruleName = typeof rule.name === 'string' ? rule.name.trim() : '';
+          const condField = ['from', 'to', 'subject', 'body'].includes(rule.conditionField) ? rule.conditionField : 'from';
+          const condOp = ['is', 'contains', 'starts_with'].includes(rule.conditionOperator) ? rule.conditionOperator : 'contains';
+          const condVal = typeof rule.conditionValue === 'string' ? rule.conditionValue.trim() : '';
+          const ruleAction = ['mark_read', 'star', 'apply_folder'].includes(rule.action) ? rule.action : 'apply_folder';
+          const ruleTarget = typeof rule.actionTarget === 'string' && rule.actionTarget.trim() ? rule.actionTarget.trim().toLowerCase() : 'archive';
+
+          const previous = existing.get(ruleId);
+          const baseline = previous ? visualRule(previous) : undefined;
+          const condition: PersistedUserState['rules'][number]['conditions'][number] = {
+            field: condField,
+            operator: condOp === 'is' ? 'equals' : condOp,
+            value: condVal,
+          };
+          const action: PersistedUserState['rules'][number]['actions'][number] =
+            ruleAction === 'apply_folder'
+              ? { type: 'move_to', targetMailboxRole: ruleTarget === 'spam' ? 'junk' : ruleTarget }
+              : { type: ruleAction };
+          const sameCondition = baseline && baseline.conditionField === condField &&
+            baseline.conditionOperator === condOp && baseline.conditionValue === condVal;
+          const sameAction = baseline && baseline.action === ruleAction &&
+            (ruleAction !== 'apply_folder' || baseline.actionTarget === ruleTarget);
+          return {
+            id: ruleId, name: ruleName, enabled: rule.is_active !== false,
+            matchType: previous?.matchType ?? 'all',
+            conditions: sameCondition && previous ? previous.conditions : [condition, ...(previous?.conditions.slice(1) ?? [])],
+            actions: sameAction && previous ? previous.actions : [action, ...(previous?.actions.slice(1) ?? [])],
+          };
+        });
     }
 
     // Whenever rules, sieveRules, or blockedSenders actually change, compile & activate Sieve on Stalwart

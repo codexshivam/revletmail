@@ -7,12 +7,12 @@ export function RuntimeScriptGuard() {
     if (process.env.NODE_ENV === 'production') {
       try {
         // eslint-disable-next-line no-console
-        console.warn(
+        console.error(
           '%cSTOP! RevletMail Security Notice',
           'color:#dc2626;font-size:20px;font-weight:700;',
         );
         // eslint-disable-next-line no-console
-        console.warn(
+        console.error(
           'Running or pasting scripts in the browser console is dangerous and can compromise your mailbox.',
         );
       } catch {

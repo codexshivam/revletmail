@@ -38,7 +38,7 @@ Instead of forcing teams to configure legacy IMAP/SMTP desktop clients or share 
 | **Outbound DLP & Transport Enforcement** | Automatic inspection for SSNs, credit cards, API keys, blocked extensions, external moderation, legal disclaimers, and URL sandboxing | Live policy engine (`governance-engine.ts`) synced with `app.revlet.me` Quarantine Console and persistent SIEM Audit Logs |
 | **2-Step Verification & Step-Up MFA** | Authenticator App (TOTP), Passkey / Security Key (WebAuthn), Recovery Email OTP, Backup Codes, and Step-Up verification | HMAC-SHA256 session cookies (`session.ts`) + Control Plane MFA proxy (`/api/auth/mfa` → `/api/mail/v1/mfa`) |
 | **Vacation Responder & Auto-Reply** | Configurable Out-of-Office responder with date scheduling, internal/domain-only scoping, and loop-safe deduplication | Dual persistence in Control Plane Firestore (`/api/mail/v1/user-settings`) + Stalwart JMAP `VacationResponse/set` |
-| **Retention & Legal Hold Compliance** | Nightly 21-day ephemeral cleanup for `EPHEMERAL_21D` tenants while preserving starred threads and Legal Hold custodians | Cron worker (`/api/cron/ephemeral-purge`) cross-checking active holds via `/api/mail/v1/governance?allHolds=1` |
+| **Retention & Legal Hold Compliance** | Automatic 14-day deletion of Spam & Trash messages (with R2 blob reclamation) plus optional 21-day `EPHEMERAL_21D` purge, preserving Legal Hold custodians | Control plane daily cron (`/api/cron/ephemeral-purge` & `/api/mail/v1/purge-expired`) checking `mailLegalHolds` |
 
 ---
 
@@ -188,13 +188,13 @@ npm install
 ```bash
 cp .env.example .env.local
 ```
-Review [`.env.example`](.env.example) and populate `.env.local` with your credentials for `STALWART_BASE_URL`, `STALWART_ADMIN_USER`, `STALWART_ADMIN_TOKEN`, `REVLET_CONTROL_PLANE_URL`, `REVLET_MAIL_INTERNAL_SECRET`, `TOKEN_ENCRYPTION_SECRET`, `CRON_SECRET`, and Amazon SES v2. Ensure `REVLET_MAIL_INTERNAL_SECRET` and `TOKEN_ENCRYPTION_SECRET` match your `app.revlet.me` configuration. **Never commit `.env.local` or any private keys.**
+Review [`.env.example`](.env.example) and populate `.env.local` with your credentials for `STALWART_BASE_URL`, `STALWART_ADMIN_USER`, `STALWART_ADMIN_TOKEN`, `REVLET_CONTROL_PLANE_URL`, `REVLET_MAIL_INTERNAL_SECRET`, `TOKEN_ENCRYPTION_SECRET`, `CRON_SECRET`, `RSPAMD_HOOK_SECRET`, Upstash Redis, and Cloudflare Turnstile. Ensure `REVLET_MAIL_INTERNAL_SECRET` and `TOKEN_ENCRYPTION_SECRET` match your `app.revlet.me` configuration. **Never commit `.env.local` or any private keys.**
 
 ### 3. Launch Development Server
 ```bash
 npm run dev
 ```
-Open [http://localhost:9003](http://http://localhost:9003) in your browser.
+Open [http://localhost:9003](http://localhost:9003) in your browser.
 
 ### 4. Verify & Build for Production
 ```bash
@@ -212,14 +212,18 @@ npm run build
 | `STALWART_BASE_URL` | Stalwart JMAP/SMTP server base URL | ✅ |
 | `STALWART_ADMIN_USER` | Stalwart admin username | ✅ |
 | `STALWART_ADMIN_TOKEN` | Stalwart admin API token | ✅ |
-| `REVLET_CONTROL_PLANE_URL` | Revlet Control Plane base URL | ✅ |
-| `REVLET_MAIL_INTERNAL_SECRET` | Shared secret with Control Plane | ✅ |
-| `TOKEN_ENCRYPTION_SECRET` | AES-256-GCM key for token encryption | ✅ |
-| `CRON_SECRET` | Secret for cron job authentication | ✅ |
-| `AWS_REGION` | AWS region for SES v2 | ✅ |
-| `AWS_ACCESS_KEY_ID` | AWS SES access key | ✅ |
-| `AWS_SECRET_ACCESS_KEY` | AWS SES secret key | ✅ |
-| `SES_FROM_EMAIL` | Verified SES sender identity | ✅ |
+| `REVLET_CONTROL_PLANE_URL` | Revlet Control Plane base URL (`https://app.revlet.me`) | ✅ |
+| `REVLET_MAIL_INTERNAL_SECRET` | Shared internal secret with Revlet Control Plane | ✅ |
+| `TOKEN_ENCRYPTION_SECRET` | AES-256-GCM key for session & step-up cookies | ✅ |
+| `CRON_SECRET` | Bearer secret for scheduled cron endpoints | ✅ |
+| `RSPAMD_HOOK_SECRET` | Shared secret for Rspamd webhook forwarding | ✅ |
+| `UPSTASH_REDIS_REST_URL` | Upstash Redis REST URL for distributed rate limiting & security state | Recommended |
+| `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis REST token | Recommended |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Cloudflare Turnstile site key for login bot protection | Recommended |
+| `TURNSTILE_SECRET` | Cloudflare Turnstile server verification secret | Recommended |
+| `WEBAUTHN_RP_ID` | WebAuthn Relying Party ID (e.g. `mail.revlet.me`) | Optional |
+| `STALWART_TRUST_AUTH_RESULTS` | Set `true` after configuring ingress to strip forged `Authentication-Results` headers | Optional |
+| `STALWART_AUTH_RESULTS_ID` | Trusted Stalwart `authserv-id` (e.g. `mx.revlet.me`) for SPF/DKIM/DMARC display | Optional |
 | `NEXT_PUBLIC_APP_URL` | Public webmail URL (e.g., `https://mail.revlet.me`) | ✅ |
 
 ---
@@ -229,9 +233,9 @@ npm run build
 | Resource | Purpose | Location |
 | :--- | :--- | :--- |
 | **Environment Template** | Required environment variables for local and production deployments | [.env.example](.env.example) |
-| **Stalwart Configuration** | Reference Stalwart JMAP/SMTP server configuration template | [infrastructure/stalwart.toml](infrastructure/stalwart.toml) |
-| **Cloud-Init Bootstrap** | Ubuntu 24.04 LTS Docker + Stalwart bootstrap script | [infrastructure/stalwart-cloud-init.sh](infrastructure/stalwart-cloud-init.sh) |
-| **AWS Provisioning Script** | Lightsail + Static IP + AWS SES v2 identity provisioning script | [infrastructure/aws-provision.sh](infrastructure/aws-provision.sh) |
+| **Amplify Build Spec** | AWS Amplify Hosting build & `.env.production` allowlist | [amplify.yml](amplify.yml) |
+| **Next.js Security Config** | CSP headers, HSTS, source-map & console stripping | [next.config.ts](next.config.ts) |
+| **Gitleaks Config** | Secret scanning allowlist for build/vendor paths | [.gitleaks.toml](.gitleaks.toml) |
 | **License** | Apache License, Version 2.0 legal text | [LICENSE](LICENSE) |
 
 ---
@@ -242,59 +246,31 @@ npm run build
 ```bash
 npm run dev              # Start dev server with Turbopack (port 9003)
 npm run build            # Production build
-npm run start            # Start production server
+npm run start            # Start production server (port 9003)
 npm run typecheck        # TypeScript strict type checking
-npm run lint             # ESLint + Prettier checks
-npm run test             # Unit tests (Vitest)
-npm run test:e2e         # End-to-end tests (Playwright)
-npm run test:watch       # Watch mode for unit tests
+npm run lint             # ESLint (Next.js) checks
 ```
 
 ### Code Quality Standards
-- **TypeScript**: Strict mode enabled, no `any` without justification
-- **ESLint**: Airbnb + TypeScript rules + React hooks exhaustive-deps
-- **Prettier**: Single quotes, trailing commas, 100 char line width
-- **Git Hooks**: Husky pre-commit runs `typecheck` + `lint`
-
----
-
-## Testing
-
-```bash
-# Unit & integration tests
-npm run test
-
-# Watch mode
-npm run test:watch
-
-# E2E tests (requires running dev server)
-npm run test:e2e
-
-# Coverage report
-npm run test:coverage
-```
+- **TypeScript**: Strict mode enabled (`npm run typecheck`)
+- **ESLint**: Next.js + React hooks rules (`npm run lint`)
+- **Security**: No hardcoded fallback secrets, no `productionBrowserSourceMaps`, strict CSP, and sanitized user-facing error toasts
 
 ---
 
 ## Deployment
 
 ### AWS Amplify (Recommended)
-```bash
-# Connect repo to AWS Amplify Hosting (see amplify.yml), configure env vars in the console, deploy
-# Pushing to the production branch triggers a build
-```
-
-### Docker
-```dockerfile
-# Multi-stage build for production
-# See Dockerfile for details
-```
+1. Connect the repository to AWS Amplify Hosting (configured via [amplify.yml](amplify.yml), Node `24.x`).
+2. Set all required environment variables in the Amplify Console (`REVLET_*`, `STALWART_*`, `TOKEN_ENCRYPTION_SECRET`, `UPSTASH_*`, `TURNSTILE_*`, `CRON_SECRET`, `RSPAMD_HOOK_SECRET`, `NEXT_PUBLIC_*`).
+3. Push to `main` to trigger a production build and deployment.
 
 ### Manual Server
 ```bash
+npm ci
 npm run build
 npm run start
-# Run behind reverse proxy (nginx/Caddy) with TLS
+# Run behind a TLS reverse proxy (nginx/Caddy/CloudFront)
 ```
 
 ---
@@ -303,15 +279,21 @@ npm run start
 
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
+| `/api/auth/login` | POST | Mailbox sign-in with Turnstile, Upstash rate limiting, & MFA evaluation |
+| `/api/auth/logout` | POST | Session revocation & HttpOnly cookie clearing |
+| `/api/auth/me` | GET | Active mailbox session & live directory metadata |
+| `/api/auth/mfa` | GET/POST/DELETE | TOTP, WebAuthn Passkeys, recovery email, & backup codes |
+| `/api/auth/password` | POST | Mailbox password change with MFA step-up & session rotation |
+| `/api/auth/app-passwords` | GET/POST/DELETE | Device app-password management for IMAP/POP3/SMTP |
+| `/api/mail/emails` | GET/PATCH/POST | JMAP email query, folder/star/read mutations, & outbound submission |
 | `/api/mail/events` | GET | SSE stream for real-time mailbox updates |
-| `/api/mail/emails` | GET/POST | JMAP email operations (query, get, set, submit) |
-| `/api/mail/v1/auth` | POST | Mailbox authentication |
-| `/api/mail/v1/directory` | GET | Live directory sync (aliases, groups, shared) |
-| `/api/mail/v1/governance` | POST | DLP policy evaluation |
-| `/api/mail/v1/quota` | POST | SES quota verification |
-| `/api/auth/mfa` | POST | Step-Up MFA verification |
-| `/api/auth/mfa` | GET | MFA status & enrollment |
-| `/api/cron/ephemeral-purge` | POST | Nightly retention cleanup |
+| `/api/mail/scheduled` | GET/POST/PATCH/DELETE | Scheduled Send queue management |
+| `/api/mail/settings` | GET/PUT | User preferences, signatures, templates (snippets), & Sieve rules |
+| `/api/mail/raw` | GET | Download raw RFC 5322 `.eml` message |
+| `/api/mail/attachments` | GET/POST | Upload & download message attachments |
+| `/api/cron/dispatch-scheduled` | GET/POST | Minute-level cron target for Scheduled Send & due Snoozes |
+| `/api/cron/ephemeral-purge` | GET/POST | Retention cron proxy to Control Plane |
+| `/api/mail/v1/rspamd-webhook` | POST | Rspamd quarantine/reject webhook proxy to Control Plane |
 
 ---
 
@@ -319,34 +301,27 @@ npm run start
 
 ```
 revletmail/
-├── .github/workflows/       # CI/CD pipelines
-├── infrastructure/          # Provisioning scripts & configs
-│   ├── stalwart.toml        # Stalwart reference config
-│   ├── stalwart-cloud-init.sh
-│   └── aws-provision.sh
-├── public/                  # Static assets
+├── .github/workflows/       # Security analysis & CI workflows
+├── public/                  # Static icons, PWA manifest, service worker, brand mark
 ├── src/
-│   ├── app/                 # Next.js App Router pages
-│   │   ├── api/             # API routes
-│   │   ├── mail/            # Webmail pages
+│   ├── app/                 # Next.js App Router pages & API routes
+│   │   ├── api/             # Auth, JMAP mail, cron, & webhook routes
+│   │   ├── mail/            # Webmail workspace pages
 │   │   └── login/           # Authentication pages
 │   ├── components/
-│   │   ├── ui/              # shadcn/ui + custom components
-│   │   ├── webmail/         # Webmail-specific components
-│   │   ├── layout/          # Layout components
-│   │   └── security/        # MFA, Turnstile components
-│   ├── context/             # React Context providers
+│   │   ├── ui/              # shadcn/ui + custom primitives
+│   │   ├── webmail/         # Webmail UI, compose, settings, rules, & readers
+│   │   ├── layout/          # Auth frame & shells
+│   │   └── security/        # Runtime script guard & security components
+│   ├── context/             # React Context providers (`revlet-mail-context.tsx`)
 │   ├── hooks/               # Custom React hooks
-│   ├── lib/                 # Core utilities & clients
-│   │   ├── governance-engine.ts
-│   │   ├── mail-parsers.ts
-│   │   ├── session.ts
-│   │   └── utils.ts
-│   ├── hooks/               # Custom React hooks
-│   └── middleware.ts        # Auth & security middleware
-├── tests/                   # Vitest + Playwright tests
+│   ├── lib/                 # JMAP client, session crypto, cache DB, parsers, sanitizers
+│   └── middleware.ts        # Auth, CSRF origin check, & security middleware
 ├── .env.example             # Environment template
-├── tailwind.config.ts       # Tailwind + HSL design tokens
+├── .gitleaks.toml           # Secret scan config
+├── amplify.yml              # AWS Amplify build spec
+├── next.config.ts           # Next.js & CSP security config
+├── tailwind.config.ts       # Tailwind + design tokens
 ├── tsconfig.json            # TypeScript strict config
 └── package.json
 ```

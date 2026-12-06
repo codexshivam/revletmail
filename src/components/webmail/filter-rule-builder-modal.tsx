@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { sanitizeUserError } from '@/lib/sanitize-error';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { VisualSieveRule, JmapFolderRole } from '@/types/schema';
 import { Sliders, Plus, Trash2, ArrowRight, X, Filter, ChevronLeft, Edit3, Play } from 'lucide-react';
@@ -42,6 +43,9 @@ export function SieveRuleBuilderModal({
   const rulesKey = currentUser ? `revletmail_sieve_rules:${currentUser.orgId}:${currentUser.userId}` : '';
   const { toast } = useToast();
   const [rules, setRules] = useState<VisualSieveRule[]>([]);
+  const [isLoadingRules, setIsLoadingRules] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSavingRule, setIsSavingRule] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
 
@@ -54,7 +58,8 @@ export function SieveRuleBuilderModal({
   const [actionTarget, setActionTarget] = useState<string>('archive');
   const [applyToExisting, setApplyToExisting] = useState(true);
 
-  const loadRulesFromStorage = () => {
+  const loadRulesFromStorage = React.useCallback(() => {
+    if (!rulesKey) return;
     try {
       const stored = localStorage.getItem(rulesKey);
       if (stored) {
@@ -66,28 +71,43 @@ export function SieveRuleBuilderModal({
     } catch {
       // ignore
     }
-  };
+  }, [rulesKey]);
 
   // Load real rules from server & localStorage on mount and when opened
   useEffect(() => {
     let active = true;
-    if (isOpen && rulesKey) {
-      setRules([]);
+    if (!isOpen) {
+      resetForm();
+      setLoadError(null);
+      return;
+    }
+    if (rulesKey) {
       loadRulesFromStorage();
+      setIsLoadingRules(true);
+      setLoadError(null);
       fetch('/api/mail/settings', { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
+        .then(async (r) => {
+          const data = await r.json().catch(() => null);
+          if (!r.ok || !data?.ok) throw new Error(data?.error || 'Could not load filter rules.');
+          return data;
+        })
         .then((data) => {
-          if (active && data?.ok && Array.isArray(data.sieveRules) && (data.persisted !== false || data.sieveRules.length > 0)) {
+          if (active && Array.isArray(data.sieveRules) && (data.persisted !== false || data.sieveRules.length > 0)) {
             setRules(data.sieveRules);
             try {
               localStorage.setItem(rulesKey, JSON.stringify(data.sieveRules));
             } catch {}
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (active) setLoadError(err instanceof Error ? err.message : 'Could not load filter rules.');
+        })
+        .finally(() => {
+          if (active) setIsLoadingRules(false);
+        });
     }
     return () => { active = false; };
-  }, [isOpen, rulesKey]);
+  }, [isOpen, rulesKey, loadRulesFromStorage]);
 
   // When opened with initialCriteria (e.g. from search filter "Create filter" button)
   useEffect(() => {
@@ -104,6 +124,7 @@ export function SieveRuleBuilderModal({
   const saveRules = async (newRules: VisualSieveRule[], applyRuleId?: string) => {
     if (savingRef.current || !rulesKey) return false;
     savingRef.current = true;
+    setIsSavingRule(true);
     try {
       const res = await fetch('/api/mail/settings', {
         method: 'PUT',
@@ -118,10 +139,11 @@ export function SieveRuleBuilderModal({
       if (applyRuleId) window.dispatchEvent(new CustomEvent('revlet_sieve_run_now', { detail: applyRuleId }));
       return true;
     } catch (error) {
-      toast({ title: 'Could not save filter', description: error instanceof Error ? error.message : 'Try again.', variant: 'destructive' });
+      toast({ title: 'Could not save filter', description: sanitizeUserError(error, 'Try again.'), variant: 'destructive' });
       return false;
     } finally {
       savingRef.current = false;
+      setIsSavingRule(false);
     }
   };
 
@@ -255,7 +277,7 @@ export function SieveRuleBuilderModal({
         <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 space-y-6 bg-white">
           {/* Rules List Header */}
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            <h4 className="text-xs font-semibold text-zinc-600">
               Configured Rules ({rules.length})
             </h4>
             <div className="flex items-center gap-2">
@@ -298,7 +320,7 @@ export function SieveRuleBuilderModal({
               className="p-5 border border-zinc-200/90 bg-zinc-50/50 rounded-xl space-y-4 animate-in fade-in"
             >
               <div className="flex items-center justify-between border-b border-zinc-200/80 pb-2.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600">
+                <span className="text-xs font-semibold text-zinc-700">
                   {editingRuleId ? 'Edit Email Filter' : 'New Email Filter'}
                 </span>
                 <Button
@@ -399,6 +421,7 @@ export function SieveRuleBuilderModal({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="archive">Archive</SelectItem>
+                        <SelectItem value="inbox">Inbox</SelectItem>
                         <SelectItem value="trash">Trash</SelectItem>
                         <SelectItem value="spam">Spam / Junk</SelectItem>
                       </SelectContent>
@@ -420,16 +443,25 @@ export function SieveRuleBuilderModal({
                 <Button
                   size="sm"
                   type="submit"
+                  disabled={isSavingRule}
                   className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium"
                 >
-                  {editingRuleId ? 'Update filter' : 'Save filter'}
+                  {isSavingRule ? 'Saving…' : editingRuleId ? 'Update filter' : 'Save filter'}
                 </Button>
               </div>
             </form>
           )}
 
+          {loadError && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+              {loadError}
+            </div>
+          )}
+
           {/* Existing Rules List */}
-          {rules.length === 0 ? (
+          {isLoadingRules && rules.length === 0 ? (
+            <div className="p-6 text-center text-xs text-zinc-500">Loading filter rules…</div>
+          ) : rules.length === 0 ? (
             <div className="p-8 border border-dashed border-slate-200 rounded-xl text-center space-y-2 bg-slate-50/50">
               <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400">
                 <Filter className="w-5 h-5" />
@@ -463,11 +495,13 @@ export function SieveRuleBuilderModal({
                   <div className="flex items-center space-x-2">
                     <Switch
                       checked={rule.is_active}
+                      disabled={isSavingRule}
                       onCheckedChange={(checked) => handleToggleRule(rule.id, checked)}
                     />
                     <Button
                       size="sm"
                       variant="ghost"
+                      disabled={isSavingRule}
                       onClick={() => handleEditRule(rule)}
                       className="h-8 w-8 p-0 text-zinc-400 hover:text-zinc-950 hover:bg-zinc-100"
                       title="Edit rule"
@@ -477,6 +511,7 @@ export function SieveRuleBuilderModal({
                     <Button
                       size="sm"
                       variant="ghost"
+                      disabled={isSavingRule}
                       onClick={() => handleDeleteRule(rule.id)}
                       className="h-8 w-8 p-0 text-zinc-400 hover:text-red-600 hover:bg-red-50"
                       title="Delete rule"
@@ -491,8 +526,7 @@ export function SieveRuleBuilderModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-zinc-200/80 bg-white flex items-center justify-between text-xs shrink-0">
-          <span className="text-zinc-500">Rules sync automatically with Stalwart Sieve</span>
+        <div className="px-5 sm:px-6 py-3.5 border-t border-zinc-200/80 bg-white flex items-center justify-end text-xs shrink-0">
           <Button
             type="button"
             variant="outline"

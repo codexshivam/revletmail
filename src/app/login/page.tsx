@@ -549,9 +549,6 @@ export default function MailLoginPage() {
             <h1 className="text-xl sm:text-2xl font-headline font-semibold text-slate-900 tracking-tight">
               Sign in to RevletMail
             </h1>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Revlet Mail &mdash; fast, secure business webmail on your organization&rsquo;s custom domain.
-            </p>
           </div>
 
           {errorMessage && (

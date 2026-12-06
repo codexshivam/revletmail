@@ -15,9 +15,24 @@ const loginPageLd = {
       url: `${SITE_URL}${page.path}`,
       name: page.ogTitle,
       description: page.description,
+      inLanguage: 'en-US',
       isPartOf: { '@id': `${SITE_URL}/#website` },
       about: { '@id': `${SITE_URL}/#application` },
       mainEntity: { '@id': `${SITE_URL}/#application` },
+      primaryImageOfPage: {
+        '@type': 'ImageObject',
+        url: `${SITE_URL}${page.path}/opengraph-image`,
+        width: 1200,
+        height: 630,
+      },
+      potentialAction: {
+        '@type': 'UseAction',
+        target: `${SITE_URL}${page.path}`,
+      },
+      speakable: {
+        '@type': 'SpeakableSpecification',
+        cssSelector: ['h1'],
+      },
       breadcrumb: { '@id': `${SITE_URL}${page.path}#breadcrumb` },
     },
     {

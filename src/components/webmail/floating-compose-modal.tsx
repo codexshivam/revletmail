@@ -1115,7 +1115,9 @@ export function FloatingComposeModal() {
       if (!res.ok || !data.ok) {
         toast({
           title: 'Could not schedule send',
-          description: res.status === 400 ? 'Check the recipients and send time.' : 'Try again.',
+          description: typeof data.error === 'string' && data.error
+            ? data.error
+            : res.status === 400 ? 'Check the recipients and send time.' : 'Try again.',
           variant: 'destructive',
         });
         return;
@@ -1264,7 +1266,11 @@ export function FloatingComposeModal() {
           const restored = restoreStashedCompose(stableSubmissionId);
           toast({
             title: 'Message could not be sent',
-            description: restored ? 'Your message is open. Send again to check or retry delivery.' : 'Your current draft is still open.',
+            description: result.smtpMessage
+              ? `${result.smtpMessage}${restored ? ' Your message is open to edit or retry.' : ''}`
+              : restored
+              ? 'Your message is open. Send again to check or retry delivery.'
+              : 'Your current draft is still open.',
             action: restored ? undefined : <Button onClick={() => void dispatchMessage()}>Retry earlier send</Button>,
             variant: 'destructive',
           });
@@ -2329,20 +2335,6 @@ export function FloatingComposeModal() {
             >
               <RemoveFormatting className="w-4 h-4" />
             </Button>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => triggerSaveDraft(true)}
-              disabled={draftStatus === 'saving'}
-              className="ml-auto h-7 gap-1 px-2 text-xs text-zinc-500 hover:text-zinc-950"
-              aria-label="Save draft"
-              title="Save draft"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Save</span>
-            </Button>
           </div>
 
           {/* Bottom Action Footer: From pill on left, Discard + Split Send pill on right */}
@@ -2444,75 +2436,23 @@ export function FloatingComposeModal() {
                   </span>
                 </Button>
 
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      disabled={deliveryDisabled}
-                      aria-label="Schedule send"
-                      className="h-9 min-w-8 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
-                      title="More sending options"
-                    >
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56 text-xs">
-                    <div className="px-2 py-1 text-xs font-medium text-zinc-600">
-                      Send later
-                    </div>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const tomorrow8 = new Date();
-                        tomorrow8.setDate(tomorrow8.getDate() + 1);
-                        tomorrow8.setHours(8, 0, 0, 0);
-                        handleScheduleSend('Tomorrow morning', tomorrow8);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      <Clock className="w-3.5 h-3.5 mr-2 text-zinc-500" />
-                      <span>Tomorrow morning &middot; 8:00 AM</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const tomorrow13 = new Date();
-                        tomorrow13.setDate(tomorrow13.getDate() + 1);
-                        tomorrow13.setHours(13, 0, 0, 0);
-                        handleScheduleSend('Tomorrow afternoon', tomorrow13);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      <Clock className="w-3.5 h-3.5 mr-2 text-zinc-500" />
-                      <span>Tomorrow afternoon &middot; 1:00 PM</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const nextMon = new Date();
-                        nextMon.setDate(nextMon.getDate() + ((1 + 7 - nextMon.getDay()) % 7 || 7));
-                        nextMon.setHours(8, 0, 0, 0);
-                        handleScheduleSend('Monday morning', nextMon);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      <Calendar className="w-3.5 h-3.5 mr-2 text-zinc-500" />
-                      <span>Monday morning &middot; 8:00 AM</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => {
-                        const tomorrow = new Date();
-                        tomorrow.setDate(tomorrow.getDate() + 1);
-                        tomorrow.setHours(9, 0, 0, 0);
-                        setSendTime(new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
-                        setScheduleError('');
-                        setShowScheduleModal(true);
-                      }}
-                      className="cursor-pointer font-medium text-zinc-900"
-                    >
-                      <Calendar className="w-3.5 h-3.5 mr-2 text-zinc-900" />
-                      <span>Choose date and time</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <button
+                  type="button"
+                  disabled={deliveryDisabled}
+                  aria-label="Schedule send"
+                  onClick={() => {
+                    const tomorrow = new Date();
+                    tomorrow.setDate(tomorrow.getDate() + 1);
+                    tomorrow.setHours(9, 0, 0, 0);
+                    setSendTime(new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60_000).toISOString().slice(0, 16));
+                    setScheduleError('');
+                    setShowScheduleModal(true);
+                  }}
+                  className="h-9 min-w-8 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
+                  title="Schedule send"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
           </div>

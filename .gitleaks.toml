@@ -1,0 +1,9 @@
+title = "RevletMail Gitleaks Config"
+
+[allowlist]
+description = "Exclude build/vendor directories and allowlist public client-side Firebase config"
+paths = [
+    '''(^|/)node_modules/''',
+    '''(^|/)\.next/''',
+    '''src/lib/firebase-telemetry\.tsx''',
+]

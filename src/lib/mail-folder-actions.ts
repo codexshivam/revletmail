@@ -112,7 +112,7 @@ export async function moveMailMessages(opts: {
       if (folder === 'spam') {
         patch['keywords/$junk'] = true;
         patch['keywords/$notjunk'] = null;
-      } else if (message.keywords?.$junk === true || mailboxIds.some((id) => roles.get(id) === 'spam')) {
+      } else if (folder !== 'trash' && (message.keywords?.$junk === true || mailboxIds.some((id) => roles.get(id) === 'spam'))) {
         patch['keywords/$junk'] = null;
         patch['keywords/$notjunk'] = true;
       }

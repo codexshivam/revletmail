@@ -347,6 +347,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     snoozed: { total: 0, unread: 0 },
   });
   const [mailSyncError, setMailSyncError] = useState<string | null>(null);
+  const lastLoadFailedRef = React.useRef(false);
   const [loadingThreadId, setLoadingThreadId] = useState<string | null>(null);
   const [isEmailsLoading, setIsEmailsLoading] = useState(true);
   const [emailTotal, setEmailTotal] = useState(0);
@@ -473,8 +474,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     ) {
       return;
     }
+    const blocked = new Set((userSettingsRef.current.blockedSenders || []).map((s) => s.toLowerCase()));
     const newUnread = candidates.filter(
-      (m) => m.folder === 'inbox' && m.isUnread && !knownEmailIdsRef.current.has(m.id)
+      (m) =>
+        m.folder === 'inbox' &&
+        m.isUnread &&
+        !knownEmailIdsRef.current.has(m.id) &&
+        !blocked.has((m.from.email || '').toLowerCase())
     );
     if (newUnread.length === 0) return;
     const first = newUnread[0];
@@ -483,18 +489,23 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       newUnread.length > 1
         ? `${first.subject || '(No Subject)'} (+${newUnread.length - 1} more)`
         : first.subject || '(No Subject)';
+    const targetUrl = `/mail/thread/${encodeURIComponent(first.threadId || first.id)}`;
     const notifOptions: NotificationOptions = {
       body: bodyText,
       tag: `revlet-mail-${first.id}`,
       icon: '/favicon-192x192.png',
       badge: '/favicon-48x48.png',
-      data: { url: `/mail/thread/${encodeURIComponent(first.threadId || first.id)}` },
+      data: { url: targetUrl },
     };
     const showFallback = () => {
       try {
         const notification = new Notification(senderLabel, notifOptions);
         notification.onclick = () => {
-          try { window.focus(); notification.close(); } catch {}
+          try {
+            window.focus();
+            window.location.assign(targetUrl);
+            notification.close();
+          } catch {}
         };
       } catch {}
     };
@@ -600,12 +611,14 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         if (abortController.signal.aborted || authGenerationRef.current !== reqGen || activeFolderRef.current !== folder) return null;
         if (res.status === 401 || res.status === 403) return null;
         if (!res.ok) {
+          lastLoadFailedRef.current = true;
           setMailSyncError('Could not load mail. Try again.');
           return null;
         }
         const data = await res.json();
         if (abortController.signal.aborted || authGenerationRef.current !== reqGen || activeFolderRef.current !== folder) return null;
         if (data.ok && Array.isArray(data.emails)) {
+          lastLoadFailedRef.current = false;
           const mergedLive = applyPendingMutations(data.emails as JmapEmail[]);
           const checkpoint = typeof data.state === 'string' ? data.state : null;
           if (jmapStateRef.current !== checkpoint || checkpoint === null) {
@@ -692,11 +705,13 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           hasInitializedEmailsRef.current = true;
           return mergedLive;
         }
+        lastLoadFailedRef.current = true;
         setMailSyncError('Could not load mail. Try again.');
       } catch (err: any) {
         if (err?.name === 'AbortError' || abortController.signal.aborted) return null;
         if (authGenerationRef.current !== reqGen) return null;
         console.warn('[RevletMailContext] Failed to fetch live emails:', err);
+        lastLoadFailedRef.current = true;
         setMailSyncError('Could not load mail. Try again.');
         const snapshot = await readCachedEmails<JmapEmail>(
           user.orgId,
@@ -1116,7 +1131,11 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
   const syncAuthAndDirectory = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      let res = await fetch('/api/auth/me', { cache: 'no-store' });
+      if (res.status === 503) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        res = await fetch('/api/auth/me', { cache: 'no-store' });
+      }
       if (res.status === 401 || res.status === 403) {
         // Revoked, suspended, or MFA-pending: wipe cached data across tabs immediately
         authGenerationRef.current += 1;
@@ -1182,7 +1201,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
 
           const userOrg: Organization = {
             id: user.orgId,
-            name: '',
+            name: (user.orgName && user.orgName.trim()) || '',
             code: `REV-${(user.email.split('@')[1] || 'revlet.me').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase()}`,
             retention_policy: 'EPHEMERAL_21D',
             monthly_outbound_limit: 1000,
@@ -1206,7 +1225,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             primary_email: user.email,
             display_name: (user.displayName && user.displayName.trim()) || user.email.split('@')[0],
             role: (user.role || 'MEMBER') as Mailbox['role'],
-            department_group: '/',
+            department_group: user.orgUnitPath || '/',
             quota_bytes: 2147483648,
             used_bytes: 14500000,
             is_active: true,
@@ -1286,10 +1305,14 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   }, [loadDeferredDirectory]);
 
   const refreshMailbox = useCallback(async () => {
+    lastLoadFailedRef.current = false;
     if (mailSyncError && !folderAbortRef.current) {
       await fetchLiveEmails();
     } else {
       await syncEmailDeltas();
+    }
+    if (lastLoadFailedRef.current) {
+      throw new Error('Could not refresh mail');
     }
     await syncAuthAndDirectory();
   }, [mailSyncError, syncEmailDeltas, fetchLiveEmails, syncAuthAndDirectory]);
@@ -1606,7 +1629,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     authGenerationRef.current += 1;
     verifiedAccountKeyRef.current = '';
     folderPageCursorRef.current.clear();
-        searchCursorRef.current = null;
+    pendingMutationsRef.current.clear();
+    dismissUndo();
+    searchCursorRef.current = null;
         setSearchPage(null);
     setCurrentUser(null);
     setEmails([]);

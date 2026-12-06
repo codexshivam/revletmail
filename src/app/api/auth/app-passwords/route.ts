@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { enforceRateLimit, hashKey, isUpstashConfigured } from '@/lib/cache/upstash';
 import { requireSession, requireStepUpMfa } from '@/lib/route-auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 
@@ -10,7 +11,14 @@ async function handle(req: NextRequest) {
     if (req.method !== 'GET') {
       const challenge = requireStepUpMfa(req, session);
       if (challenge) return challenge;
-      const limit = await checkRateLimit('devices:' + req.method + ':' + session.orgId + ':' + session.userId, 10);
+      const limit = isUpstashConfigured
+        ? await enforceRateLimit({
+            key: `devices:${req.method}:${hashKey(`${session.orgId}:${session.userId}`)}`,
+            limit: 10,
+            windowSec: 900,
+            bucket: 'auth',
+          })
+        : await checkRateLimit('devices:' + req.method + ':' + session.orgId + ':' + session.userId, 10);
       if (!limit.allowed) return NextResponse.json({ error: 'Too many attempts' }, { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } });
     }
     const label = req.method === 'POST' ? (await req.json().catch(() => null))?.label : undefined;

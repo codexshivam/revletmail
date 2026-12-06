@@ -13,6 +13,9 @@ export interface MailUserSession {
   email: string;
   displayName?: string;
   orgId: string;
+  orgName?: string;
+  orgDomain?: string;
+  orgUnitPath?: string;
   role?: 'ORG_ADMIN' | 'SECURITY_ADMIN' | 'COMPLIANCE_ADMIN' | 'HELP_DESK_ADMIN' | 'MEMBER' | string;
   jti?: string;
   uaHash?: string;

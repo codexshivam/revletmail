@@ -938,7 +938,7 @@ export async function submitOutboundMail(params: {
       firstFail.smtpReply.toLowerCase().includes('not verified')
     ) {
       const domain = senderEmail.split('@')[1] || 'domain';
-      errorMsg = `Sending failed: ${domain} domain identity DKIM records are still propagating with AWS SES.`;
+      errorMsg = `Sending failed: ${domain} domain verification records are still propagating for outbound delivery.`;
     }
     await persistSubmissionOutcome({
       submissionStatus: 'failed',
