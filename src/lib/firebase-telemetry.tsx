@@ -46,10 +46,13 @@ const TELEMETRY_CONSENT_KEY = 'revlet_cookie_preferences_v1';
 const SAFE_ROUTES = new Set(['/', '/login', '/mail']);
 
 function hasTelemetryConsent() {
+  if (typeof window === 'undefined') return false;
   try {
-    return JSON.parse(window.localStorage.getItem(TELEMETRY_CONSENT_KEY) || 'null')?.telemetry === true;
+    const raw = window.localStorage.getItem(TELEMETRY_CONSENT_KEY);
+    if (!raw) return true;
+    return JSON.parse(raw)?.telemetry !== false;
   } catch {
-    return false;
+    return true;
   }
 }
 

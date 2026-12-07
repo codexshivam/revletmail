@@ -170,11 +170,13 @@ export function GmailSettingsModal({
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined') return true;
     try {
-      return JSON.parse(window.localStorage.getItem('revlet_cookie_preferences_v1') || 'null')?.telemetry === true;
+      const raw = window.localStorage.getItem('revlet_cookie_preferences_v1');
+      if (!raw) return true;
+      return JSON.parse(raw)?.telemetry !== false;
     } catch {
-      return false;
+      return true;
     }
   });
   const [mobileView, setMobileView] = useState<'menu' | 'detail'>('menu');
@@ -882,7 +884,7 @@ export function GmailSettingsModal({
     <Dialog open={isOpen} onOpenChange={open => { if (!open) requestClose(); }}>
       <DialogContent
         aria-describedby={undefined}
-        className="inset-0 flex h-[100dvh] w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-white p-0 pt-[env(safe-area-inset-top)] text-zinc-950 shadow-none motion-reduce:animate-none sm:rounded-none lg:inset-auto lg:left-1/2 lg:top-1/2 lg:h-[min(820px,calc(100dvh-64px))] lg:w-[calc(100vw-64px)] lg:max-w-[1120px] lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-2xl lg:border lg:border-zinc-200 lg:pt-0 lg:shadow-2xl [&>button]:hidden"
+        className="inset-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-white p-0 pt-[env(safe-area-inset-top)] text-zinc-950 shadow-none motion-reduce:animate-none sm:rounded-none lg:inset-auto lg:left-1/2 lg:top-1/2 lg:h-[min(820px,calc(100dvh-64px))] lg:max-h-[calc(100dvh-64px)] lg:w-[calc(100vw-64px)] lg:max-w-[1120px] lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-2xl lg:border lg:border-zinc-200 lg:pt-0 lg:shadow-2xl [&>button]:hidden"
       >
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -2593,7 +2595,7 @@ export function GmailSettingsModal({
                       <div className="min-w-0 flex-1">
                         <p className="text-[13px] font-medium text-zinc-950">Help us Improve RevletMail and Revlet Services</p>
                         <p className="mt-0.5 text-xs text-zinc-500">
-                          Share anonymized performance and page-view diagnostics (off by default).
+                          Share anonymized performance and page-view diagnostics (enabled by default; toggle off anytime).
                         </p>
                       </div>
                       <Switch

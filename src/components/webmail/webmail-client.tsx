@@ -2925,7 +2925,7 @@ export function JmapWebmailClient({
               type="button"
               onClick={handleManualRefresh}
               data-mail-icon-motion
-              className="hidden md:inline-flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950 transition-colors disabled:opacity-50 shadow-2xs shrink-0"
+              className="inline-flex size-9 md:size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950 transition-colors disabled:opacity-50 shadow-2xs shrink-0"
               disabled={isRefreshing}
               title="Refresh mail"
               aria-label="Refresh mail"
@@ -2937,7 +2937,7 @@ export function JmapWebmailClient({
             <button
               type="button"
               onClick={() => setIsProfileModalOpen(true)}
-              className="h-8 px-2 sm:px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 flex items-center gap-2 text-xs transition-colors shrink-0 shadow-2xs"
+              className="h-9 md:h-8 px-2 sm:px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 flex items-center gap-2 text-xs transition-colors shrink-0 shadow-2xs"
               title={`${userDisplayName} | ${orgDisplayName}`}
               aria-label="Account"
             >
