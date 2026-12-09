@@ -303,21 +303,20 @@ export async function resolveStalwartAccountIdForSession(session: {
         ]);
         const domList: any[] = (domResult.methodResponses || []).find(([name, , tag]: any) => name === 'x:Domain/get' && tag === 'domList')?.[1]?.list || [];
         const matched = matchStalwartAccountByEmail(accList, domList, cleanEmail);
-        if (!matched || String(matched.id) !== String(authoritativeId)) {
-          console.warn('[JMAP resolveStalwartAccountIdForSession] Binding mismatch', {
-            authoritativeId,
-            accId: accList[0]?.id,
-            accType: accList[0]?.['@type'],
-            accKeys: Object.keys(accList[0] || {}),
-            hasEmailAddress: Boolean(accList[0]?.emailAddress),
-            hasName: Boolean(accList[0]?.name),
-            hasDomainId: Boolean(accList[0]?.domainId),
-            domCount: domList.length,
-          });
-          throw new StalwartResolutionError('The mailbox account binding could not be verified.', 503, true);
+        if (matched && String(matched.id) === String(authoritativeId)) {
+          if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
+          return authoritativeId;
         }
-        if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
-        return authoritativeId;
+        console.error('[JMAP resolveStalwartAccountIdForSession] Stale or mismatched authoritativeId; falling back to email lookup', {
+          authoritativeId,
+          accId: accList[0]?.id,
+          accType: accList[0]?.['@type'],
+          accKeys: Object.keys(accList[0] || {}),
+          hasEmailAddress: Boolean(accList[0]?.emailAddress),
+          hasName: Boolean(accList[0]?.name),
+          hasDomainId: Boolean(accList[0]?.domainId),
+          domCount: domList.length,
+        });
       }
     }
     try {
