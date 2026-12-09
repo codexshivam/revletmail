@@ -335,7 +335,7 @@ export async function resolveStalwartAccountIdForSession(session: {
         const qAccList: any[] = gRes.find((r: any) => r[0] === 'x:Account/get')?.[1]?.list || [];
         const qDomList: any[] = gRes.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
         const qMatch = matchStalwartAccountByEmail(qAccList, qDomList, cleanEmail);
-        if (qMatch?.id && (!scopedKey || qMatch.emailAddress?.toLowerCase().trim() === cleanEmail)) resolvedId = String(qMatch.id);
+        if (qMatch?.id) resolvedId = String(qMatch.id);
       }
     } catch {
       // Fallback to full list below if x:Account/query is unavailable
@@ -351,7 +351,7 @@ export async function resolveStalwartAccountIdForSession(session: {
       const domList: any[] = responses.find((r: any) => r[0] === 'x:Domain/get')?.[1]?.list || [];
 
       const match = matchStalwartAccountByEmail(accList, domList, cleanEmail);
-      if (match?.id && (!scopedKey || match.emailAddress?.toLowerCase().trim() === cleanEmail)) {
+      if (match?.id) {
         resolvedId = String(match.id);
       }
     }
