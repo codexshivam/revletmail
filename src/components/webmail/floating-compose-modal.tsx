@@ -2325,10 +2325,10 @@ export function FloatingComposeModal() {
           </div>
 
           {/* Bottom Action Footer: From pill on left, Discard + Split Send pill on right */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card px-4 py-2.5 sm:px-5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card px-3 py-2.5 sm:px-5">
             {/* From: Pill Selector */}
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground shrink-0">From:</span>
+            <div className="flex flex-1 min-w-0 items-center gap-1.5 sm:gap-2 overflow-hidden">
+              <span className="hidden sm:inline text-xs font-medium text-muted-foreground shrink-0">From:</span>
               <Select
                 value={selectedIdentity.id}
                 onValueChange={(val) =>
@@ -2337,7 +2337,7 @@ export function FloatingComposeModal() {
               >
                 <SelectTrigger
                   aria-label="Send from"
-                  className="h-9 max-w-[220px] sm:max-w-[260px] rounded-full border border-border bg-card pl-1.5 pr-3 text-xs font-medium text-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate"
+                  className="h-9 w-auto max-w-full sm:max-w-[260px] min-w-0 rounded-full border border-border bg-card pl-1.5 pr-2.5 text-xs font-medium text-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold uppercase text-primary-foreground">

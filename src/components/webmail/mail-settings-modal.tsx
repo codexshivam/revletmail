@@ -861,7 +861,7 @@ export function GmailSettingsModal({
     },
     {
       id: 'imap-pop',
-      label: 'IMAP & POP',
+      label: 'Mail Clients',
       description: 'IMAP, POP3, folder limits and device app passwords',
       icon: Server,
     },

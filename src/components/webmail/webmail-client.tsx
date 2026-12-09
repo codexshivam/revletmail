@@ -5183,26 +5183,6 @@ export function JmapWebmailClient({
                   </div>
                 )}
 
-                {/* Bottom Docked Quick Action Bar for Mobile View */}
-                <div className="sticky bottom-0 z-20 -mx-4 -mb-4 !mt-auto flex items-center gap-2 border-t border-border bg-card px-4 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:hidden">
-                  <button
-                    type="button"
-                    onClick={() => openSmartReply(selectedEmail)}
-                    data-mail-icon-motion
-                    className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-                  >
-                    <Reply className="w-3.5 h-3.5" />
-                    <span>Reply</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openSmartForward(latestThreadMessage || selectedEmail)}
-                    className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-card text-sm font-medium text-foreground transition-colors hover:bg-muted"
-                  >
-                    <Forward className="w-3.5 h-3.5" />
-                    <span>Forward</span>
-                  </button>
-                </div>
               </div>
             )}
           </div>
