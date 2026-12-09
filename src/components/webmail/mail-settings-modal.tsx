@@ -976,13 +976,7 @@ export function GmailSettingsModal({
 
           <div className={cn('min-w-0 flex-1 flex-col bg-background', mobileView === 'menu' ? 'hidden lg:flex' : 'flex')}>
             <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background">
-              <section aria-labelledby="mail-settings-section-title" className="w-full space-y-6 px-4 py-6 text-sm text-foreground sm:px-6">
-                <div className="border-b border-border pb-4 text-left">
-                  <h2 id="mail-settings-section-title" className="text-lg font-semibold leading-tight tracking-tight text-foreground">
-                    {activeSectionMeta.label}
-                  </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{activeSectionMeta.description}</p>
-                </div>
+              <section aria-label={activeSectionMeta.label} className="w-full space-y-6 px-4 py-5 text-sm text-foreground sm:px-6">
           {/* APPEARANCE TAB */}
           {activeTab === 'appearance' && (
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
@@ -1233,26 +1227,28 @@ export function GmailSettingsModal({
             </div>
           )}
 
-          {/* 2. ACCOUNTS TAB (Accounts & Signatures) */}
+          {/* 2. ACCOUNTS TAB (Accounts & Signatures + Snippets side-by-side) */}
           {activeTab === 'accounts' && (
-            <div className="space-y-5 divide-y divide-border">
-              <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-medium text-foreground text-sm">Send Mail As</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Select which address to configure display name and signature for.
-                    </p>
-                  </div>
-                  <div className="relative inline-flex items-center max-w-full">
-                    <select
-                      value={selectedIdentityId}
-                      onChange={(e) => handleIdentityChange(e.target.value)}
-                      className="h-10 max-w-full pl-3 pr-9 appearance-none rounded-lg border border-input bg-card text-xs font-semibold text-foreground focus:outline-none focus:border-primary cursor-pointer shadow-2xs truncate"
-                    >
-                      {sortedJmapIdentities.map((id) => (
-                        <option key={id.id} value={id.id}>
-                          {id.email} {id.isPrimary ? '(Default)' : ''}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground">Send Mail As &amp; Signatures</CardTitle>
+                  <CardDescription className="text-muted-foreground">
+                    Select which address to configure display name and signature for.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0 space-y-4">
+                  <div className="space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="relative inline-flex items-center w-full">
+                        <select
+                          value={selectedIdentityId}
+                          onChange={(e) => handleIdentityChange(e.target.value)}
+                          className="h-control w-full pl-3 pr-9 appearance-none rounded-control border border-input bg-background text-xs font-semibold text-foreground focus:outline-none focus:border-primary cursor-pointer truncate"
+                        >
+                          {sortedJmapIdentities.map((id) => (
+                            <option key={id.id} value={id.id}>
+                              {id.email} {id.isPrimary ? '(Default)' : ''}
                         </option>
                       ))}
                     </select>
@@ -1321,28 +1317,27 @@ export function GmailSettingsModal({
                 )}
               </div>
               </div>
-            </div>
-          )}
+                </CardContent>
+              </Card>
 
-          {/* 2b. SNIPPETS & TEMPLATES */}
-          {activeTab === 'accounts' && (
-            <div className="space-y-5 divide-y divide-border">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="font-medium text-foreground text-sm">Custom Snippets &amp; Templates</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Create reusable response snippets with dynamic variables. Access them directly in the compose window.
-                  </p>
-                </div>
-                {editingSnippetId && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setEditingSnippetId(null);
-                      setSnippetTitle('');
-                      setSnippetBody('');
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <CardTitle className="font-semibold text-foreground">Custom Snippets &amp; Templates</CardTitle>
+                      <CardDescription className="text-muted-foreground">
+                        Create reusable response snippets with dynamic variables.
+                      </CardDescription>
+                    </div>
+                    {editingSnippetId && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditingSnippetId(null);
+                          setSnippetTitle('');
+                          setSnippetBody('');
                     }}
                     className="h-7 text-xs bg-card text-muted-foreground"
                   >
@@ -1350,6 +1345,8 @@ export function GmailSettingsModal({
                   </Button>
                 )}
               </div>
+                </CardHeader>
+                <CardContent className="p-6 pt-0 space-y-4">
 
               {/* Snippet Editor Card */}
               <div className="p-4 bg-muted rounded-xl border border-border space-y-3.5">
@@ -1588,18 +1585,22 @@ export function GmailSettingsModal({
                   </div>
                 )}
               </div>
+                </CardContent>
+              </Card>
             </div>
           )}
 
-          {/* 6a. PASSWORD */}
+          {/* 6. PASSWORD & DATA TAB (2-column grid) */}
           {activeTab === 'password-data' && (
-            <div className="space-y-4 max-w-xl">
-              <div className="space-y-1">
-                <h3 className="font-medium text-foreground text-sm">Change Mailbox Password</h3>
-                <p className="text-xs text-muted-foreground">
-                  Update the password you use to sign in to RevletMail. New password must be at least 8 characters long.
-                </p>
-              </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground">Change Mailbox Password</CardTitle>
+                  <CardDescription className="text-muted-foreground">
+                    Update the password you use to sign in to RevletMail. Minimum 8 characters.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0 space-y-4">
 
               {passwordError && (
                 <div className="p-3 rounded-lg bg-status-error-surface border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive animate-in fade-in">
@@ -1690,21 +1691,77 @@ export function GmailSettingsModal({
                 </div>
 
               </form>
+                </CardContent>
+              </Card>
+
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground">
+                    Data &amp; Privacy
+                  </CardTitle>
+                  <CardDescription className="text-muted-foreground">
+                    Review our platform policies or manage optional diagnostics and telemetry preferences.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0 space-y-4">
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/50 p-4">
+                    <div className="space-y-0.5 text-left">
+                      <Label htmlFor="mail-allow-telemetry-switch" className="text-xs font-semibold text-foreground cursor-pointer">
+                        Allow Telemetry Services
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        Share anonymized performance and page-view diagnostics (enabled by default; toggle off anytime).
+                      </p>
+                    </div>
+                    <Switch
+                      id="mail-allow-telemetry-switch"
+                      checked={telemetryEnabled}
+                      onCheckedChange={(checked: boolean) => {
+                        setTelemetryEnabled(checked);
+                        try {
+                          window.localStorage.setItem(
+                            'revlet_cookie_preferences_v1',
+                            JSON.stringify({ telemetry: checked, updatedAt: new Date().toISOString(), policyVersion: '2026-11-24' })
+                          );
+                          window.dispatchEvent(new Event('revlet-telemetry-consent-changed'));
+                        } catch {
+                          // Non-fatal
+                        }
+                      }}
+                      aria-label="Allow Telemetry Services"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {privacyLinks.map(link => (
+                      <a key={link.href} href={link.href}
+                        target="_blank" rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-3 rounded-lg border border-border px-4 py-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground">{link.label}</p>
+                          <p className="text-xs text-muted-foreground truncate">{link.detail}</p>
+                        </div>
+                        <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      </a>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
             </div>
           )}
 
           {/* 3. BLOCKING & FILTERS TAB */}
           {activeTab === 'filters' && (
-            <div className="divide-y divide-border space-y-6">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="font-medium text-foreground text-sm">Blocked addresses</h3>
-                    <p className="text-xs text-muted-foreground">
-                      New messages from these addresses go to Spam.
-                    </p>
-                  </div>
-                </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground">Blocked addresses</CardTitle>
+                  <CardDescription className="text-muted-foreground">
+                    New messages from these addresses go to Spam.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0 space-y-4">
+                  <div className="space-y-4">
 
                 <form onSubmit={handleAddBlockedSender} className="flex gap-2">
                   <Input
@@ -1747,39 +1804,51 @@ export function GmailSettingsModal({
                   )}
                 </div>
               </div>
+                </CardContent>
+              </Card>
 
               {/* Filter Rules Section */}
-              <div className="pt-5 flex items-center justify-between gap-4">
-                <div>
-                  <h4 className="font-medium text-foreground text-sm">Email Filter Rules</h4>
-                  <p className="text-xs text-muted-foreground">
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground">Email Filter Rules</CardTitle>
+                  <CardDescription className="text-muted-foreground">
                     Configure automatic rules to filter, star, or organize incoming mail.
-                  </p>
-                </div>
-                {onOpenRules && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      onClose();
-                      onOpenRules();
-                    }}
-                    className="h-8 text-xs font-medium border-border text-foreground hover:bg-muted gap-1.5"
-                  >
-                    <Sliders className="w-3.5 h-3.5 text-foreground/90" />
-                    <span>Open Filter Rule Builder</span>
-                  </Button>
-                )}
-              </div>
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0">
+                  {onOpenRules && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        onClose();
+                        onOpenRules();
+                      }}
+                      className="w-full justify-start gap-2"
+                    >
+                      <Sliders className="size-4 text-muted-foreground" />
+                      <span>Open Filter Rule Builder</span>
+                    </Button>
+                  )}
+                </CardContent>
+              </Card>
           </div>
           )}
 
-          {/* 4. IMAP & POP TAB */}
+          {/* 4. IMAP & POP TAB (2-column grid: Protocols + App Passwords) */}
           {activeTab === 'imap-pop' && (() => {
             const orgLocked = orgImapPopPolicy?.externalClientsEnabled === false || orgImapPopPolicy?.allowUserOverride === false;
             return (
-              <div className="space-y-7 divide-y divide-border max-w-none">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                  <CardHeader className="p-6 pb-4">
+                    <CardTitle className="font-semibold text-foreground">IMAP &amp; POP3 Access</CardTitle>
+                    <CardDescription className="text-muted-foreground">
+                      Configure external mail client protocols and folder limits.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-6 pt-0">
+                    <div className="space-y-6 divide-y divide-border max-w-none">
                 {orgImapPopPolicy?.externalClientsEnabled === false && (
                   <div className="rounded-lg border border-border bg-muted px-3.5 py-2.5 text-xs text-foreground/90">
                     <span className="font-semibold text-foreground">Disabled by organization:</span>{' '}
@@ -2085,20 +2154,35 @@ export function GmailSettingsModal({
                     </div>
                   </div>
                 </div>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                  <CardHeader className="p-6 pb-4">
+                    <CardTitle className="font-semibold text-foreground">App Passwords</CardTitle>
+                    <CardDescription className="text-muted-foreground">
+                      Generate device-specific passwords for IMAP, POP3, and SMTP clients.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-6 pt-0">
+                    {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
+                  </CardContent>
+                </Card>
               </div>
             );
           })()}
 
-          {/* 4b. APP PASSWORDS */}
-          {activeTab === 'imap-pop' && (
-            <div className="space-y-4 max-w-none">
-              {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
-            </div>
-          )}
-
           {/* 5. SIGNIN SECURITY TAB */}
           {activeTab === 'signin-security' && (
-            <div className="space-y-5 max-w-none">
+            <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+              <CardHeader className="p-6 pb-4">
+                <CardTitle className="font-semibold text-foreground">Sign-in Security</CardTitle>
+                <CardDescription className="text-muted-foreground">
+                  Manage passkeys, authenticator codes, backup codes, and account activity.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-6 pt-0 space-y-5">
               {mfaLoading ? (
                 <div className="space-y-4">
                   {Array.from({ length: 3 }).map((_, idx) => (
@@ -2666,64 +2750,9 @@ export function GmailSettingsModal({
               )}
                 </>
               )}
-            </div>
+              </CardContent>
+            </Card>
           )}
-                {/* 6b. YOUR DATA WITH REVLET (Revlet Grid Widget) */}
-                {activeTab === 'password-data' && (
-                  <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
-                    <CardHeader className="p-6 pb-4">
-                      <CardTitle className="font-semibold text-foreground">
-                        Data &amp; Privacy
-                      </CardTitle>
-                      <CardDescription className="text-muted-foreground">
-                        Review our platform policies or manage optional diagnostics and telemetry preferences.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="p-6 pt-0 space-y-4">
-                      <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/50 p-4">
-                        <div className="space-y-0.5 text-left">
-                          <Label htmlFor="mail-allow-telemetry-switch" className="text-xs font-semibold text-foreground cursor-pointer">
-                            Allow Telemetry Services
-                          </Label>
-                          <p className="text-xs text-muted-foreground">
-                            Share anonymized performance and page-view diagnostics (enabled by default; toggle off anytime).
-                          </p>
-                        </div>
-                        <Switch
-                          id="mail-allow-telemetry-switch"
-                          checked={telemetryEnabled}
-                          onCheckedChange={(checked: boolean) => {
-                            setTelemetryEnabled(checked);
-                            try {
-                              window.localStorage.setItem(
-                                'revlet_cookie_preferences_v1',
-                                JSON.stringify({ telemetry: checked, updatedAt: new Date().toISOString(), policyVersion: '2026-11-24' })
-                              );
-                              window.dispatchEvent(new Event('revlet-telemetry-consent-changed'));
-                            } catch {
-                              // Non-fatal
-                            }
-                          }}
-                          aria-label="Allow Telemetry Services"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {privacyLinks.map(link => (
-                          <a key={link.href} href={link.href}
-                            target="_blank" rel="noopener noreferrer"
-                            className="flex items-center justify-between gap-3 rounded-lg border border-border px-4 py-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-foreground">{link.label}</p>
-                              <p className="text-xs text-muted-foreground truncate">{link.detail}</p>
-                            </div>
-                            <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                          </a>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                )}
               </section>
             </div>
             <footer className="shrink-0 border-t border-border bg-card px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 lg:pb-3.5">
