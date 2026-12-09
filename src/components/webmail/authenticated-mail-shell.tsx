@@ -11,7 +11,7 @@ function EmptyInboxShell() {
       role="status"
       aria-busy="true"
       aria-label="Loading RevletMail"
-      className="min-h-screen h-[100dvh] w-full flex items-center justify-center bg-white px-6 select-none"
+      className="min-h-screen h-[100dvh] w-full flex items-center justify-center bg-card px-6 select-none"
     >
       <div className="inline-flex items-center gap-3.5 sm:gap-4 motion-safe:animate-pulse">
         <img
@@ -19,8 +19,8 @@ function EmptyInboxShell() {
           alt=""
           className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 select-none"
         />
-        <span className="font-headline text-4xl sm:text-5xl font-bold tracking-tight text-zinc-950">
-          Revlet<span className="font-medium text-zinc-500">Mail</span>
+        <span className="font-headline text-4xl sm:text-5xl font-bold tracking-tight text-foreground">
+          Revlet<span className="font-medium text-muted-foreground">Mail</span>
         </span>
       </div>
     </div>

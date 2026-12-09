@@ -50,7 +50,7 @@ export function PermanentDeleteDialog({
             type="button"
             disabled={isDeleting}
             onClick={onCancel}
-            className="min-h-11 rounded-lg border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-100"
+            className="min-h-11 rounded-lg border border-border px-4 text-sm font-medium hover:bg-muted"
           >
             Cancel
           </button>
@@ -58,7 +58,7 @@ export function PermanentDeleteDialog({
             type="button"
             disabled={isDeleting}
             onClick={onConfirm}
-            className="min-h-11 rounded-lg bg-red-700 px-4 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
+            className="min-h-11 rounded-lg bg-red-700 px-4 text-sm font-medium text-primary-foreground hover:bg-red-800 disabled:opacity-50"
           >
             {isDeleting ? 'Deleting…' : 'Delete forever'}
           </button>
@@ -79,12 +79,12 @@ export function SignOutConfirmDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm bg-white border border-zinc-200">
+      <DialogContent className="max-w-sm bg-card border border-border">
         <DialogHeader>
-          <DialogTitle className="font-headline text-base font-semibold text-zinc-950">
+          <DialogTitle className="font-headline text-base font-semibold text-foreground">
             Sign out of RevletMail?
           </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed text-zinc-600">
+          <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
             You will need to sign in again to access your mailbox.
           </DialogDescription>
         </DialogHeader>
@@ -127,23 +127,23 @@ export function AttachmentPreviewDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-4xl w-[94vw] max-h-[88vh] flex flex-col p-0 overflow-hidden bg-white">
-        <DialogHeader className="min-h-12 pl-4 pr-12 py-2.5 border-b border-slate-200 flex flex-row items-center justify-between gap-3 space-y-0">
-          <DialogTitle className="text-sm font-semibold text-slate-900 truncate">
+      <DialogContent className="max-w-4xl w-[94vw] max-h-[88vh] flex flex-col p-0 overflow-hidden bg-card">
+        <DialogHeader className="min-h-12 pl-4 pr-12 py-2.5 border-b border-border flex flex-row items-center justify-between gap-3 space-y-0">
+          <DialogTitle className="text-sm font-semibold text-foreground truncate">
             {previewAttachment?.name}
           </DialogTitle>
           {previewAttachment && (
             <a
               href={previewAttachment.url.replace(/&inline=1$/, '')}
               download={previewAttachment.name}
-              className="h-7 px-3 rounded-md bg-zinc-900 text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-zinc-800 shrink-0"
+              className="h-7 px-3 rounded-md bg-primary text-primary-foreground text-xs font-medium inline-flex items-center gap-1.5 hover:bg-primary/90 shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               Download
             </a>
           )}
         </DialogHeader>
-        <div className="flex-1 overflow-auto bg-slate-100 flex items-center justify-center p-4 min-h-[320px]">
+        <div className="flex-1 overflow-auto bg-muted flex items-center justify-center p-4 min-h-[320px]">
           {previewAttachment &&
           (/svg/i.test(previewAttachment.type) || /\.svg$/i.test(previewAttachment.name)) ? (
             <p className="p-4 text-sm">Download this SVG to view it.</p>
@@ -153,13 +153,13 @@ export function AttachmentPreviewDialog({
             <img
               src={previewAttachment.url}
               alt={previewAttachment.name}
-              className="max-w-full max-h-[72vh] object-contain rounded shadow-sm bg-white"
+              className="max-w-full max-h-[72vh] object-contain rounded shadow-sm bg-card"
             />
           ) : previewAttachment ? (
             <iframe
               src={previewAttachment.url}
               title={previewAttachment.name}
-              className="w-full h-[72vh] border-0 rounded bg-white"
+              className="w-full h-[72vh] border-0 rounded bg-card"
             />
           ) : null}
         </div>

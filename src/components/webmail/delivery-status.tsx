@@ -52,16 +52,16 @@ export function DeliveryStatus({ submissionId }: { submissionId: string }) {
   }, [submissionId]);
 
   if (!result) {
-    return <p className="text-xs text-zinc-600">{unavailable ? 'Delivery information unavailable' : 'Checking delivery…'}</p>;
+    return <p className="text-xs text-muted-foreground">{unavailable ? 'Delivery information unavailable' : 'Checking delivery…'}</p>;
   }
   const summary = result.deliveryState === 'delivered' ? 'Accepted by all recipients’ mail services'
     : result.deliveryState === 'failed' ? 'Delivery failed'
       : result.deliveryState === 'partial' ? 'Some recipients could not be reached'
         : 'Awaiting delivery confirmation';
   return (
-    <details className="my-2 rounded-md border border-zinc-200 px-3 py-2 text-xs">
+    <details className="my-2 rounded-md border border-border px-3 py-2 text-xs">
       <summary className="cursor-pointer font-medium">{summary}</summary>
-      <ul className="mt-2 space-y-1 text-zinc-600">
+      <ul className="mt-2 space-y-1 text-muted-foreground">
         {result.recipientStatus.map((recipient) => (
           <li key={recipient.email} className="flex flex-wrap justify-between gap-x-3">
             <span className="break-all">{recipient.email}</span><span>{recipientStatus(recipient)}</span>

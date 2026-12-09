@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Space_Grotesk } from 'next/font/google';
+import { Inter } from 'next/font/google';
 import './globals.css';
+import { ThemeProvider } from '@/components/theme/theme-provider';
+import { themeBootstrapScript } from '@/components/theme/theme-preference';
 import { RevletMailTelemetryProvider } from '@/lib/firebase-telemetry';
 import { RuntimeScriptGuard } from '@/components/security/runtime-script-guard';
 import { RouteVitalsMonitor } from '@/components/webmail/route-vitals-monitor';
@@ -20,12 +22,6 @@ import {
 const inter = Inter({
   subsets: ['latin'],
   variable: '--font-inter',
-  display: 'swap',
-});
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
-  variable: '--font-space-grotesk',
   display: 'swap',
 });
 
@@ -291,24 +287,27 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${spaceGrotesk.variable}`}>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
         <JsonLd data={siteSchema} />
       </head>
-      <body className="font-body antialiased bg-[#F8FAFC] text-slate-900">
+      <body className="font-body antialiased bg-background text-foreground">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:px-3.5 focus:py-2 focus:rounded-lg focus:bg-zinc-950 focus:text-white focus:text-xs focus:font-medium focus:shadow-md focus:outline-none"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[200] focus:px-4 focus:py-2 focus:rounded-control focus:bg-primary focus:text-primary-foreground focus:text-xs focus:font-medium focus:shadow-md focus:outline-none"
         >
           Skip to main content
         </a>
-        <RuntimeScriptGuard />
-        <RevletMailTelemetryProvider />
-        <RouteVitalsMonitor />
-        <div id="main-content" tabIndex={-1} className="focus:outline-none">
-          {children}
-        </div>
-        <Toaster />
+        <ThemeProvider>
+          <RuntimeScriptGuard />
+          <RevletMailTelemetryProvider />
+          <RouteVitalsMonitor />
+          <div id="main-content" tabIndex={-1} className="focus:outline-none">
+            {children}
+          </div>
+          <Toaster />
+        </ThemeProvider>
         <script src="/sw-register.js" defer />
       </body>
     </html>

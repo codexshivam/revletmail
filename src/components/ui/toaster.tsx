@@ -24,8 +24,8 @@ export function Toaster() {
           <Toast key={id} {...props}>
             {Icon && (
               <span aria-hidden="true" data-mail-motion={mailMotion}
-                className="mail-action-feedback grid size-8 shrink-0 place-items-center rounded-md bg-white/10 text-white">
-                <Icon size={17} />
+                className="mail-action-feedback grid size-8 shrink-0 place-items-center rounded-md bg-primary-foreground/10 text-primary-foreground">
+                <Icon className="size-4" />
               </span>
             )}
             <div className="min-w-0 flex-1 space-y-0.5">

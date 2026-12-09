@@ -295,27 +295,27 @@ export default function MailLoginPage() {
     return (
       <AuthFrame>
         <div className="w-full max-w-md space-y-6">
-          <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-[0_2px_8px_rgba(0,0,0,0.04)] space-y-6">
+          <div className="bg-card border border-border rounded-panel p-6 sm:p-8 shadow-sm space-y-6 text-left">
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700">
-                  <span className="h-2 w-2 rounded-full bg-zinc-950" />
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-border bg-muted text-xs font-medium text-foreground">
+                  <span className="h-2 w-2 rounded-full bg-primary" />
                   <span className="truncate max-w-[200px]">{mfaUserEmail || email || 'Account'}</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleSwitchMailAccount}
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 transition-colors"
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <ArrowLeft className="size-4" />
                   Switch account
                 </button>
               </div>
               <div className="space-y-1">
-                <h1 className="text-xl sm:text-2xl font-headline font-semibold text-slate-900 tracking-tight">
+                <h1 className="text-xl sm:text-2xl font-semibold text-foreground tracking-tight">
                   {mfaStep === 'enroll' ? 'Protect your mailbox' : '2-Step Verification'}
                 </h1>
-                <p className="text-xs text-slate-500 leading-relaxed">
+                <p className="text-xs text-muted-foreground leading-relaxed">
                   {mfaStep === 'enroll'
                     ? 'Your organization enforces 2-Step Verification. Scan the QR code below with your authenticator app to continue.'
                     : 'To help keep your mailbox safe, verify it’s really you using your second factor.'}
@@ -324,29 +324,29 @@ export default function MailLoginPage() {
             </div>
 
             {errorMessage && (
-              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200/80 flex items-start gap-2.5 text-xs text-rose-800">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-control bg-status-error-surface border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive">
+                <AlertCircle className="size-4 text-destructive shrink-0 mt-0.5" />
                 <div className="leading-relaxed flex-1">{errorMessage}</div>
               </div>
             )}
 
             {mfaStep === 'enroll' ? (
               <form onSubmit={handleVerifyMfa} className="space-y-4">
-                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row items-center gap-4">
+                <div className="p-4 rounded-panel border border-border bg-muted/60 flex flex-col sm:flex-row items-center gap-4">
                   {enrollQr && (
-                    <div className="p-2 rounded-lg bg-white border border-slate-200 shrink-0">
-                      <img src={enrollQr} alt="Authenticator QR Code" className="w-36 h-36" />
+                    <div className="p-2 rounded-control bg-card border border-border shrink-0">
+                      <img src={enrollQr} alt="Authenticator QR Code" className="w-40 h-40" />
                     </div>
                   )}
                   <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="text-xs font-medium text-slate-800">Manual Setup Key</div>
-                    <div className="p-2 rounded bg-white border border-slate-200 font-mono text-xs break-all select-all">
+                    <div className="text-xs font-medium text-foreground">Manual setup key</div>
+                    <div className="p-2 rounded-control bg-card border border-border font-mono text-xs break-all select-all text-foreground">
                       {enrollSecret || 'Generating key...'}
                     </div>
                   </div>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="mail-enroll-code" className="text-xs font-medium text-slate-700">
+                <div className="space-y-2">
+                  <Label htmlFor="mail-enroll-code" className="text-xs font-medium text-foreground">
                     Enter 6-digit code from app
                   </Label>
                   <Input
@@ -356,20 +356,20 @@ export default function MailLoginPage() {
                     placeholder="000000"
                     maxLength={6}
                     autoFocus
-                    className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                    className="font-mono tracking-widest"
                   />
                 </div>
                 <Button
                   type="submit"
                   disabled={mfaBusy || mfaCode.trim().length < 6}
-                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium h-10 px-4 rounded-lg text-xs"
+                  className="w-full"
                 >
                   {mfaBusy ? 'Verifying...' : 'Verify & Open Mailbox'}
                 </Button>
               </form>
             ) : showMethodPicker ? (
               <div className="space-y-2">
-                <p className="text-xs font-medium text-slate-700">Choose how you want to sign in:</p>
+                <p className="text-xs font-medium text-foreground">Choose how you want to sign in:</p>
                 {mfaStatus?.totpEnabled && (
                   <button
                     type="button"
@@ -379,12 +379,12 @@ export default function MailLoginPage() {
                       setMfaCode('');
                       setErrorMessage(null);
                     }}
-                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                    className="w-full p-3 rounded-control border border-border hover:border-ring hover:bg-muted flex items-center gap-3 text-left transition-colors"
                   >
-                    <Smartphone className="w-4 h-4 text-zinc-900 shrink-0" />
+                    <Smartphone className="size-4 text-foreground shrink-0" />
                     <div>
-                      <div className="text-xs font-semibold text-slate-900">Authenticator app</div>
-                      <div className="text-[11px] text-slate-500">Time-based 6-digit verification code</div>
+                      <div className="text-xs font-semibold text-foreground">Authenticator app</div>
+                      <div className="text-xs text-muted-foreground">Time-based 6-digit verification code</div>
                     </div>
                   </button>
                 )}
@@ -396,12 +396,12 @@ export default function MailLoginPage() {
                       setShowMethodPicker(false);
                       setErrorMessage(null);
                     }}
-                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                    className="w-full p-3 rounded-control border border-border hover:border-ring hover:bg-muted flex items-center gap-3 text-left transition-colors"
                   >
-                    <KeyRound className="w-4 h-4 text-zinc-900 shrink-0" />
+                    <KeyRound className="size-4 text-foreground shrink-0" />
                     <div>
-                      <div className="text-xs font-semibold text-slate-900">Passkey or Security Key</div>
-                      <div className="text-[11px] text-slate-500">Touch ID, Face ID, or hardware key</div>
+                      <div className="text-xs font-semibold text-foreground">Passkey or Security Key</div>
+                      <div className="text-xs text-muted-foreground">Touch ID, Face ID, or hardware key</div>
                     </div>
                   </button>
                 )}
@@ -414,12 +414,12 @@ export default function MailLoginPage() {
                       setMfaCode('');
                       setErrorMessage(null);
                     }}
-                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                    className="w-full p-3 rounded-control border border-border hover:border-ring hover:bg-muted flex items-center gap-3 text-left transition-colors"
                   >
-                    <Mail className="w-4 h-4 text-zinc-900 shrink-0" />
+                    <Mail className="size-4 text-foreground shrink-0" />
                     <div>
-                      <div className="text-xs font-semibold text-slate-900">Recovery email ({mfaStatus.secondaryEmail})</div>
-                      <div className="text-[11px] text-slate-500">One-time verification code</div>
+                      <div className="text-xs font-semibold text-foreground">Recovery email ({mfaStatus.secondaryEmail})</div>
+                      <div className="text-xs text-muted-foreground">One-time verification code</div>
                     </div>
                   </button>
                 )}
@@ -432,12 +432,12 @@ export default function MailLoginPage() {
                       setMfaCode('');
                       setErrorMessage(null);
                     }}
-                    className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                    className="w-full p-3 rounded-control border border-border hover:border-ring hover:bg-muted flex items-center gap-3 text-left transition-colors"
                   >
-                    <KeyRound className="w-4 h-4 text-zinc-900 shrink-0" />
+                    <KeyRound className="size-4 text-foreground shrink-0" />
                     <div>
-                      <div className="text-xs font-semibold text-slate-900">Use a backup code</div>
-                      <div className="text-[11px] text-slate-500">Single-use recovery code ({mfaStatus?.backupCodesRemaining} remaining)</div>
+                      <div className="text-xs font-semibold text-foreground">Use a backup code</div>
+                      <div className="text-xs text-muted-foreground">Single-use recovery code ({mfaStatus?.backupCodesRemaining} remaining)</div>
                     </div>
                   </button>
                 )}
@@ -445,8 +445,8 @@ export default function MailLoginPage() {
             ) : (
               <form onSubmit={handleVerifyMfa} className="space-y-4">
                 {mfaMethod === 'totp' && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="mail-totp-code" className="text-xs font-medium text-slate-700">
+                  <div className="space-y-2">
+                    <Label htmlFor="mail-totp-code" className="text-xs font-medium text-foreground">
                       Enter the 6-digit code from your Authenticator app
                     </Label>
                     <Input
@@ -458,16 +458,16 @@ export default function MailLoginPage() {
                       autoComplete="one-time-code"
                       maxLength={6}
                       autoFocus
-                      className="h-11 text-base sm:text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                      className="font-mono tracking-widest"
                     />
                   </div>
                 )}
 
                 {mfaMethod === 'passkey' && (
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-center">
-                    <KeyRound className="w-6 h-6 text-zinc-900 mx-auto" />
-                    <p className="text-xs font-medium text-slate-900">Verify with your Passkey</p>
-                    <p className="text-[11px] text-slate-500">
+                  <div className="p-4 rounded-panel border border-border bg-muted/60 space-y-2 text-left">
+                    <KeyRound className="size-5 text-foreground" />
+                    <p className="text-xs font-medium text-foreground">Verify with your Passkey</p>
+                    <p className="text-xs text-muted-foreground">
                       Click Next to complete biometric or hardware security key verification.
                     </p>
                   </div>
@@ -475,15 +475,15 @@ export default function MailLoginPage() {
 
                 {mfaMethod === 'secondary_email' && (
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50">
-                      <span className="text-xs text-slate-700 truncate">{mfaStatus?.secondaryEmail}</span>
+                    <div className="flex items-center justify-between gap-2 p-3 rounded-control border border-border bg-muted/60">
+                      <span className="text-xs text-foreground truncate">{mfaStatus?.secondaryEmail}</span>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
                         disabled={mfaBusy}
                         onClick={handleSendMfaEmailCode}
-                        className="h-7 text-xs shrink-0"
+                        className="shrink-0"
                       >
                         {mfaEmailSent ? 'Resend code' : 'Send code'}
                       </Button>
@@ -493,14 +493,14 @@ export default function MailLoginPage() {
                       onChange={(e) => setMfaCode(e.target.value)}
                       placeholder="6-digit email code"
                       maxLength={6}
-                      className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                      className="font-mono tracking-widest"
                     />
                   </div>
                 )}
 
                 {mfaMethod === 'backup_code' && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="mail-backup-code" className="text-xs font-medium text-slate-700">
+                  <div className="space-y-2">
+                    <Label htmlFor="mail-backup-code" className="text-xs font-medium text-foreground">
                       Enter a single-use backup code
                     </Label>
                     <Input
@@ -510,7 +510,7 @@ export default function MailLoginPage() {
                       placeholder="XXXX-XXXX"
                       autoComplete="one-time-code"
                       autoFocus
-                      className="h-11 text-base sm:text-sm font-mono tracking-widest uppercase border-slate-200 bg-white rounded-lg"
+                      className="font-mono tracking-widest uppercase"
                     />
                   </div>
                 )}
@@ -519,15 +519,14 @@ export default function MailLoginPage() {
                   <button
                     type="button"
                     onClick={() => setShowMethodPicker(true)}
-                    className="text-xs font-medium text-zinc-900 hover:underline inline-flex items-center gap-1"
+                    className="text-xs font-medium text-foreground hover:underline inline-flex items-center gap-1"
                   >
                     Try another way
-                    <ChevronDown className="w-3.5 h-3.5" />
+                    <ChevronDown className="size-4" />
                   </button>
                   <Button
                     type="submit"
                     disabled={mfaBusy || (mfaMethod !== 'passkey' && mfaCode.trim().length < 6)}
-                    className="h-9 px-5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-lg"
                   >
                     {mfaBusy ? 'Verifying...' : 'Next'}
                   </Button>
@@ -544,23 +543,23 @@ export default function MailLoginPage() {
     <AuthFrame>
       <div className="w-full max-w-md space-y-6">
         {/* Main card */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-[0_2px_8px_rgba(0,0,0,0.04)] space-y-6">
-          <div className="space-y-1.5 text-center sm:text-left">
-            <h1 className="text-xl sm:text-2xl font-headline font-semibold text-slate-900 tracking-tight">
+        <div className="bg-card border border-border rounded-panel p-6 sm:p-8 shadow-sm space-y-6 text-left">
+          <div className="space-y-1.5 text-left">
+            <h1 className="text-xl sm:text-2xl font-semibold text-foreground tracking-tight">
               Sign in to RevletMail
             </h1>
           </div>
 
           {errorMessage && (
-            <div role="alert" aria-live="assertive" className="p-3 rounded-lg bg-rose-50 border border-rose-200/80 flex items-start gap-2.5 text-xs text-rose-800 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div role="alert" aria-live="assertive" className="p-3 rounded-control bg-status-error-surface border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive animate-in fade-in">
+              <AlertCircle className="size-4 text-destructive shrink-0 mt-0.5" />
               <div className="leading-relaxed flex-1">{errorMessage}</div>
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="email" className="text-xs font-medium text-slate-700">
+            <div className="space-y-2">
+              <Label htmlFor="email" className="text-xs font-medium text-foreground">
                 Work email address
               </Label>
               <Input
@@ -572,12 +571,12 @@ export default function MailLoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={isLoading}
-                className="h-11 text-base sm:text-sm border-slate-200 bg-white focus:border-slate-900 focus:ring-slate-900/10 rounded-lg transition-colors font-mono"
+                className="font-mono"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="password" className="text-xs font-medium text-slate-700">
+            <div className="space-y-2">
+              <Label htmlFor="password" className="text-xs font-medium text-foreground">
                 Mailbox password
               </Label>
               <div className="relative">
@@ -590,18 +589,18 @@ export default function MailLoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={isLoading}
-                  className="h-11 text-base sm:text-sm border-slate-200 bg-white pr-11 focus:border-slate-900 focus:ring-slate-900/10 rounded-lg transition-colors font-mono"
+                  className="pr-10 font-mono"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors focus:outline-none"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors focus:outline-none"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? (
-                    <EyeOff className="w-4 h-4" />
+                    <EyeOff className="size-4" />
                   ) : (
-                    <Eye className="w-4 h-4" />
+                    <Eye className="size-4" />
                   )}
                 </button>
               </div>
@@ -616,28 +615,22 @@ export default function MailLoginPage() {
             <Button
               type="submit"
               disabled={isLoading}
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium h-11 px-4 rounded-lg text-sm transition-colors shadow-xs"
+              loading={isLoading}
+              className="w-full"
             >
-              {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Signing in...
-                </>
-              ) : (
-                'Sign in'
-              )}
+              {isLoading ? 'Signing in...' : 'Sign in'}
             </Button>
           </form>
 
           {/* Institutional note & Support link */}
-          <div className="pt-3 border-t border-slate-100 space-y-2">
-            <p className="text-[11px] text-slate-500 leading-relaxed text-center sm:text-left">
+          <div className="pt-3 border-t border-border space-y-2">
+            <p className="text-xs text-muted-foreground leading-relaxed text-left">
               Mail accounts are provisioned and managed by organization administrators in the{' '}
               <a
                 href="https://app.revlet.me/services/email"
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="font-medium text-slate-900 underline underline-offset-2 hover:text-slate-700"
+                className="font-medium text-foreground underline underline-offset-2 hover:text-muted-foreground"
               >
                 Revlet Admin Center
               </a>

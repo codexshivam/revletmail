@@ -1,4 +1,3 @@
-
 import type {Config} from 'tailwindcss';
 
 export default {
@@ -10,9 +9,17 @@ export default {
   theme: {
     extend: {
       fontFamily: {
+        sans: ['var(--font-inter)', 'Inter', 'sans-serif'],
         body: ['var(--font-inter)', 'Inter', 'sans-serif'],
-        headline: ['var(--font-space-grotesk)', 'Space Grotesk', 'sans-serif'],
-        code: ['monospace'],
+        headline: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        mono: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        code: ['var(--font-inter)', 'Inter', 'sans-serif'],
+      },
+      spacing: {
+        'control-sm': '2rem',
+        control: '2.5rem',
+        'control-lg': '3rem',
+        'workspace-header': '3.5rem',
       },
       colors: {
         background: 'hsl(var(--background))',
@@ -48,6 +55,15 @@ export default {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
+        status: {
+          success: 'hsl(var(--color-status-success) / <alpha-value>)',
+          pending: 'hsl(var(--color-status-pending) / <alpha-value>)',
+          'pending-surface': 'hsl(var(--color-status-warning-bg) / <alpha-value>)',
+          error: 'hsl(var(--color-status-error) / <alpha-value>)',
+          'error-surface': 'hsl(var(--color-status-error-bg) / <alpha-value>)',
+          info: 'hsl(var(--color-status-info) / <alpha-value>)',
+          'info-surface': 'hsl(var(--color-status-info-bg) / <alpha-value>)',
+        },
         chart: {
           '1': 'hsl(var(--chart-1))',
           '2': 'hsl(var(--chart-2))',
@@ -73,6 +89,8 @@ export default {
         lg: '0.5rem',
         xl: '0.75rem',
         full: '9999px',
+        control: 'var(--radius)',
+        panel: 'calc(var(--radius) + 0.25rem)',
       },
       keyframes: {
         'accordion-down': {
@@ -91,10 +109,32 @@ export default {
             height: '0',
           },
         },
+        'fade-up-in': {
+          from: {
+            opacity: '0',
+            transform: 'translateY(6px)',
+          },
+          to: {
+            opacity: '1',
+            transform: 'translateY(0)',
+          },
+        },
+        'pop-in': {
+          from: {
+            opacity: '0',
+            transform: 'scale(0.9)',
+          },
+          to: {
+            opacity: '1',
+            transform: 'scale(1)',
+          },
+        },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
         'accordion-up': 'accordion-up 0.2s ease-out',
+        'fade-up-in': 'fade-up-in 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+        'pop-in': 'pop-in 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
       },
     },
   },

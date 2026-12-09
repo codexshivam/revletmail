@@ -100,31 +100,31 @@ export function MailSidebar({
   onOpenShortcuts,
   onOpenSettings,
 }: MailSidebarProps) {
-  const itemHeight = isMobileDrawer ? 'min-h-11' : 'h-[34px]';
+  const itemHeight = isMobileDrawer ? 'min-h-11' : 'h-9';
   const folderItem =
-    'relative flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 text-xs transition-all duration-150 active:scale-[0.98] group';
-  const folderActive = 'bg-white text-zinc-950 font-semibold border border-zinc-200 shadow-xs';
+    'relative flex w-full min-w-0 items-center justify-between gap-3 rounded-control px-3 text-sm transition-colors duration-150 group text-left';
+  const folderActive = 'bg-secondary text-foreground font-semibold border border-border';
   const folderIdle =
-    'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 font-medium border border-transparent';
+    'text-muted-foreground hover:bg-muted hover:text-foreground font-medium border border-transparent';
 
   return (
-    <div className="flex h-full flex-col bg-zinc-50 text-zinc-950 select-none">
+    <div className="flex h-full flex-col bg-background text-foreground select-none">
       {/* Brand Lockup — Sovereign Obsidian & Architectural Slate */}
-      <div className="flex shrink-0 items-center justify-between px-5 pt-5 pb-4">
+      <div className="flex shrink-0 items-center justify-between px-4 pt-6 pb-4">
         <div className="inline-flex items-center gap-2.5">
-          <img src="/brand/revletmail-mark.svg" alt="" className="w-6 h-6 shrink-0" />
-          <span className="font-bold text-[18px] tracking-tight text-zinc-950 font-headline">
-            Revlet<span className="font-medium text-zinc-600">Mail</span>
+          <img src="/brand/revletmail-mark.svg" alt="" className="w-6 h-6 shrink-0 dark:invert" />
+          <span className="font-bold text-lg tracking-tight text-foreground">
+            Revlet<span className="font-medium text-muted-foreground">Mail</span>
           </span>
         </div>
         {isMobileDrawer && (
           <button
             type="button"
             onClick={onCloseMobileDrawer}
-            className="grid size-10 place-items-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-700"
+            className="grid size-control place-items-center rounded-control text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="Close folders"
           >
-            <X className="w-4 h-4" />
+            <X className="size-4" />
           </button>
         )}
       </div>
@@ -138,11 +138,11 @@ export function MailSidebar({
             if (isMobileDrawer) onCloseMobileDrawer();
           }}
           className={cn(
-            'flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-950 px-3 text-xs font-semibold text-white shadow-xs transition-all duration-150 hover:bg-zinc-800 active:scale-[0.98]',
-            isMobileDrawer ? 'min-h-11' : 'h-9'
+            'flex w-full items-center justify-start gap-2 rounded-control bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+            isMobileDrawer ? 'min-h-11' : 'h-control'
           )}
         >
-          <Plus className="w-4 h-4" aria-hidden="true" />
+          <Plus className="size-4 shrink-0" aria-hidden="true" />
           <span>Compose</span>
         </button>
       </div>
@@ -150,116 +150,117 @@ export function MailSidebar({
       {/* Scrollable Folders & Navigation */}
       <nav
         aria-label="Mail folders"
-        className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-3 pb-3 custom-scrollbar"
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 pb-3 custom-scrollbar"
       >
-        {(
-          [
-            { id: 'inbox', label: 'Inbox', icon: Inbox, count: folderCounts.inboxUnread },
-            { id: 'starred', label: 'Starred', icon: Star, count: 0 },
-            { id: 'snoozed', label: 'Snoozed', icon: Clock, count: folderCounts.snoozedCount },
-            { id: 'sent', label: 'Sent', icon: Send, count: 0 },
-            { id: 'drafts', label: 'Drafts', icon: SquarePen, count: folderCounts.draftsCount },
-            { id: 'archive', label: 'Archive', icon: Archive, count: 0 },
-            { id: 'spam', label: 'Spam', icon: AlertOctagon, count: folderCounts.spamCount },
-            { id: 'trash', label: 'Trash', icon: Trash2, count: folderCounts.trashCount },
-          ] as const
-        ).map((folder) => {
-          const isActive = activeFolder === folder.id && !selectedAliasFilter;
-          const canDrop = folder.id !== 'drafts' && folder.id !== 'snoozed';
-          const showBadge = folder.id !== 'sent' && folder.count > 0;
+        {/* Primary Folders Region */}
+        <div className="rounded-panel border border-border bg-card p-2 space-y-1">
+          {(
+            [
+              { id: 'inbox', label: 'Inbox', icon: Inbox, count: folderCounts.inboxUnread },
+              { id: 'starred', label: 'Starred', icon: Star, count: 0 },
+              { id: 'snoozed', label: 'Snoozed', icon: Clock, count: folderCounts.snoozedCount },
+              { id: 'sent', label: 'Sent', icon: Send, count: 0 },
+              { id: 'drafts', label: 'Drafts', icon: SquarePen, count: folderCounts.draftsCount },
+              { id: 'archive', label: 'Archive', icon: Archive, count: 0 },
+              { id: 'spam', label: 'Spam', icon: AlertOctagon, count: folderCounts.spamCount },
+              { id: 'trash', label: 'Trash', icon: Trash2, count: folderCounts.trashCount },
+            ] as const
+          ).map((folder) => {
+            const isActive = activeFolder === folder.id && !selectedAliasFilter;
+            const canDrop = folder.id !== 'drafts' && folder.id !== 'snoozed';
+            const showBadge = folder.id !== 'sent' && folder.count > 0;
 
-          return (
-            <button
-              key={folder.id}
-              type="button"
-              onDragOver={(e) => {
-                if (!canDrop) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                if (dragOverFolder !== folder.id) setDragOverFolder(folder.id);
-              }}
-              onDragLeave={() => {
-                if (dragOverFolder === folder.id) setDragOverFolder(null);
-              }}
-              onDrop={async (e) => {
-                if (!canDrop) return;
-                e.preventDefault();
-                setDragOverFolder(null);
-                const droppedId = e.dataTransfer.getData('text/plain');
-                const message = activeMailboxEmails.find((item) => item.id === droppedId);
-                if (!message || isReadOnlySharedView) return;
-                await onDropOnFolder(folder.id, message);
-              }}
-              onClick={() => {
-                onSelectFolder(folder.id);
-                if (isMobileDrawer) onCloseMobileDrawer();
-              }}
-              data-mail-icon-motion
-              aria-label={folder.label}
-              aria-describedby={
-                folder.id === 'inbox' && showBadge
-                  ? `inbox-count-${isMobileDrawer ? 'drawer' : 'sidebar'}`
-                  : undefined
-              }
-              aria-current={isActive ? 'page' : undefined}
-              className={cn(
-                folderItem,
-                itemHeight,
-                dragOverFolder === folder.id
-                  ? 'bg-zinc-200 text-zinc-950'
-                  : isActive
-                  ? folderActive
-                  : folderIdle
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <folder.icon
-                  className={cn(
-                    'w-4 h-4 shrink-0 transition-all duration-150 group-hover:scale-110',
-                    isActive ? 'text-zinc-950 stroke-[2]' : 'text-zinc-500 group-hover:text-zinc-800'
-                  )}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{folder.label}</span>
-              </div>
-
-              {showBadge && (
-                <span
-                  className={cn(
-                    'min-w-5 rounded-md px-1.5 py-0.5 text-center text-[11px] font-semibold tabular-nums',
-                    isActive
-                      ? 'bg-zinc-100 text-zinc-950 border border-zinc-200'
-                      : 'bg-white text-zinc-700 border border-zinc-200'
-                  )}
-                  key={folder.count}
-                >
-                  {folder.count}
-                  {folder.id === 'inbox' && <span className="sr-only"> unread</span>}
-                </span>
-              )}
-            </button>
-          );
-        })}
-
-        {/* Aliases Section with Expand / Collapse */}
-        {activeMailboxAliases.length > 0 && (
-          <div className="mt-4 space-y-0.5 border-t border-zinc-200 pt-3">
-            <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-zinc-500">
+            return (
               <button
+                key={folder.id}
                 type="button"
-                onClick={() => setIsAliasesExpanded(!isAliasesExpanded)}
-                className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
-                aria-expanded={isAliasesExpanded}
+                onDragOver={(e) => {
+                  if (!canDrop) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverFolder !== folder.id) setDragOverFolder(folder.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverFolder === folder.id) setDragOverFolder(null);
+                }}
+                onDrop={async (e) => {
+                  if (!canDrop) return;
+                  e.preventDefault();
+                  setDragOverFolder(null);
+                  const droppedId = e.dataTransfer.getData('text/plain');
+                  const message = activeMailboxEmails.find((item) => item.id === droppedId);
+                  if (!message || isReadOnlySharedView) return;
+                  await onDropOnFolder(folder.id, message);
+                }}
+                onClick={() => {
+                  onSelectFolder(folder.id);
+                  if (isMobileDrawer) onCloseMobileDrawer();
+                }}
+                data-mail-icon-motion
+                aria-label={folder.label}
+                aria-describedby={
+                  folder.id === 'inbox' && showBadge
+                    ? `inbox-count-${isMobileDrawer ? 'drawer' : 'sidebar'}`
+                    : undefined
+                }
+                aria-current={isActive ? 'page' : undefined}
+                className={cn(
+                  folderItem,
+                  itemHeight,
+                  dragOverFolder === folder.id
+                    ? 'bg-accent text-accent-foreground border border-border'
+                    : isActive
+                    ? folderActive
+                    : folderIdle
+                )}
               >
-                <ChevronRight
-                  className={cn(
-                    'w-3.5 h-3.5 transition-transform duration-150',
-                    isAliasesExpanded && 'rotate-90'
-                  )}
-                />
-                <span>Other addresses</span>
+                <div className="flex min-w-0 items-center gap-3">
+                  <folder.icon
+                    className={cn(
+                      'size-4 shrink-0 transition-colors duration-150',
+                      isActive ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground'
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{folder.label}</span>
+                </div>
+
+                {showBadge && (
+                  <span
+                    className={cn(
+                      'min-w-5 rounded-md px-1.5 py-0.5 text-center text-xs font-medium tabular-nums border border-border',
+                      isActive
+                        ? 'bg-background text-foreground'
+                        : 'bg-muted text-muted-foreground'
+                    )}
+                    key={folder.count}
+                  >
+                    {folder.count}
+                    {folder.id === 'inbox' && <span className="sr-only"> unread</span>}
+                  </span>
+                )}
               </button>
-            </div>
+            );
+          })}
+        </div>
+
+        {/* Aliases Section */}
+        {activeMailboxAliases.length > 0 && (
+          <div className="rounded-panel border border-border bg-card p-2 space-y-1">
+            <button
+              type="button"
+              onClick={() => setIsAliasesExpanded(!isAliasesExpanded)}
+              className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              aria-expanded={isAliasesExpanded}
+            >
+              <ChevronRight
+                className={cn(
+                  'size-4 shrink-0 transition-transform duration-150',
+                  isAliasesExpanded && 'rotate-90'
+                )}
+              />
+              <span>Other addresses</span>
+            </button>
             {isAliasesExpanded &&
               activeMailboxAliases.map((alias) => {
                 const cleanAliasEmail = normalizeAddress(alias.alias_email);
@@ -277,19 +278,19 @@ export function MailSidebar({
                     className={cn(folderItem, itemHeight, 'text-xs', isSelected ? folderActive : folderIdle)}
                     aria-pressed={isSelected}
                   >
-                    <div className="flex items-center gap-2.5 truncate">
+                    <div className="flex items-center gap-3 min-w-0">
                       <AtSign
                         className={cn(
-                          'w-4 h-4 shrink-0 transition-colors',
-                          isSelected ? 'text-zinc-950' : 'text-zinc-500'
+                          'size-4 shrink-0 transition-colors',
+                          isSelected ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground'
                         )}
                       />
-                      <span className="min-w-0 truncate text-xs" title={cleanAliasEmail}>
+                      <span className="min-w-0 truncate" title={cleanAliasEmail}>
                         {cleanAliasEmail}
                       </span>
                     </div>
                     {unreadCount > 0 && (
-                      <span className="text-xs tabular-nums text-zinc-600">{unreadCount}</span>
+                      <span className="text-xs tabular-nums text-muted-foreground shrink-0">{unreadCount}</span>
                     )}
                   </button>
                 );
@@ -297,25 +298,23 @@ export function MailSidebar({
           </div>
         )}
 
-        {/* Groups Section with Expand / Collapse */}
+        {/* Groups Section */}
         {activeMailboxGroups.length > 0 && (
-          <div className="mt-4 space-y-0.5 border-t border-zinc-200 pt-3">
-            <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-zinc-500">
-              <button
-                type="button"
-                onClick={() => setIsGroupsExpanded(!isGroupsExpanded)}
-                className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
-                aria-expanded={isGroupsExpanded}
-              >
-                <ChevronRight
-                  className={cn(
-                    'w-3.5 h-3.5 transition-transform duration-150',
-                    isGroupsExpanded && 'rotate-90'
-                  )}
-                />
-                <span>Groups</span>
-              </button>
-            </div>
+          <div className="rounded-panel border border-border bg-card p-2 space-y-1">
+            <button
+              type="button"
+              onClick={() => setIsGroupsExpanded(!isGroupsExpanded)}
+              className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              aria-expanded={isGroupsExpanded}
+            >
+              <ChevronRight
+                className={cn(
+                  'size-4 shrink-0 transition-transform duration-150',
+                  isGroupsExpanded && 'rotate-90'
+                )}
+              />
+              <span>Groups</span>
+            </button>
             {isGroupsExpanded &&
               activeMailboxGroups.map((grp) => {
                 const cleanGroupEmail = normalizeAddress(grp.group_email);
@@ -334,26 +333,26 @@ export function MailSidebar({
                     aria-pressed={isSelected}
                     title={`${grp.name || cleanGroupEmail} (${cleanGroupEmail}) · ${grp.memberCount ?? grp.member_emails.length} member(s)`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
                       <Users
                         className={cn(
-                          'w-4 h-4 shrink-0 transition-colors',
-                          isSelected ? 'text-zinc-950' : 'text-zinc-500'
+                          'size-4 shrink-0 transition-colors',
+                          isSelected ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground'
                         )}
                       />
                       <div className="min-w-0 text-left">
-                        <div className="text-[11px] font-medium truncate leading-tight">
+                        <div className="text-xs font-medium truncate leading-tight">
                           {grp.name || cleanGroupEmail}
                         </div>
                         {grp.name && (
-                          <div className="truncate text-xs leading-tight text-zinc-500">
+                          <div className="truncate text-xs leading-tight text-muted-foreground">
                             {cleanGroupEmail}
                           </div>
                         )}
                       </div>
                     </div>
                     {unreadCount > 0 && (
-                      <span className="text-xs tabular-nums text-zinc-600 shrink-0">
+                      <span className="text-xs tabular-nums text-muted-foreground shrink-0">
                         {unreadCount}
                       </span>
                     )}
@@ -365,8 +364,8 @@ export function MailSidebar({
 
         {/* Shared Mailboxes Section */}
         {sharedMailboxes.some((mailbox) => mailbox.accessLevel !== 'SEND_AS') && (
-          <div className="mt-4 space-y-0.5 border-t border-zinc-200 pt-3">
-            <div className="px-2.5 pb-1 text-[11px] font-semibold text-zinc-500">
+          <div className="rounded-panel border border-border bg-card p-2 space-y-1">
+            <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
               Shared mailboxes
             </div>
             {sharedMailboxes
@@ -385,20 +384,20 @@ export function MailSidebar({
                     className={cn(folderItem, itemHeight, 'text-xs', isSelected ? folderActive : folderIdle)}
                     aria-pressed={isSelected}
                   >
-                    <div className="flex items-center gap-2.5 truncate">
+                    <div className="flex items-center gap-3 min-w-0">
                       <Inbox
                         className={cn(
-                          'w-4 h-4 shrink-0 transition-colors',
-                          isSelected ? 'text-zinc-950' : 'text-zinc-500'
+                          'size-4 shrink-0 transition-colors',
+                          isSelected ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground'
                         )}
                       />
-                      <span className="min-w-0 truncate text-xs" title={sm.displayName}>
+                      <span className="min-w-0 truncate" title={sm.displayName}>
                         {cleanSharedEmail}
                       </span>
                     </div>
-                    <span className="shrink-0 text-[11px] text-zinc-500">
-                      {sm.accessLevel === 'READ_ONLY' ? 'Read only' : ''}
-                    </span>
+                    {sm.accessLevel === 'READ_ONLY' && (
+                      <span className="shrink-0 text-xs text-muted-foreground">Read only</span>
+                    )}
                   </button>
                 );
               })}
@@ -407,11 +406,11 @@ export function MailSidebar({
       </nav>
 
       {/* Bottom Pinned Items */}
-      <div className="mt-auto shrink-0 space-y-1 border-t border-zinc-200 bg-zinc-50 p-3">
+      <div className="mt-auto shrink-0 space-y-1 border-t border-border bg-background p-3">
         {isMobileDrawer && (
           <button
             type="button"
-            className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-2.5')}
+            className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-3')}
             disabled={isRefreshing}
             onClick={() => {
               onCloseMobileDrawer();
@@ -419,7 +418,7 @@ export function MailSidebar({
             }}
           >
             <RefreshCw
-              className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-zinc-800"
+              className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
               aria-hidden="true"
             />
             <span>Refresh mail</span>
@@ -429,15 +428,15 @@ export function MailSidebar({
           <button
             type="button"
             onClick={onOpenShortcuts}
-            className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-2.5')}
+            className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-3')}
             title="Keyboard shortcuts cheat sheet"
           >
             <Keyboard
-              className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-zinc-800"
+              className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
               aria-hidden="true"
             />
             <span>Shortcuts</span>
-            <kbd className="ml-auto rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-zinc-600">
+            <kbd className="ml-auto rounded border border-border bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
               ?
             </kbd>
           </button>
@@ -448,11 +447,11 @@ export function MailSidebar({
             onOpenSettings();
             if (isMobileDrawer) onCloseMobileDrawer();
           }}
-          className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-2.5')}
+          className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-3')}
           title="RevletMail Settings"
         >
           <Settings
-            className="w-4 h-4 shrink-0 text-zinc-500 group-hover:text-zinc-800"
+            className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
             aria-hidden="true"
           />
           <span>Settings</span>

@@ -48,7 +48,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
     switch (status) {
       case 'PASS':
         return (
-          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-100">
+          <Badge className="bg-status-success/10 text-status-success border-status-success/30 hover:bg-status-success/10">
             Passed
           </Badge>
         );
@@ -60,7 +60,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
         );
       default:
         return (
-          <Badge className="bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-100">
+          <Badge className="bg-muted text-foreground/90 border-border hover:bg-muted">
             {status === 'NONE' ? 'Unavailable' : 'Could not verify'}
           </Badge>
         );
@@ -75,8 +75,8 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
             <div
               className={`p-2 rounded-lg ${
                 allPassed
-                  ? 'bg-emerald-100 text-emerald-700'
-                  : 'bg-amber-100 text-amber-700'
+                  ? 'bg-status-success/10 text-status-success'
+                  : 'bg-status-pending-surface text-status-pending'
               }`}
             >
               {allPassed ? (
@@ -86,10 +86,10 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
               )}
             </div>
             <div>
-              <DialogTitle className="text-base font-semibold text-zinc-900">
+              <DialogTitle className="text-base font-semibold text-foreground">
                 Message security
               </DialogTitle>
-              <DialogDescription className="text-xs text-zinc-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Checks recorded when this message arrived.
               </DialogDescription>
             </div>
@@ -98,39 +98,39 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
         <div className="space-y-4 py-2 text-xs">
           {/* Email identity summary */}
-          <div className="rounded-lg border border-zinc-200 p-3 bg-zinc-50/60 space-y-2">
-            <div className="flex justify-between items-start gap-4 text-zinc-600">
-              <span className="font-medium text-zinc-700 shrink-0">From:</span>
-              <span className="font-mono text-zinc-900 text-right break-all">
+          <div className="rounded-lg border border-border p-3 bg-muted space-y-2">
+            <div className="flex justify-between items-start gap-4 text-muted-foreground">
+              <span className="font-medium text-foreground/90 shrink-0">From:</span>
+              <span className="font-mono text-foreground text-right break-all">
                 {email.from.name ? `${email.from.name} ` : ''}&lt;{email.from.email}&gt;
               </span>
             </div>
-            <div className="flex justify-between items-start gap-4 text-zinc-600">
-              <span className="font-medium text-zinc-700 shrink-0">To:</span>
-              <span className="font-mono text-zinc-900 text-right break-all">
+            <div className="flex justify-between items-start gap-4 text-muted-foreground">
+              <span className="font-medium text-foreground/90 shrink-0">To:</span>
+              <span className="font-mono text-foreground text-right break-all">
                 {email.to.length > 0
                   ? email.to.map((t) => t.email).join(', ')
                   : email.deliveredTo}
               </span>
             </div>
             {email.cc && email.cc.length > 0 && (
-              <div className="flex justify-between items-start gap-4 text-zinc-600">
-                <span className="font-medium text-zinc-700 shrink-0">Cc:</span>
-                <span className="font-mono text-zinc-900 text-right break-all">
+              <div className="flex justify-between items-start gap-4 text-muted-foreground">
+                <span className="font-medium text-foreground/90 shrink-0">Cc:</span>
+                <span className="font-mono text-foreground text-right break-all">
                   {email.cc.map((c) => c.email).join(', ')}
                 </span>
               </div>
             )}
-            <div className="flex justify-between items-start gap-4 text-zinc-600">
-              <span className="font-medium text-zinc-700 shrink-0">Date:</span>
-              <span className="text-right text-zinc-900">
+            <div className="flex justify-between items-start gap-4 text-muted-foreground">
+              <span className="font-medium text-foreground/90 shrink-0">Date:</span>
+              <span className="text-right text-foreground">
                 {new Date(email.receivedAt).toLocaleString()}
               </span>
             </div>
             {senderDomain && (
-              <div className="flex justify-between items-start gap-4 text-zinc-600">
-                <span className="font-medium text-zinc-700 shrink-0">Sender domain</span>
-                <span className="font-mono text-zinc-900 text-right break-all">
+              <div className="flex justify-between items-start gap-4 text-muted-foreground">
+                <span className="font-medium text-foreground/90 shrink-0">Sender domain</span>
+                <span className="font-mono text-foreground text-right break-all">
                   {senderDomain}
                 </span>
               </div>
@@ -139,21 +139,21 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
           {/* Authentication Standards (SPF / DKIM / DMARC) */}
           <div className="space-y-2">
-            <h4 className="text-sm font-semibold text-zinc-800">
+            <h4 className="text-sm font-semibold text-foreground">
               Sender checks
             </h4>
             {(email.folder === 'sent' || email.folder === 'drafts') && (
-              <p className="text-[11px] text-zinc-500">
+              <p className="text-[11px] text-muted-foreground">
                 Inbound SPF, DKIM, and DMARC verification applies to received messages rather than outbound {email.folder === 'sent' ? 'Sent' : 'Draft'} copies.
               </p>
             )}
-            <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white">
+            <div className="divide-y divide-border rounded-lg border border-border bg-card">
               <div className="flex items-center justify-between p-3 gap-3">
                 <div>
-                  <div className="font-medium text-zinc-900">
+                  <div className="font-medium text-foreground">
                     Sending address
                   </div>
-                  <p className="text-[11px] text-zinc-500">
+                  <p className="text-[11px] text-muted-foreground">
                     Checked whether the sender allowed this connection.
                   </p>
                 </div>
@@ -162,10 +162,10 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
               <div className="flex items-center justify-between p-3 gap-3">
                 <div>
-                  <div className="font-medium text-zinc-900">
+                  <div className="font-medium text-foreground">
                     Message signature
                   </div>
-                  <p className="text-[11px] text-zinc-500">
+                  <p className="text-[11px] text-muted-foreground">
                     Checked whether the signature matches the message.
                   </p>
                 </div>
@@ -174,10 +174,10 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
 
               <div className="flex items-center justify-between p-3 gap-3">
                 <div>
-                  <div className="font-medium text-zinc-900">
+                  <div className="font-medium text-foreground">
                     Sender match
                   </div>
-                  <p className="text-[11px] text-zinc-500">
+                  <p className="text-[11px] text-muted-foreground">
                     Checked whether the verified sender matches the From address.
                   </p>
                 </div>
@@ -186,9 +186,9 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 p-3 text-sm">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm">
             <span className="inline-flex items-center gap-2 font-medium"><Lock size={15} /> Encrypted in transit</span>
-            <span className="text-xs font-medium text-zinc-800">
+            <span className="text-xs font-medium text-foreground">
               {/^TLS/i.test(security.tlsVersion) ? `Confirmed (${security.tlsVersion})` : 'Unavailable'}
             </span>
           </div>

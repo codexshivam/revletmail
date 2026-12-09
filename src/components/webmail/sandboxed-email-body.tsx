@@ -328,7 +328,7 @@ export function SandboxedEmailBody({
         title="Message body"
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
         style={{ height: `${iframeHeight}px` }}
-        className={`block w-full border-0 bg-white transition-opacity duration-200 ease-out ${isFrameReady ? 'opacity-100' : 'opacity-0'}`}
+        className={`block w-full border-0 bg-card transition-opacity duration-200 ease-out ${isFrameReady ? 'opacity-100' : 'opacity-0'}`}
       />
 
       {quotedHtml && (
@@ -338,7 +338,7 @@ export function SandboxedEmailBody({
             onClick={() => setShowTrimmedContent((prev) => !prev)}
             aria-expanded={showTrimmedContent}
             aria-controls={quoteId}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-foreground/90 hover:bg-muted"
           >
             <MoreHorizontal className="w-3.5 h-3.5" />
             <span>{showTrimmedContent ? 'Hide quoted text' : 'Show quoted text'}</span>

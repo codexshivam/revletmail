@@ -141,19 +141,19 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
   const totalCount = items?.length ?? 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
       {/* Flush Folder Action Bar — matches Inbox/Sent/Drafts */}
       <div className={cn(
-        'flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white px-2.5 text-zinc-800 md:px-3',
+        'flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-2.5 text-foreground md:px-3',
         selectedItem && 'hidden md:flex'
       )}>
         <div className="flex items-center gap-2 min-w-0">
-          <h1 id="scheduled-heading" className="min-w-0 truncate font-headline text-[15px] font-bold tracking-tight text-zinc-950 pl-1">
+          <h1 id="scheduled-heading" className="min-w-0 truncate font-headline text-[15px] font-bold tracking-tight text-foreground pl-1">
             Scheduled
           </h1>
         </div>
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-          <span className="text-xs font-medium tabular-nums text-zinc-700" aria-live="polite">
+          <span className="text-xs font-medium tabular-nums text-foreground/90" aria-live="polite">
             {items === null
               ? 'Loading…'
               : totalCount === 0
@@ -167,9 +167,9 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
             data-mail-icon-motion
             disabled={refreshing}
             onClick={() => void refresh()}
-            className="flex size-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 shadow-2xs hover:bg-zinc-100 hover:text-zinc-950 disabled:opacity-40 transition-colors"
+            className="flex size-8 items-center justify-center rounded-lg border border-border bg-card text-foreground/90 shadow-2xs hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
           >
-            <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin text-zinc-950')} aria-hidden="true" />
+            <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin text-foreground')} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -181,17 +181,17 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
           role="region"
           aria-labelledby="scheduled-heading"
           className={cn(
-            'mail-list-scroll relative flex min-h-0 min-w-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-white md:w-[340px] md:border-r md:border-zinc-200 lg:w-[375px]',
+            'mail-list-scroll relative flex min-h-0 min-w-0 w-full shrink-0 flex-col overflow-y-auto overscroll-contain bg-card md:w-[340px] md:border-r md:border-border lg:w-[375px]',
             selectedItem && 'hidden md:flex'
           )}
         >
           {loadError && (
-            <div role="status" className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3.5 py-3 text-xs text-zinc-700">
+            <div role="status" className="flex items-center justify-between gap-3 border-b border-border bg-muted px-3.5 py-3 text-xs text-foreground/90">
               <span>Could not load scheduled messages.</span>
               <button
                 type="button"
                 onClick={() => void refresh()}
-                className="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-900 hover:bg-zinc-100"
+                className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted"
               >
                 Try again
               </button>
@@ -199,36 +199,36 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
           )}
 
           {!loadError && items === null ? (
-            <div aria-label="Loading scheduled messages" role="status" className="divide-y divide-zinc-200">
+            <div aria-label="Loading scheduled messages" role="status" className="divide-y divide-border">
               {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="px-3.5 py-3.5 space-y-2 bg-white">
+                <div key={i} className="px-3.5 py-3.5 space-y-2 bg-card">
                   <div className="flex items-center justify-between">
-                    <div className="h-3.5 w-32 rounded bg-zinc-200" />
-                    <div className="h-3 w-16 rounded bg-zinc-100" />
+                    <div className="h-3.5 w-32 rounded bg-secondary" />
+                    <div className="h-3 w-16 rounded bg-muted" />
                   </div>
-                  <div className="h-3.5 w-3/4 rounded bg-zinc-200" />
-                  <div className="h-3 w-1/2 rounded bg-zinc-100" />
+                  <div className="h-3.5 w-3/4 rounded bg-secondary" />
+                  <div className="h-3 w-1/2 rounded bg-muted" />
                 </div>
               ))}
             </div>
           ) : !loadError && items && items.length === 0 ? (
             <div className="p-8 text-center space-y-2.5 m-auto">
-              <CalendarClock className="w-8 h-8 text-zinc-300 mx-auto stroke-[1.25]" />
-              <p className="text-sm font-semibold text-zinc-950">No scheduled messages</p>
-              <p className="text-xs text-zinc-600 max-w-xs mx-auto">
+              <CalendarClock className="w-8 h-8 text-muted-foreground mx-auto stroke-[1.25]" />
+              <p className="text-sm font-semibold text-foreground">No scheduled messages</p>
+              <p className="text-xs text-muted-foreground max-w-xs mx-auto">
                 Choose a future send time while composing a message.
               </p>
               <button
                 type="button"
                 onClick={onCompose}
-                className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-950 px-3 text-xs font-semibold text-white hover:bg-zinc-800 transition-colors"
+                className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Compose</span>
               </button>
             </div>
           ) : (
-            <ul className="list-none divide-y divide-zinc-200 p-0">
+            <ul className="list-none divide-y divide-border p-0">
               {items?.map((item) => {
                 const isSelected = selectedItem?.id === item.id;
                 const recipients = [...(item.to || []), ...(item.cc || []), ...(item.bcc || [])];
@@ -246,28 +246,28 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
                     onClick={() => setSelectedId(item.id)}
                     className={cn(
                       'group relative px-3.5 py-3.5 cursor-pointer transition-colors text-left flex gap-2.5',
-                      isSelected ? 'bg-zinc-100/90' : 'bg-white hover:bg-zinc-50/90'
+                      isSelected ? 'bg-muted' : 'bg-card hover:bg-muted'
                     )}
                   >
                     {isSelected && (
-                      <span className="hidden md:block absolute left-0 top-0 bottom-0 w-1 bg-zinc-950" />
+                      <span className="hidden md:block absolute left-0 top-0 bottom-0 w-1 bg-primary" />
                     )}
 
                     <div className="flex-1 min-w-0 space-y-1.5">
                       {/* Top Row: Recipient + Send Time */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="truncate text-[13px] font-bold text-zinc-950 leading-snug">
+                          <span className="truncate text-[13px] font-bold text-foreground leading-snug">
                             to: {firstRecipient}{extraCount > 0 ? `, +${extraCount}` : ''}
                           </span>
                         </div>
-                        <span className="font-mono text-[11px] font-semibold text-zinc-700 tabular-nums shrink-0">
+                        <span className="font-mono text-[11px] font-semibold text-foreground/90 tabular-nums shrink-0">
                           {Number.isFinite(sendTime) ? shortDateFormat.format(sendTime) : '—'}
                         </span>
                       </div>
 
                       {/* Subject */}
-                      <div className="text-[13px] leading-5 font-semibold text-zinc-800 truncate">
+                      <div className="text-[13px] leading-5 font-semibold text-foreground truncate">
                         {item.subject || '(No Subject)'}
                       </div>
 
@@ -279,16 +279,16 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
                             <span>{item.canRetry ? 'Could not send' : 'Send status unknown'}</span>
                           </span>
                         ) : item.status === 'dispatching' ? (
-                          <span className="inline-flex items-center gap-1 text-zinc-700">
+                          <span className="inline-flex items-center gap-1 text-foreground/90">
                             <Clock className="w-3 h-3 shrink-0" />
                             <span>Sending…</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 text-zinc-600">
-                            <Clock className="w-3 h-3 text-zinc-500 shrink-0" />
+                          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                            <Clock className="w-3 h-3 text-muted-foreground shrink-0" />
                             <span>Scheduled</span>
                             {timeLeft && (
-                              <span className="rounded bg-zinc-200/80 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-800">
+                              <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] font-semibold text-foreground">
                                 {timeLeft}
                               </span>
                             )}
@@ -306,20 +306,20 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
         {/* Right Reading / Detail Pane */}
         <div
           className={cn(
-            'flex-1 flex flex-col min-w-0 h-full overflow-y-auto overscroll-contain bg-white',
+            'flex-1 flex flex-col min-w-0 h-full overflow-y-auto overscroll-contain bg-card',
             !selectedItem && 'hidden md:flex'
           )}
         >
           {!selectedItem ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-zinc-50/50 px-6 text-center">
-              <span aria-hidden="true" className="grid size-12 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-600 shadow-2xs">
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-muted px-6 text-center">
+              <span aria-hidden="true" className="grid size-12 place-items-center rounded-xl border border-border bg-card text-muted-foreground shadow-2xs">
                 <CalendarClock className="mail-envelope" size={20} strokeWidth={1.6} />
               </span>
               <div className="space-y-1">
-                <p className="font-headline text-sm font-semibold text-zinc-950">
+                <p className="font-headline text-sm font-semibold text-foreground">
                   {totalCount === 0 ? 'No scheduled messages' : 'Select a scheduled message'}
                 </p>
-                <p className="text-xs text-zinc-600">
+                <p className="text-xs text-muted-foreground">
                   {totalCount === 0
                     ? 'Schedule an email from Compose to see it queued here.'
                     : 'Choose a scheduled message from the list to reschedule or cancel it.'}
@@ -329,11 +329,11 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
           ) : (
             <div className="mx-auto flex w-full max-w-[54rem] flex-1 flex-col space-y-4 p-4 md:p-6 lg:px-8">
               {/* Mobile Back Bar */}
-              <div className="sticky top-0 z-20 -mx-4 -mt-4 flex min-h-12 shrink-0 items-center justify-between gap-1 border-b border-zinc-200 bg-white px-3 md:hidden">
+              <div className="sticky top-0 z-20 -mx-4 -mt-4 flex min-h-12 shrink-0 items-center justify-between gap-1 border-b border-border bg-card px-3 md:hidden">
                 <button
                   type="button"
                   onClick={() => setSelectedId(null)}
-                  className="inline-flex min-h-10 items-center gap-1 px-2 -ml-1 rounded-lg text-sm font-medium text-zinc-800 active:bg-zinc-100"
+                  className="inline-flex min-h-10 items-center gap-1 px-2 -ml-1 rounded-lg text-sm font-medium text-foreground active:bg-muted"
                 >
                   <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
                   <span>Scheduled</span>
@@ -341,14 +341,14 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
               </div>
 
               {/* Conversation Header & Segmented Action Widget */}
-              <div className="flex flex-col gap-3 border-b border-zinc-200 pb-4">
+              <div className="flex flex-col gap-3 border-b border-border pb-4">
                 <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start lg:justify-between">
                   <div className="min-w-0 flex-1 space-y-1">
-                    <h2 className="break-words font-headline text-xl font-bold leading-snug tracking-tight text-zinc-950 md:text-[22px]">
+                    <h2 className="break-words font-headline text-xl font-bold leading-snug tracking-tight text-foreground md:text-[22px]">
                       {selectedItem.subject || '(No Subject)'}
                     </h2>
-                    <div className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-semibold text-zinc-700">
-                      <Clock className="w-3 h-3 text-zinc-500" />
+                    <div className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground/90">
+                      <Clock className="w-3 h-3 text-muted-foreground" />
                       <span>
                         {selectedItem.status === 'failed'
                           ? selectedItem.canRetry ? 'Delivery failed — ready to retry' : 'Send status unknown — check Sent'
@@ -362,14 +362,14 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
                   </div>
 
                   {selectedItem.status !== 'dispatching' && (
-                    <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-white divide-x divide-zinc-200 shadow-2xs overflow-hidden shrink-0 self-start">
+                    <div className="inline-flex items-center rounded-lg border border-border bg-card divide-x divide-border shadow-2xs overflow-hidden shrink-0 self-start">
                       {selectedItem.canRetry && (
                         <button
                           type="button"
                           onClick={() => openReschedule(selectedItem)}
-                          className="h-8 px-3 text-xs font-semibold text-zinc-900 hover:bg-zinc-50 flex items-center gap-1.5 transition-colors"
+                          className="h-8 px-3 text-xs font-semibold text-foreground hover:bg-muted flex items-center gap-1.5 transition-colors"
                         >
-                          <Clock className="w-3.5 h-3.5 text-zinc-600" />
+                          <Clock className="w-3.5 h-3.5 text-muted-foreground" />
                           <span>{selectedItem.status === 'failed' ? 'Try again' : 'Change time'}</span>
                         </button>
                       )}
@@ -387,41 +387,41 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
               </div>
 
               {/* Delivery Details Card */}
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-4 space-y-2.5 text-xs">
+              <div className="rounded-xl border border-border bg-muted p-4 space-y-2.5 text-xs">
                 {selectedItem.to && selectedItem.to.length > 0 && (
                   <div className="flex items-start gap-2">
-                    <span className="w-16 shrink-0 font-semibold text-zinc-500">To</span>
-                    <span className="min-w-0 flex-1 break-words font-medium text-zinc-900">
+                    <span className="w-16 shrink-0 font-semibold text-muted-foreground">To</span>
+                    <span className="min-w-0 flex-1 break-words font-medium text-foreground">
                       {selectedItem.to.join(', ')}
                     </span>
                   </div>
                 )}
                 {selectedItem.cc && selectedItem.cc.length > 0 && (
                   <div className="flex items-start gap-2">
-                    <span className="w-16 shrink-0 font-semibold text-zinc-500">Cc</span>
-                    <span className="min-w-0 flex-1 break-words font-medium text-zinc-900">
+                    <span className="w-16 shrink-0 font-semibold text-muted-foreground">Cc</span>
+                    <span className="min-w-0 flex-1 break-words font-medium text-foreground">
                       {selectedItem.cc.join(', ')}
                     </span>
                   </div>
                 )}
                 {selectedItem.bcc && selectedItem.bcc.length > 0 && (
                   <div className="flex items-start gap-2">
-                    <span className="w-16 shrink-0 font-semibold text-zinc-500">Bcc</span>
-                    <span className="min-w-0 flex-1 break-words font-medium text-zinc-900">
+                    <span className="w-16 shrink-0 font-semibold text-muted-foreground">Bcc</span>
+                    <span className="min-w-0 flex-1 break-words font-medium text-foreground">
                       {selectedItem.bcc.join(', ')}
                     </span>
                   </div>
                 )}
-                <div className="flex items-start gap-2 pt-1 border-t border-zinc-200/80">
-                  <span className="w-16 shrink-0 font-semibold text-zinc-500">Send at</span>
-                  <span className="min-w-0 flex-1 font-mono font-semibold text-zinc-900">
+                <div className="flex items-start gap-2 pt-1 border-t border-border">
+                  <span className="w-16 shrink-0 font-semibold text-muted-foreground">Send at</span>
+                  <span className="min-w-0 flex-1 font-mono font-semibold text-foreground">
                     {Number.isFinite(Date.parse(selectedItem.sendAt))
                       ? dateFormat.format(Date.parse(selectedItem.sendAt))
                       : 'Unavailable'}
                   </span>
                 </div>
                 {selectedItem.hasDraft && (
-                  <p className="pt-1 text-[11px] text-zinc-600">
+                  <p className="pt-1 text-[11px] text-muted-foreground">
                     Cancel send to move this message back to Drafts if you need to edit the body or attachments.
                   </p>
                 )}
@@ -433,16 +433,16 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
 
       {/* Reschedule / Cancel Dialog */}
       <Dialog open={Boolean(dialog)} onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-zinc-200 bg-white">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-border bg-card">
           <DialogHeader>
-            <DialogTitle className="font-headline text-base font-bold text-zinc-950">
+            <DialogTitle className="font-headline text-base font-bold text-foreground">
               {dialog?.mode === 'time'
                 ? 'Choose a send time'
                 : dialog?.item.status === 'failed'
                 ? 'Remove from Scheduled?'
                 : 'Cancel this send?'}
             </DialogTitle>
-            <DialogDescription className="text-xs text-zinc-600">
+            <DialogDescription className="text-xs text-muted-foreground">
               {dialog?.mode === 'time'
                 ? 'Times use your device’s time zone.'
                 : dialog?.item.hasDraft
@@ -452,14 +452,14 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
           </DialogHeader>
           <form className="min-w-0 space-y-4" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
             {dialog?.mode === 'time' && (
-              <label className="block text-xs font-semibold text-zinc-800">
+              <label className="block text-xs font-semibold text-foreground">
                 Date and time
                 <input
                   type="datetime-local"
                   required
                   value={time}
                   onChange={(event) => { setTime(event.target.value); setError(''); }}
-                  className="mt-1.5 block h-9 w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-2.5 text-sm text-zinc-950 focus:border-zinc-500 focus:outline-none"
+                  className="mt-1.5 block h-9 w-full min-w-0 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground focus:border-ring focus:outline-none"
                 />
               </label>
             )}
@@ -469,14 +469,14 @@ export function ScheduledMessages({ onCompose }: { onCompose: () => void }) {
                 type="button"
                 disabled={busy}
                 onClick={() => setDialog(null)}
-                className="h-8 rounded-lg border border-zinc-200 bg-white px-3.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
+                className="h-8 rounded-lg border border-border bg-card px-3.5 text-xs font-medium text-foreground/90 hover:bg-muted disabled:opacity-50"
               >
                 {dialog?.mode === 'time' ? 'Close' : 'Go back'}
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="h-8 rounded-lg bg-zinc-950 px-4 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+                className="h-8 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               >
                 {busy
                   ? 'Saving…'

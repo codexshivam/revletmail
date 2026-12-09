@@ -1347,7 +1347,7 @@ export function FloatingComposeModal() {
         <Button
           size="sm"
           variant="ghost"
-          className="h-9 px-2.5 text-xs text-zinc-200 font-semibold hover:bg-zinc-800 hover:text-white"
+          className="h-9 px-2.5 text-xs text-primary-foreground/80 font-semibold hover:bg-primary/90 hover:text-primary-foreground"
           onClick={() => {
             if (!undoAvailable) return;
             undoAvailable = false;
@@ -1385,7 +1385,7 @@ export function FloatingComposeModal() {
         <div
           aria-hidden="true"
           onClick={() => setIsExpanded(false)}
-          className="fixed inset-0 z-40 hidden bg-zinc-950/35 backdrop-blur-[1px] sm:block"
+          className="fixed inset-0 z-40 hidden bg-primary backdrop-blur-[1px] sm:block"
         />
       )}
       <div
@@ -1394,21 +1394,21 @@ export function FloatingComposeModal() {
         role="region"
         style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
         className={cn(
-          'fixed z-50 flex flex-col overflow-hidden bg-white',
+          'fixed z-50 flex flex-col overflow-hidden bg-card',
           // Mobile screen: full screen with safe-area padding
           'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
           // Desktop / tablet: Gmail-style bottom-docked floating or centered full-height expanded
           isMinimized
-            ? 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-80 sm:h-11 sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-zinc-200 sm:shadow-xl'
+            ? 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-80 sm:h-11 sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-border sm:shadow-xl'
             : isExpanded
-            ? 'sm:inset-0 sm:m-auto sm:w-[min(92vw,68rem)] sm:h-[90dvh] sm:rounded-xl sm:border sm:border-zinc-200 sm:shadow-2xl'
-            : 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-[min(36rem,calc(100vw-2rem))] sm:h-[min(37rem,calc(100dvh-2rem))] sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-zinc-200 sm:shadow-2xl'
+            ? 'sm:inset-0 sm:m-auto sm:w-[min(92vw,68rem)] sm:h-[90dvh] sm:rounded-xl sm:border sm:border-border sm:shadow-2xl'
+            : 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-[min(36rem,calc(100vw-2rem))] sm:h-[min(37rem,calc(100dvh-2rem))] sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-border sm:shadow-2xl'
         )}
       >
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-zinc-200/80 bg-white px-4 text-zinc-950 sm:min-h-11 sm:px-5"
+        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-card px-4 text-foreground sm:min-h-11 sm:px-5"
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1417,13 +1417,13 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               handleCloseModal();
             }}
-            className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-zinc-700 hover:bg-zinc-100 sm:hidden"
+            className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-foreground/90 hover:bg-muted sm:hidden"
             title="Close"
             aria-label="Close composer"
           >
             <X className="w-5 h-5" />
           </button>
-          <span className="min-w-0 truncate text-base font-semibold tracking-tight text-zinc-950 sm:text-sm">
+          <span className="min-w-0 truncate text-base font-semibold tracking-tight text-foreground sm:text-sm">
             {isMinimized && composeState.subject.trim()
               ? composeState.subject
               : composeState.replyInReplyTo?.length ? 'Reply' : 'New Email'}
@@ -1436,7 +1436,7 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               setIsMinimized(!isMinimized);
             }}
-            className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded-md transition-colors hidden sm:block"
+            className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors hidden sm:block"
             title={isMinimized ? 'Expand' : 'Minimize'}
           >
             <Minimize2 className="w-3.5 h-3.5" />
@@ -1448,7 +1448,7 @@ export function FloatingComposeModal() {
               setIsExpanded(!isExpanded);
               setIsMinimized(false);
             }}
-            className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded-md transition-colors hidden sm:block"
+            className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors hidden sm:block"
             title={isExpanded ? 'Restore' : 'Maximize'}
           >
             <Maximize2 className="w-3.5 h-3.5" />
@@ -1459,7 +1459,7 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               handleCloseModal();
             }}
-            className="p-1.5 text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 rounded-md transition-colors hidden sm:block"
+            className="p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors hidden sm:block"
             title="Close"
             aria-label="Close composer"
           >
@@ -1498,7 +1498,7 @@ export function FloatingComposeModal() {
                     ? 'Cc recipients'
                     : 'Add another...',
                 visible: showCc,
-                rowBg: 'bg-zinc-50/50',
+                rowBg: 'bg-muted',
               },
               {
                 field: 'bcc' as const,
@@ -1511,7 +1511,7 @@ export function FloatingComposeModal() {
                     ? 'Bcc recipients'
                     : 'Add another...',
                 visible: showBcc,
-                rowBg: 'bg-zinc-50/50',
+                rowBg: 'bg-muted',
               },
             ] as const
           )
@@ -1543,15 +1543,15 @@ export function FloatingComposeModal() {
                     } catch {}
                   }}
                   className={cn(
-                    'px-4 py-2 sm:px-5 border-b border-zinc-200/80 relative',
+                    'px-4 py-2 sm:px-5 border-b border-border relative',
                     cfg.rowBg
                   )}
                 >
                   <div className="flex items-start gap-2">
-                    <span className="text-xs font-medium text-zinc-500 w-10 shrink-0 pt-1.5 flex items-center gap-1">
+                    <span className="text-xs font-medium text-muted-foreground w-10 shrink-0 pt-1.5 flex items-center gap-1">
                       {cfg.label}:
                       {list.length > 2 && (
-                        <span className="text-[11px] font-mono text-zinc-500 bg-zinc-200/80 px-1 rounded font-semibold">
+                        <span className="text-[11px] font-mono text-muted-foreground bg-secondary px-1 rounded font-semibold">
                           {list.length}
                         </span>
                       )}
@@ -1583,13 +1583,13 @@ export function FloatingComposeModal() {
                             className={cn(
                               'inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing select-none',
                               valid
-                                ? 'bg-white text-zinc-900 border-zinc-200 hover:bg-zinc-50'
+                                ? 'bg-card text-foreground border-border hover:bg-muted'
                                 : 'bg-red-50 text-red-800 border-red-300'
                             )}
                           >
                             <span className={cn(
                               'grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-bold uppercase',
-                              valid ? 'bg-zinc-900 text-white' : 'bg-red-600 text-white'
+                              valid ? 'bg-primary text-primary-foreground' : 'bg-red-600 text-primary-foreground'
                             )}>
                               {(chipLabel.charAt(0) || '?')}
                             </span>
@@ -1610,7 +1610,7 @@ export function FloatingComposeModal() {
                               className={cn(
                                 'rounded-full p-0.5 transition-colors',
                                 valid
-                                  ? 'text-zinc-400 hover:text-zinc-800 hover:bg-zinc-300/60'
+                                  ? 'text-muted-foreground hover:text-foreground hover:bg-secondary'
                                   : 'text-red-500 hover:text-red-800 hover:bg-red-100'
                               )}
                               aria-label={`Remove ${email}`}
@@ -1710,7 +1710,7 @@ export function FloatingComposeModal() {
                           }
                         }}
                         placeholder={cfg.placeholder}
-                        className="flex-1 min-w-[140px] text-base sm:text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none py-1 bg-transparent"
+                        className="flex-1 min-w-[140px] text-base sm:text-xs text-foreground placeholder:text-muted-foreground focus:outline-none py-1 bg-transparent"
                       />
                     </div>
 
@@ -1723,7 +1723,7 @@ export function FloatingComposeModal() {
                               setShowCc(true);
                               setTimeout(() => ccInputRef.current?.focus(), 0);
                             }}
-                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 transition-colors sm:min-h-8"
+                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors sm:min-h-8"
                           >
                             Cc
                           </button>
@@ -1735,7 +1735,7 @@ export function FloatingComposeModal() {
                               setShowBcc(true);
                               setTimeout(() => bccInputRef.current?.focus(), 0);
                             }}
-                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950 transition-colors sm:min-h-8"
+                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors sm:min-h-8"
                           >
                             Bcc
                           </button>
@@ -1752,8 +1752,8 @@ export function FloatingComposeModal() {
 
                   {/* Anchored Directory & Recent Contacts Autocomplete Dropdown */}
                   {isDropdownOpen && (
-                    <div className="absolute left-14 right-4 top-full mt-1 bg-white border border-zinc-200 rounded-lg shadow-lg z-40 py-1 max-h-52 overflow-y-auto">
-                      <div className="px-3 py-1 text-[11px] font-medium text-zinc-400 ">
+                    <div className="absolute left-14 right-4 top-full mt-1 bg-card border border-border rounded-lg shadow-lg z-40 py-1 max-h-52 overflow-y-auto">
+                      <div className="px-3 py-1 text-[11px] font-medium text-muted-foreground ">
                         Contacts &amp; Directory
                       </div>
                       {directorySuggestions.map((item, idx) => {
@@ -1768,8 +1768,8 @@ export function FloatingComposeModal() {
                             className={cn(
                               'flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors sm:min-h-9',
                               isHighlighted
-                                ? 'bg-zinc-950 text-white'
-                                : 'hover:bg-zinc-100 text-zinc-900'
+                                ? 'bg-primary text-primary-foreground'
+                                : 'hover:bg-muted text-foreground'
                             )}
                           >
                             <div className="flex items-center gap-2 min-w-0">
@@ -1777,7 +1777,7 @@ export function FloatingComposeModal() {
                                 <UserCheck
                                   className={cn(
                                     'w-3.5 h-3.5 shrink-0',
-                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                    isHighlighted ? 'text-primary-foreground' : 'text-muted-foreground'
                                   )}
                                 />
                               )}
@@ -1785,7 +1785,7 @@ export function FloatingComposeModal() {
                                 <AtSign
                                   className={cn(
                                     'w-3.5 h-3.5 shrink-0',
-                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                    isHighlighted ? 'text-primary-foreground' : 'text-muted-foreground'
                                   )}
                                 />
                               )}
@@ -1793,7 +1793,7 @@ export function FloatingComposeModal() {
                                 <Users
                                   className={cn(
                                     'w-3.5 h-3.5 shrink-0',
-                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                    isHighlighted ? 'text-primary-foreground' : 'text-muted-foreground'
                                   )}
                                 />
                               )}
@@ -1801,7 +1801,7 @@ export function FloatingComposeModal() {
                                 <User
                                   className={cn(
                                     'w-3.5 h-3.5 shrink-0',
-                                    isHighlighted ? 'text-white' : 'text-zinc-500'
+                                    isHighlighted ? 'text-primary-foreground' : 'text-muted-foreground'
                                   )}
                                 />
                               )}
@@ -1810,7 +1810,7 @@ export function FloatingComposeModal() {
                             <span
                               className={cn(
                                 'min-w-0 max-w-[52%] truncate text-xs',
-                                isHighlighted ? 'text-white/80' : 'text-zinc-500'
+                                isHighlighted ? 'text-white/80' : 'text-muted-foreground'
                               )}
                             >
                               {item.email}
@@ -1827,7 +1827,7 @@ export function FloatingComposeModal() {
           {/* Subject Row — sleek inline Gmail-style input */}
           <div className={cn(
             'shrink-0 border-b px-4 py-1.5 sm:px-5',
-            subjectError ? 'border-red-400 bg-red-50/30' : 'border-zinc-200'
+            subjectError ? 'border-red-400 bg-red-50/30' : 'border-border'
           )}>
             <div className="flex min-h-9 items-center gap-2">
               <label htmlFor={subjectId} className="sr-only">
@@ -1855,15 +1855,15 @@ export function FloatingComposeModal() {
                   }
                 }}
                 placeholder="Subject"
-                className="min-w-0 flex-1 bg-transparent py-1 text-base sm:text-sm font-medium text-zinc-950 outline-none placeholder:font-normal placeholder:text-zinc-500"
+                className="min-w-0 flex-1 bg-transparent py-1 text-base sm:text-sm font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
               />
               <div className="flex shrink-0 items-center gap-2">
                 {draftStatus !== 'idle' && (
-                  <div className="flex items-center gap-1 text-[11px] font-medium text-zinc-500" role="status">
+                  <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground" role="status">
                     {draftStatus === 'saving' && 'Saving…'}
                 {draftStatus === 'saved' && (
                   <>
-                    <Check className="size-3 text-zinc-600" aria-hidden="true" />
+                    <Check className="size-3 text-muted-foreground" aria-hidden="true" />
                     <span>Saved{lastSavedAt ? ` at ${lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</span>
                   </>
                 )}
@@ -1871,7 +1871,7 @@ export function FloatingComposeModal() {
                   </div>
                 )}
                 {showSubjectCount && (
-                  <span id={`${subjectId}-count`} className="text-[11px] tabular-nums text-zinc-500">
+                  <span id={`${subjectId}-count`} className="text-[11px] tabular-nums text-muted-foreground">
                     {composeState.subject.length}/{MAIL_SUBJECT_MAX_LENGTH}
                   </span>
                 )}
@@ -1885,7 +1885,7 @@ export function FloatingComposeModal() {
                       updateComposeState({ subject: '' });
                       subjectInputRef.current?.focus();
                     }}
-                    className="grid size-7 shrink-0 place-items-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <X className="size-3.5" aria-hidden="true" />
                   </button>
@@ -1912,12 +1912,12 @@ export function FloatingComposeModal() {
               handleFileUpload(e.dataTransfer.files);
             }}
             className={cn(
-              'relative flex flex-1 flex-col space-y-2 bg-white px-4 py-3.5 sm:px-5 transition-colors',
-              isDragging ? 'bg-zinc-100/80 border-2 border-dashed border-zinc-400' : ''
+              'relative flex flex-1 flex-col space-y-2 bg-card px-4 py-3.5 sm:px-5 transition-colors',
+              isDragging ? 'bg-muted border-2 border-dashed border-ring' : ''
             )}
           >
             {isDragging && (
-              <div className="absolute inset-0 bg-zinc-100/85 flex flex-col items-center justify-center pointer-events-none z-10 text-zinc-900">
+              <div className="absolute inset-0 bg-muted flex flex-col items-center justify-center pointer-events-none z-10 text-foreground">
                 <UploadCloud className="mb-2 size-7" />
                 <span className="font-semibold text-xs">Drop files to attach them</span>
               </div>
@@ -1969,12 +1969,12 @@ export function FloatingComposeModal() {
                 }
               }}
               className={cn(
-                'flex-1 bg-white outline-none text-base sm:text-sm text-zinc-900 leading-relaxed [overflow-wrap:anywhere] empty:before:content-[attr(data-placeholder)] empty:before:text-zinc-400 [&_blockquote]:border-l-2 [&_blockquote]:border-zinc-300 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-600 [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5',
+                'flex-1 bg-card outline-none text-base sm:text-sm text-foreground leading-relaxed [overflow-wrap:anywhere] empty:before:content-[attr(data-placeholder)] empty:before:text-muted-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-input [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5',
                 isExpanded ? 'min-h-[380px]' : 'min-h-[220px]'
               )}
             />
             {isUploadingAttachment && (
-              <div className="flex items-center gap-1.5 text-xs text-zinc-900 pt-1">
+              <div className="flex items-center gap-1.5 text-xs text-foreground pt-1">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>Uploading attachment…</span>
               </div>
@@ -1986,13 +1986,13 @@ export function FloatingComposeModal() {
                 <button
                   type="button"
                   onClick={() => setShowQuotedText(!showQuotedText)}
-                  className="min-h-11 rounded-lg bg-zinc-100 px-3 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-200 sm:min-h-8"
+                  className="min-h-11 rounded-lg bg-muted px-3 text-xs font-medium text-foreground/90 transition-colors hover:bg-secondary sm:min-h-8"
                   aria-expanded={showQuotedText}
                 >
                   {showQuotedText ? 'Hide earlier message' : 'Show earlier message'}
                 </button>
                 {showQuotedText && (
-                  <div className="mt-2.5 pl-3 border-l-2 border-zinc-300 text-xs text-zinc-500 whitespace-pre-wrap font-sans leading-relaxed">
+                  <div className="mt-2.5 pl-3 border-l-2 border-input text-xs text-muted-foreground whitespace-pre-wrap font-sans leading-relaxed">
                     {quotedText}
                   </div>
                 )}
@@ -2013,21 +2013,21 @@ export function FloatingComposeModal() {
 
             <span className="sr-only" role="status">{uploadAnnouncement}</span>
             {(attachments.length > 0 || pendingUploads.length > 0) && (
-              <div className="space-y-1.5 pt-2 border-t border-zinc-100">
-                <span className="text-[11px] font-medium text-zinc-400 ">
+              <div className="space-y-1.5 pt-2 border-t border-border">
+                <span className="text-[11px] font-medium text-muted-foreground ">
                   Attachments ({attachments.length}{pendingUploads.length > 0 ? ` + ${pendingUploads.length} pending` : ''})
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {attachments.map((att) => (
                     <div
                       key={att.blobId}
-                      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-zinc-50 border border-zinc-200 text-xs"
+                      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-muted border border-border text-xs"
                     >
-                      <FileText className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                      <span className="font-medium text-zinc-800 truncate max-w-[180px]">
+                      <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <span className="font-medium text-foreground truncate max-w-[180px]">
                         {att.name}
                       </span>
-                      <span className="text-[11px] text-zinc-400 font-mono">
+                      <span className="text-[11px] text-muted-foreground font-mono">
                         {(att.size / 1024).toFixed(0)} KB
                       </span>
                       <button
@@ -2050,7 +2050,7 @@ export function FloatingComposeModal() {
                             } : {}),
                           });
                         }}
-                        className="text-zinc-400 hover:text-red-600"
+                        className="text-muted-foreground hover:text-red-600"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -2063,16 +2063,16 @@ export function FloatingComposeModal() {
                         'inline-flex items-center gap-2 px-2.5 py-1 rounded-md border text-xs',
                         u.status === 'failed'
                           ? 'bg-red-50 border-red-200 text-red-700'
-                          : 'bg-amber-50 border-amber-200 text-amber-800'
+                          : 'bg-status-pending-surface border-status-pending/30 text-status-pending'
                       )}
                     >
                       <FileText className="w-3.5 h-3.5 shrink-0" />
                       <span className="font-medium truncate max-w-[160px]">{u.name}</span>
                       {u.status === 'uploading' ? (
                         <>
-                          <div className="w-16 h-1.5 shrink-0 rounded-full bg-zinc-200 overflow-hidden">
+                          <div className="w-16 h-1.5 shrink-0 rounded-full bg-secondary overflow-hidden">
                             <div
-                              className="h-full bg-zinc-900 transition-all duration-300"
+                              className="h-full bg-primary transition-all duration-300"
                               style={{ width: `${Math.min(100, Math.max(0, u.percent ?? 0))}%` }}
                               role="progressbar"
                               aria-valuenow={u.percent}
@@ -2136,10 +2136,10 @@ export function FloatingComposeModal() {
 
           {/* Docked Gmail-Style Formatting Toolbar & Inline Link Popover */}
           {showFormattingBar && (
-            <div className="px-4 py-1.5 border-t border-zinc-100 bg-white flex flex-col gap-1.5 shrink-0">
+            <div className="px-4 py-1.5 border-t border-border bg-card flex flex-col gap-1.5 shrink-0">
               {showLinkPopover && (
-                <div className="flex items-center gap-1.5 p-1.5 rounded-lg border border-zinc-200 bg-zinc-50 text-xs">
-                  <Link2 className="w-3.5 h-3.5 text-zinc-500 shrink-0 ml-1" />
+                <div className="flex items-center gap-1.5 p-1.5 rounded-lg border border-border bg-muted text-xs">
+                  <Link2 className="w-3.5 h-3.5 text-muted-foreground shrink-0 ml-1" />
                   <input
                     type="url"
                     value={linkUrlInput}
@@ -2155,46 +2155,46 @@ export function FloatingComposeModal() {
                     }}
                     placeholder="https://example.com"
                     autoFocus
-                    className="min-w-0 flex-1 bg-white border border-zinc-200 rounded px-2 py-1 text-xs text-zinc-900 focus:outline-none focus:border-zinc-900"
+                    className="min-w-0 flex-1 bg-card border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-primary"
                   />
-                  <Button type="button" size="sm" onClick={applyInlineLink} className="h-7 px-2.5 text-xs bg-zinc-950 text-white hover:bg-zinc-800">
+                  <Button type="button" size="sm" onClick={applyInlineLink} className="h-7 px-2.5 text-xs bg-primary text-primary-foreground hover:bg-primary/90">
                     Apply
                   </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setShowLinkPopover(false)} className="h-7 px-2 text-xs text-zinc-600">
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setShowLinkPopover(false)} className="h-7 px-2 text-xs text-muted-foreground">
                     Cancel
                   </Button>
                 </div>
               )}
               <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain">
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.bold ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bold (Cmd/Ctrl+B)" aria-label="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.bold ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Bold (Cmd/Ctrl+B)" aria-label="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
                   <Bold className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.italic ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Italic (Cmd/Ctrl+I)" aria-label="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.italic ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Italic (Cmd/Ctrl+I)" aria-label="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
                   <Italic className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.underline ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Underline (Cmd/Ctrl+U)" aria-label="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.underline ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Underline (Cmd/Ctrl+U)" aria-label="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
                   <Underline className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.strikeThrough ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Strikethrough" aria-label="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.strikeThrough ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Strikethrough" aria-label="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
                   <Strikethrough className="w-3.5 h-3.5" />
                 </Button>
-                <div className="w-px h-4 bg-zinc-200 mx-1" />
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertUnorderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Bulleted list" aria-label="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
+                <div className="w-px h-4 bg-secondary mx-1" />
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertUnorderedList ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Bulleted list" aria-label="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
                   <List className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertOrderedList ? 'bg-zinc-200 text-zinc-950' : 'text-zinc-600 hover:text-zinc-900')} title="Numbered list" aria-label="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertOrderedList ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Numbered list" aria-label="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
                   <ListOrdered className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Quote" aria-label="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Quote" aria-label="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
                   <Quote className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert link (Cmd/Ctrl+K)" aria-label="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Insert link (Cmd/Ctrl+K)" aria-label="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
                   <Link2 className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Insert inline image" aria-label="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Insert inline image" aria-label="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
                   <ImagePlus className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-zinc-600 hover:text-zinc-900" title="Clear formatting" aria-label="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
+                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Clear formatting" aria-label="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
                   <RemoveFormatting className="w-3.5 h-3.5" />
                 </Button>
 
@@ -2203,7 +2203,7 @@ export function FloatingComposeModal() {
           )}
 
           {/* Quick Action Toolbar Row */}
-          <div className="flex shrink-0 items-center gap-0.5 border-t border-zinc-100 bg-white px-4 py-1.5 sm:px-5">
+          <div className="flex shrink-0 items-center gap-0.5 border-t border-border bg-card px-4 py-1.5 sm:px-5">
             <Button
               type="button"
               variant="ghost"
@@ -2212,8 +2212,8 @@ export function FloatingComposeModal() {
               className={cn(
                 'size-8 shrink-0 rounded-md p-0 transition-colors',
                 showFormattingBar
-                  ? 'bg-zinc-200/80 text-zinc-950'
-                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
+                  ? 'bg-secondary text-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
               )}
               aria-label="Formatting options"
               aria-pressed={showFormattingBar}
@@ -2229,7 +2229,7 @@ export function FloatingComposeModal() {
               onClick={() => fileInputRef.current?.click()}
               aria-label="Attach files"
               title="Attach files"
-              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              className="size-8 shrink-0 rounded-md p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <Paperclip aria-hidden="true" className="w-4 h-4" />
             </Button>
@@ -2242,7 +2242,7 @@ export function FloatingComposeModal() {
                 setShowFormattingBar(true);
                 openInlineLinkPopover();
               }}
-              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              className="size-8 shrink-0 rounded-md p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
               title="Insert link (Cmd/Ctrl+K)"
               aria-label="Insert link"
             >
@@ -2254,7 +2254,7 @@ export function FloatingComposeModal() {
               variant="ghost"
               size="sm"
               onClick={() => inlineImageInputRef.current?.click()}
-              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              className="size-8 shrink-0 rounded-md p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
               title="Insert inline image"
               aria-label="Insert inline image"
             >
@@ -2267,7 +2267,7 @@ export function FloatingComposeModal() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+                  className="size-8 shrink-0 rounded-md p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
                   aria-label="Insert template"
                   title="Templates"
                 >
@@ -2275,11 +2275,11 @@ export function FloatingComposeModal() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64 text-xs">
-                <div className="px-2 py-1 text-[11px] font-semibold text-zinc-400 flex items-center justify-between">
+                <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
                   <span>Templates</span>
                 </div>
                 {userSnippets.length === 0 ? (
-                  <div className="px-3 py-2 text-zinc-400 text-xs italic">
+                  <div className="px-3 py-2 text-muted-foreground text-xs italic">
                     No templates yet
                   </div>
                 ) : (
@@ -2289,7 +2289,7 @@ export function FloatingComposeModal() {
                       onClick={() => handleApplySnippet(tmpl.body)}
                       className="cursor-pointer"
                     >
-                      <FileText className="w-3.5 h-3.5 mr-2 text-slate-500 shrink-0" />
+                      <FileText className="w-3.5 h-3.5 mr-2 text-muted-foreground shrink-0" />
                       <span className="truncate">{tmpl.title}</span>
                     </DropdownMenuItem>
                   ))
@@ -2303,9 +2303,9 @@ export function FloatingComposeModal() {
                       );
                     }
                   }}
-                  className="cursor-pointer text-zinc-900 hover:text-zinc-700 font-medium"
+                  className="cursor-pointer text-foreground hover:text-foreground/90 font-medium"
                 >
-                  <Settings className="w-3.5 h-3.5 mr-2 text-zinc-900" />
+                  <Settings className="w-3.5 h-3.5 mr-2 text-foreground" />
                   <span>Manage templates</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -2316,7 +2316,7 @@ export function FloatingComposeModal() {
               variant="ghost"
               size="sm"
               onClick={() => applyFormatCommand('removeFormat')}
-              className="size-8 shrink-0 rounded-md p-0 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
+              className="size-8 shrink-0 rounded-md p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
               title="Clear formatting"
               aria-label="Clear formatting"
             >
@@ -2325,10 +2325,10 @@ export function FloatingComposeModal() {
           </div>
 
           {/* Bottom Action Footer: From pill on left, Discard + Split Send pill on right */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-zinc-200/80 bg-white px-4 py-2.5 sm:px-5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card px-4 py-2.5 sm:px-5">
             {/* From: Pill Selector */}
             <div className="flex min-w-0 items-center gap-2">
-              <span className="text-xs font-medium text-zinc-500 shrink-0">From:</span>
+              <span className="text-xs font-medium text-muted-foreground shrink-0">From:</span>
               <Select
                 value={selectedIdentity.id}
                 onValueChange={(val) =>
@@ -2337,10 +2337,10 @@ export function FloatingComposeModal() {
               >
                 <SelectTrigger
                   aria-label="Send from"
-                  className="h-9 max-w-[220px] sm:max-w-[260px] rounded-full border border-zinc-200 bg-white pl-1.5 pr-3 text-xs font-medium text-zinc-900 shadow-none hover:bg-zinc-50 [&>span]:min-w-0 [&>span]:truncate"
+                  className="h-9 max-w-[220px] sm:max-w-[260px] rounded-full border border-border bg-card pl-1.5 pr-3 text-xs font-medium text-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-900 text-[10px] font-bold uppercase text-white">
+                    <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold uppercase text-primary-foreground">
                       {(selectedIdentity.name || selectedIdentity.email || 'U').charAt(0)}
                     </span>
                     <span className="truncate">{selectedIdentity.email}</span>
@@ -2351,17 +2351,17 @@ export function FloatingComposeModal() {
                     <SelectItem
                       key={idItem.id}
                       value={idItem.id}
-                      className="text-xs group cursor-pointer focus:bg-zinc-950 focus:text-white data-[highlighted]:bg-zinc-950 data-[highlighted]:text-white"
+                      className="text-xs group cursor-pointer focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
                     >
                       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-                        <span className="min-w-0 truncate font-medium text-zinc-900 group-data-[highlighted]:!text-white group-focus:!text-white">
+                        <span className="min-w-0 truncate font-medium text-foreground group-data-[highlighted]:!text-primary-foreground group-focus:!text-primary-foreground">
                           {idItem.name}
                         </span>
-                        <span className="min-w-0 truncate text-zinc-600 group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
+                        <span className="min-w-0 truncate text-muted-foreground group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
                           &lt;{idItem.email}&gt;
                         </span>
                         {idItem.isPrimary && (
-                          <span className="hidden sm:inline-flex shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded bg-zinc-900 text-white group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-white group-focus:!bg-white/20 group-focus:!text-white">
+                          <span className="hidden sm:inline-flex shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded bg-primary text-primary-foreground group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-primary-foreground group-focus:!bg-white/20 group-focus:!text-primary-foreground">
                             Primary
                           </span>
                         )}
@@ -2378,7 +2378,7 @@ export function FloatingComposeModal() {
                 variant="ghost"
                 size="icon"
                 onClick={requestDiscard}
-                className="hidden size-9 rounded-full text-zinc-500 hover:bg-red-50 hover:text-red-700 sm:inline-flex"
+                className="hidden size-9 rounded-full text-muted-foreground hover:bg-red-50 hover:text-red-700 sm:inline-flex"
                 title="Discard draft"
                 aria-label="Discard draft"
               >
@@ -2387,7 +2387,7 @@ export function FloatingComposeModal() {
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" aria-label="More compose actions" className="grid size-9 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-100 sm:hidden">
+                  <button type="button" aria-label="More compose actions" className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted sm:hidden">
                     <MoreVertical size={18} aria-hidden="true" />
                   </button>
                 </DropdownMenuTrigger>
@@ -2395,7 +2395,7 @@ export function FloatingComposeModal() {
                   <DropdownMenuItem className="min-h-11" disabled={draftStatus === 'saving'} onSelect={() => void triggerSaveDraft(true)}>Save draft</DropdownMenuItem>
                   {userSnippets.length > 0 && <>
                     <DropdownMenuSeparator />
-                    <DropdownMenuLabel className="text-xs font-medium text-zinc-600">Insert template</DropdownMenuLabel>
+                    <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Insert template</DropdownMenuLabel>
                     {userSnippets.map((snippet) => (
                       <DropdownMenuItem key={snippet.id} className="min-h-11" onSelect={() => handleApplySnippet(snippet.body)}>{snippet.title}</DropdownMenuItem>
                     ))}
@@ -2406,13 +2406,13 @@ export function FloatingComposeModal() {
               </DropdownMenu>
 
               {/* Split Send Pill Button with Scheduled Send */}
-              <div className="inline-flex items-center rounded-full shadow-xs overflow-hidden border border-zinc-950 bg-zinc-950">
+              <div className="inline-flex items-center rounded-full shadow-xs overflow-hidden border border-primary bg-primary">
                 <Button
                   type="button"
                   disabled={deliveryDisabled}
                   data-mail-icon-motion
                   onClick={() => void handleSend()}
-                  className="h-9 px-4 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
+                  className="h-9 px-4 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
                 >
                   <span>
                     {uploadsInProgress
@@ -2435,7 +2435,7 @@ export function FloatingComposeModal() {
                     setScheduleError('');
                     setShowScheduleModal(true);
                   }}
-                  className="h-9 min-w-8 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white flex items-center justify-center transition"
+                  className="h-9 min-w-8 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground flex items-center justify-center transition"
                   title="Schedule send"
                 >
                   <ChevronDown className="w-3.5 h-3.5" />
@@ -2454,7 +2454,7 @@ export function FloatingComposeModal() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="min-h-11">Keep writing</AlertDialogCancel>
-            <AlertDialogAction className="min-h-11 bg-red-700 text-white hover:bg-red-800" onClick={() => void handleDiscardDraft()}>
+            <AlertDialogAction className="min-h-11 bg-red-700 text-primary-foreground hover:bg-red-800" onClick={() => void handleDiscardDraft()}>
               Discard draft
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -2465,7 +2465,7 @@ export function FloatingComposeModal() {
         if (!open) setEmptySubjectAction(null);
       }}>
         <AlertDialogContent
-          className="z-[80] w-[calc(100%-2rem)] max-w-sm rounded-xl border-zinc-200 bg-white"
+          className="z-[80] w-[calc(100%-2rem)] max-w-sm rounded-xl border-border bg-card"
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             subjectInputRef.current?.focus();
@@ -2513,7 +2513,7 @@ export function FloatingComposeModal() {
               Date and time
               <input type="datetime-local" required value={sendTime}
                 onChange={(event) => { setSendTime(event.target.value); setScheduleError(''); }}
-                className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-zinc-300 px-2 text-base" />
+                className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-input px-2 text-base" />
             </label>
             {scheduleError && <p role="alert" className="text-sm text-red-700">{scheduleError}</p>}
             <DialogFooter className="gap-2">

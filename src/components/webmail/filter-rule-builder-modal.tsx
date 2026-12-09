@@ -241,23 +241,23 @@ export function SieveRuleBuilderModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="w-full h-[100dvh] max-w-none max-h-none sm:w-[92vw] sm:max-w-3xl sm:h-[80vh] sm:max-h-[80vh] fixed inset-0 sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] rounded-none sm:rounded-2xl border-0 sm:border border-zinc-200 shadow-none sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-white text-zinc-950 [&>button]:hidden">
+      <DialogContent className="w-full h-[100dvh] max-w-none max-h-none sm:w-[92vw] sm:max-w-3xl sm:h-[80vh] sm:max-h-[80vh] fixed inset-0 sm:inset-auto sm:left-[50%] sm:top-[50%] sm:translate-x-[-50%] sm:translate-y-[-50%] rounded-none sm:rounded-2xl border-0 sm:border border-border shadow-none sm:shadow-2xl flex flex-col p-0 overflow-hidden bg-card text-foreground [&>button]:hidden">
         {/* Header */}
-        <div className="px-5 sm:px-6 py-4 border-b border-zinc-200/80 bg-white flex items-center justify-between shrink-0">
+        <div className="px-5 sm:px-6 py-4 border-b border-border bg-card flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-2.5 min-w-0">
             <button
               type="button"
               onClick={onClose}
-              className="sm:hidden p-1.5 -ml-1 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 rounded-lg transition-colors"
+              className="sm:hidden p-1.5 -ml-1 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors"
               title="Back"
             >
               <ChevronLeft className="w-5 h-5 stroke-[2.25]" />
             </button>
             <div className="min-w-0">
-              <DialogTitle className="text-lg font-semibold text-zinc-950 font-headline tracking-tight truncate">
+              <DialogTitle className="text-lg font-semibold text-foreground font-headline tracking-tight truncate">
                 Email Filter Rules
               </DialogTitle>
-              <DialogDescription className="text-xs text-zinc-500 font-normal hidden sm:block mt-0.5">
+              <DialogDescription className="text-xs text-muted-foreground font-normal hidden sm:block mt-0.5">
                 Automatically sort, star, or organize incoming emails matching specific criteria.
               </DialogDescription>
             </div>
@@ -265,7 +265,7 @@ export function SieveRuleBuilderModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-950 hover:bg-zinc-100 transition-colors"
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             title="Close (Esc)"
           >
             <X className="w-4 h-4" />
@@ -274,10 +274,10 @@ export function SieveRuleBuilderModal({
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 space-y-6 bg-white">
+        <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6 space-y-6 bg-card">
           {/* Rules List Header */}
           <div className="flex items-center justify-between gap-2">
-            <h4 className="text-xs font-semibold text-zinc-600">
+            <h4 className="text-xs font-semibold text-muted-foreground">
               Configured Rules ({rules.length})
             </h4>
             <div className="flex items-center gap-2">
@@ -291,9 +291,9 @@ export function SieveRuleBuilderModal({
                       window.dispatchEvent(new Event('revlet_sieve_run_now'));
                     }
                   }}
-                  className="h-8 text-xs font-medium border-zinc-200 text-zinc-800 hover:bg-zinc-50 gap-1.5"
+                  className="h-8 text-xs font-medium border-border text-foreground hover:bg-muted gap-1.5"
                 >
-                  <Play className="w-3 h-3 text-zinc-700" />
+                  <Play className="w-3 h-3 text-foreground/90" />
                   Run on loaded Inbox mail
                 </Button>
               )}
@@ -304,7 +304,7 @@ export function SieveRuleBuilderModal({
                     resetForm();
                     setIsCreating(true);
                   }}
-                  className="h-8 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium gap-1.5"
+                  className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Create Rule
@@ -317,10 +317,10 @@ export function SieveRuleBuilderModal({
           {isCreating && (
             <form
               onSubmit={handleCreateRule}
-              className="p-5 border border-zinc-200/90 bg-zinc-50/50 rounded-xl space-y-4 animate-in fade-in"
+              className="p-5 border border-border bg-muted rounded-xl space-y-4 animate-in fade-in"
             >
-              <div className="flex items-center justify-between border-b border-zinc-200/80 pb-2.5">
-                <span className="text-xs font-semibold text-zinc-700">
+              <div className="flex items-center justify-between border-b border-border pb-2.5">
+                <span className="text-xs font-semibold text-foreground/90">
                   {editingRuleId ? 'Edit Email Filter' : 'New Email Filter'}
                 </span>
                 <Button
@@ -328,30 +328,30 @@ export function SieveRuleBuilderModal({
                   variant="ghost"
                   size="sm"
                   onClick={resetForm}
-                  className="h-7 px-2 text-xs text-zinc-500 hover:text-zinc-950"
+                  className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
                 >
                   Cancel
                 </Button>
               </div>
 
               <div>
-                <Label className="text-xs font-semibold text-slate-800">Rule Name</Label>
+                <Label className="text-xs font-semibold text-foreground">Rule Name</Label>
                 <Input
                   placeholder="e.g. Invoices, Newsletters, High Priority"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="h-8 text-xs bg-white mt-1"
+                  className="h-8 text-xs bg-card mt-1"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <Label className="text-xs font-semibold text-slate-800">If Field</Label>
+                  <Label className="text-xs font-semibold text-foreground">If Field</Label>
                   <Select
                     value={conditionField}
                     onValueChange={(v: any) => setConditionField(v)}
                   >
-                    <SelectTrigger className="h-8 text-xs bg-white mt-1">
+                    <SelectTrigger className="h-8 text-xs bg-card mt-1">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -364,12 +364,12 @@ export function SieveRuleBuilderModal({
                 </div>
 
                 <div>
-                  <Label className="text-xs font-semibold text-slate-800">Condition</Label>
+                  <Label className="text-xs font-semibold text-foreground">Condition</Label>
                   <Select
                     value={conditionOperator}
                     onValueChange={(v: any) => setConditionOperator(v)}
                   >
-                    <SelectTrigger className="h-8 text-xs bg-white mt-1">
+                    <SelectTrigger className="h-8 text-xs bg-card mt-1">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -381,24 +381,24 @@ export function SieveRuleBuilderModal({
                 </div>
 
                 <div>
-                  <Label className="text-xs font-semibold text-slate-800">Value</Label>
+                  <Label className="text-xs font-semibold text-foreground">Value</Label>
                   <Input
                     placeholder="e.g. invoice or @example.com"
                     value={conditionValue}
                     onChange={(e) => setConditionValue(e.target.value)}
-                    className="h-8 text-xs bg-white mt-1"
+                    className="h-8 text-xs bg-card mt-1"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
-                  <Label className="text-xs font-semibold text-slate-800">Then Do</Label>
+                  <Label className="text-xs font-semibold text-foreground">Then Do</Label>
                   <Select
                     value={action}
                     onValueChange={(v: any) => setAction(v)}
                   >
-                    <SelectTrigger className="h-8 text-xs bg-white mt-1">
+                    <SelectTrigger className="h-8 text-xs bg-card mt-1">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -411,12 +411,12 @@ export function SieveRuleBuilderModal({
 
                 {action === 'apply_folder' && (
                   <div>
-                    <Label className="text-xs font-semibold text-slate-800">Destination Folder</Label>
+                    <Label className="text-xs font-semibold text-foreground">Destination Folder</Label>
                     <Select
                       value={actionTarget}
                       onValueChange={(v) => setActionTarget(v)}
                     >
-                      <SelectTrigger className="h-8 text-xs bg-white mt-1">
+                      <SelectTrigger className="h-8 text-xs bg-card mt-1">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -431,12 +431,12 @@ export function SieveRuleBuilderModal({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <label className="flex items-center gap-2 text-xs text-foreground/90 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={applyToExisting}
                     onChange={(e) => setApplyToExisting(e.target.checked)}
-                    className="rounded border-slate-300 text-zinc-900 focus:ring-zinc-900 cursor-pointer"
+                    className="rounded border-input text-foreground focus:ring-ring cursor-pointer"
                   />
                   <span>Also apply this filter to loaded Inbox mail</span>
                 </label>
@@ -444,7 +444,7 @@ export function SieveRuleBuilderModal({
                   size="sm"
                   type="submit"
                   disabled={isSavingRule}
-                  className="h-8 px-4 text-xs bg-zinc-950 hover:bg-zinc-800 text-white font-medium"
+                  className="h-8 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                 >
                   {isSavingRule ? 'Saving…' : editingRuleId ? 'Update filter' : 'Save filter'}
                 </Button>
@@ -460,30 +460,30 @@ export function SieveRuleBuilderModal({
 
           {/* Existing Rules List */}
           {isLoadingRules && rules.length === 0 ? (
-            <div className="p-6 text-center text-xs text-zinc-500">Loading filter rules…</div>
+            <div className="p-6 text-center text-xs text-muted-foreground">Loading filter rules…</div>
           ) : rules.length === 0 ? (
-            <div className="p-8 border border-dashed border-slate-200 rounded-xl text-center space-y-2 bg-slate-50/50">
-              <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center mx-auto text-slate-400">
+            <div className="p-8 border border-dashed border-border rounded-xl text-center space-y-2 bg-muted">
+              <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center mx-auto text-muted-foreground">
                 <Filter className="w-5 h-5" />
               </div>
-              <h5 className="text-xs font-semibold text-slate-700">No filter rules configured</h5>
-              <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+              <h5 className="text-xs font-semibold text-foreground/90">No filter rules configured</h5>
+              <p className="text-[11px] text-muted-foreground max-w-sm mx-auto">
                 Create rules to automatically sort, star, or route incoming messages matching specific senders or subjects.
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200/90 bg-white overflow-hidden">
+            <div className="divide-y divide-border rounded-xl border border-border bg-card overflow-hidden">
               {rules.map((rule) => (
-                <div key={rule.id} className="px-5 py-4 flex items-center justify-between text-xs hover:bg-zinc-50/70 transition-colors">
+                <div key={rule.id} className="px-5 py-4 flex items-center justify-between text-xs hover:bg-muted transition-colors">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-sm text-zinc-950">{rule.name}</span>
-                      <Badge variant="outline" className="text-[11px] font-mono text-zinc-600 border-zinc-200 bg-zinc-50">
+                      <span className="font-medium text-sm text-foreground">{rule.name}</span>
+                      <Badge variant="outline" className="text-[11px] font-mono text-muted-foreground border-border bg-muted">
                         If {rule.conditionField} {rule.conditionOperator} &ldquo;{rule.conditionValue}&rdquo;
                       </Badge>
                     </div>
-                    <div className="flex items-center space-x-1.5 text-zinc-500 text-xs">
-                      <ArrowRight className="w-3 h-3 text-zinc-400" />
+                    <div className="flex items-center space-x-1.5 text-muted-foreground text-xs">
+                      <ArrowRight className="w-3 h-3 text-muted-foreground" />
                       <span>
                         {rule.action === 'apply_folder' && `Move to ${rule.actionTarget}`}
                         {rule.action === 'star' && 'Star message'}
@@ -503,7 +503,7 @@ export function SieveRuleBuilderModal({
                       variant="ghost"
                       disabled={isSavingRule}
                       onClick={() => handleEditRule(rule)}
-                      className="h-8 w-8 p-0 text-zinc-400 hover:text-zinc-950 hover:bg-zinc-100"
+                      className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground hover:bg-muted"
                       title="Edit rule"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -513,7 +513,7 @@ export function SieveRuleBuilderModal({
                       variant="ghost"
                       disabled={isSavingRule}
                       onClick={() => handleDeleteRule(rule.id)}
-                      className="h-8 w-8 p-0 text-zinc-400 hover:text-red-600 hover:bg-red-50"
+                      className="h-8 w-8 p-0 text-muted-foreground hover:text-red-600 hover:bg-red-50"
                       title="Delete rule"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -526,13 +526,13 @@ export function SieveRuleBuilderModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-zinc-200/80 bg-white flex items-center justify-end text-xs shrink-0">
+        <div className="px-5 sm:px-6 py-3.5 border-t border-border bg-card flex items-center justify-end text-xs shrink-0">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={onClose}
-            className="h-9 px-4 text-xs font-medium border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50"
+            className="h-9 px-4 text-xs font-medium border-border bg-card text-foreground hover:bg-muted"
           >
             Done
           </Button>

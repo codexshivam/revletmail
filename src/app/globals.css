@@ -4,26 +4,100 @@
 
 @layer base {
   :root {
-    --background: 0 0% 98%; /* #FAFAFA Neutral Zinc-50 */
-    --foreground: 240 10% 3.9%; /* #09090B Sovereign Obsidian */
+    color-scheme: light;
+    --background: 207 22% 97.6%;
+    --foreground: 204 9% 10.8%;
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
+    --card-foreground: 204 9% 10.8%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-    --primary: 240 10% 3.9%; /* #09090B Sovereign Obsidian */
+    --popover-foreground: 204 9% 10.8%;
+    --primary: 240 10% 3.9%;
     --primary-foreground: 0 0% 98%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%; /* #F4F4F5 Zinc-100 */
-    --muted-foreground: 240 5.2% 33.9%; /* #52525B Architectural Slate */
-    --accent: 240 10% 3.9%;
-    --accent-foreground: 0 0% 98%;
+    --secondary: 240 5% 92%;
+    --secondary-foreground: 240 10% 11%;
+    --muted: 210 16% 96%;
+    --muted-foreground: 240 5% 35%;
+    --accent: 240 5% 92%;
+    --accent-foreground: 240 10% 11%;
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 5.9% 90%; /* #E4E4E7 Crisp Neutral Zinc-200 */
-    --input: 240 5.9% 90%;
+    --border: 214 32% 91%;
+    --input: 214 32% 91%;
     --ring: 240 10% 3.9%;
-    --radius: 0.25rem;
+    --radius: 0.5rem;
+
+    /* Charts & Status - Categorical (colorblind-safe) */
+    --chart-1: 221 83% 53%;
+    --chart-2: 142 71% 45%;
+    --chart-3: 38 92% 50%;
+    --chart-4: 0 72% 51%;
+    --chart-5: 262 83% 58%;
+
+    /* Semantic Aliases */
+    --color-action-primary: var(--primary);
+    --color-action-secondary: var(--secondary);
+    --color-action-tertiary: var(--muted);
+    --color-status-success: var(--chart-2);
+    --color-status-success-bg: 142 71% 95%;
+    --color-status-warning: var(--chart-3);
+    --color-status-pending: 36 88% 23%;
+    --color-status-warning-bg: 38 92% 95%;
+    --color-status-error: var(--destructive);
+    --color-status-error-bg: 0 84% 95%;
+    --color-status-info: var(--chart-1);
+    --color-status-info-bg: 221 83% 95%;
+    --color-surface-0: var(--background);
+    --color-surface-1: var(--card);
+    --color-surface-2: var(--muted);
+    --color-surface-3: var(--secondary);
+    --color-border-subtle: var(--border);
+    --color-border-default: var(--border);
+    --color-border-emphasis: var(--ring);
+  }
+
+  .dark {
+    color-scheme: dark;
+    --background: 240 10% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 240 6% 9%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 6% 9%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 0 0% 98%;
+    --primary-foreground: 240 10% 3.9%;
+    --secondary: 240 4% 16%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 4% 16%;
+    --muted-foreground: 240 5% 65%;
+    --accent: 240 4% 20%;
+    --accent-foreground: 0 0% 98%;
+    --destructive: 0 63% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 4% 20%;
+    --input: 240 4% 24%;
+    --ring: 240 5% 65%;
+
+    --chart-1: 217 91% 60%;
+    --chart-2: 142 69% 58%;
+    --chart-3: 38 92% 58%;
+    --chart-4: 0 63% 55%;
+    --chart-5: 262 83% 65%;
+
+    --color-status-success-bg: 142 40% 15%;
+    --color-status-warning-bg: 38 50% 15%;
+    --color-status-pending: 41 92% 73%;
+    --color-status-error-bg: 0 45% 15%;
+    --color-status-info-bg: 217 50% 15%;
+  }
+}
+
+@layer components {
+  .workspace-content {
+    @apply flex min-w-0 w-full flex-1 flex-col px-4 py-6 sm:px-6 xl:px-8;
+  }
+
+  .workspace-sections {
+    @apply flex min-w-0 flex-wrap items-center gap-2 border-b border-border pb-2;
   }
 }
 
@@ -37,6 +111,9 @@
   h1, h2, h3, h4, h5, h6 {
     @apply font-headline;
   }
+  code, kbd, samp, pre {
+    font-family: inherit;
+  }
 }
 
 .custom-scrollbar::-webkit-scrollbar {
@@ -47,45 +124,10 @@
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  @apply bg-slate-200 rounded-full;
+  @apply bg-border rounded-full;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  @apply bg-slate-300;
-}
-
-/* Ensure any blue background element (or hover/highlight state with blue bg) uses pure white text and icons */
-.bg-zinc-950,
-.bg-zinc-950 *,
-.bg-zinc-900,
-.bg-zinc-900 *,
-.hover\:bg-zinc-950:hover,
-.hover\:bg-zinc-950:hover *,
-.hover\:bg-zinc-900:hover,
-.hover\:bg-zinc-900:hover *,
-[data-highlighted].bg-zinc-950,
-[data-highlighted].bg-zinc-950 *,
-[data-highlighted].bg-zinc-900,
-[data-highlighted].bg-zinc-900 *,
-[data-highlighted][class*="bg-zinc-9"] {
-  color: #ffffff !important;
-}
-
-.bg-zinc-950 svg,
-.bg-zinc-950 svg *,
-.bg-zinc-900 svg,
-.bg-zinc-900 svg *,
-.hover\:bg-zinc-950:hover svg,
-.hover\:bg-zinc-950:hover svg *,
-.hover\:bg-zinc-900:hover svg,
-.hover\:bg-zinc-900:hover svg *,
-[data-highlighted].bg-zinc-950 svg,
-[data-highlighted].bg-zinc-950 svg *,
-[data-highlighted].bg-zinc-900 svg,
-[data-highlighted].bg-zinc-900 svg *,
-[data-highlighted][class*="bg-zinc-9"] svg,
-[data-highlighted][class*="bg-zinc-9"] svg * {
-  color: #ffffff !important;
-  stroke: #ffffff !important;
+  @apply bg-muted-foreground/40;
 }
 
 @media (prefers-reduced-motion: reduce) {

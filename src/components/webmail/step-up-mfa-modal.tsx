@@ -298,10 +298,10 @@ export function StepUpMfaModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md bg-white">
+      <DialogContent className="sm:max-w-md bg-card">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <ShieldCheck className="w-5 h-5 text-zinc-900" />
+            <ShieldCheck className="w-5 h-5 text-foreground" />
             Verification Required
           </DialogTitle>
           <DialogDescription className="text-xs">{actionLabel}</DialogDescription>
@@ -332,7 +332,7 @@ export function StepUpMfaModal({
 
           <TabsContent value="totp" className="space-y-3 pt-3">
             {!totpEnabled ? (
-              <p className="text-xs text-slate-500">Add an authenticator app in Sign-in security.</p>
+              <p className="text-xs text-muted-foreground">Add an authenticator app in Sign-in security.</p>
             ) : (
               <>
                 <Label className="text-xs">6-digit code</Label>
@@ -365,7 +365,7 @@ export function StepUpMfaModal({
 
           <TabsContent value="passkey" className="space-y-3 pt-3">
             {passkeyCount === 0 ? (
-              <p className="text-xs text-slate-500">Add a passkey in Sign-in security.</p>
+              <p className="text-xs text-muted-foreground">Add a passkey in Sign-in security.</p>
             ) : (
               <Button type="button" onClick={verifyPasskey} disabled={submitting} className="w-full">
                 {submitting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Use passkey
@@ -375,7 +375,7 @@ export function StepUpMfaModal({
 
           <TabsContent value="email" className="space-y-3 pt-3">
             {!secondaryVerified ? (
-              <p className="text-xs text-slate-500">Add a recovery email in Sign-in security.</p>
+              <p className="text-xs text-muted-foreground">Add a recovery email in Sign-in security.</p>
             ) : !emailSent ? (
               <Button type="button" variant="outline" onClick={sendEmailCode} disabled={submitting} className="w-full">
                 Send code
@@ -411,7 +411,7 @@ export function StepUpMfaModal({
 
           <TabsContent value="backup" className="space-y-3 pt-3">
             {backupRemaining === 0 ? (
-              <p className="text-xs text-slate-500">Get backup codes in Sign-in security.</p>
+              <p className="text-xs text-muted-foreground">Get backup codes in Sign-in security.</p>
             ) : (
               <>
                 <Label className="text-xs">Backup code ({backupRemaining} remaining)</Label>
