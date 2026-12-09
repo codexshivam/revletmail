@@ -185,10 +185,13 @@ export function matchStalwartAccountByEmail(
     }
   }
 
-  // 1. Exact primary email match
-  const exact = accList.find(
-    (a: any) => (a.emailAddress || '').toLowerCase().trim() === cleanEmail
-  );
+  // 1. Exact primary email match (via emailAddress or canonical name + domainId)
+  const exact = accList.find((a: any) => {
+    if ((a.emailAddress || '').toLowerCase().trim() === cleanEmail) return true;
+    const accName = (a.name || '').toLowerCase().trim();
+    const accDom = a.domainId ? domMap.get(String(a.domainId)) : undefined;
+    return Boolean(accName && accDom && `${accName}@${accDom}` === cleanEmail);
+  });
   if (exact) return exact;
 
   // 2. Domain-qualified alias match (no domainless fallback)
@@ -292,16 +295,18 @@ export async function resolveStalwartAccountIdForSession(session: {
         return authoritativeId;
       }
 
-      const domResult = await callStalwartJmap([
-        ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
-      ]);
-      const domList: any[] = (domResult.methodResponses || []).find(([name, , tag]: any) => name === 'x:Domain/get' && tag === 'domList')?.[1]?.list || [];
-      const matched = matchStalwartAccountByEmail(accList, domList, cleanEmail);
-      if (!matched || String(matched.id) !== String(authoritativeId)) {
-        throw new StalwartResolutionError('The mailbox account binding could not be verified.', 503, true);
+      if (accList.length > 0) {
+        const domResult = await callStalwartJmap([
+          ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
+        ]);
+        const domList: any[] = (domResult.methodResponses || []).find(([name, , tag]: any) => name === 'x:Domain/get' && tag === 'domList')?.[1]?.list || [];
+        const matched = matchStalwartAccountByEmail(accList, domList, cleanEmail);
+        if (!matched || String(matched.id) !== String(authoritativeId)) {
+          throw new StalwartResolutionError('The mailbox account binding could not be verified.', 503, true);
+        }
+        if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
+        return authoritativeId;
       }
-      if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
-      return authoritativeId;
     }
     try {
       const qData = await callStalwartJmap([
