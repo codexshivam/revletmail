@@ -185,10 +185,12 @@ export function matchStalwartAccountByEmail(
     }
   }
 
-  // 1. Exact primary email match (via emailAddress or canonical name + domainId)
+  // 1. Exact primary email match (via emailAddress, emails[], full name, or canonical name + domainId)
   const exact = accList.find((a: any) => {
     if ((a.emailAddress || '').toLowerCase().trim() === cleanEmail) return true;
+    if (Array.isArray(a.emails) && a.emails.some((e: any) => String(e || '').toLowerCase().trim() === cleanEmail)) return true;
     const accName = (a.name || '').toLowerCase().trim();
+    if (accName === cleanEmail) return true;
     const accDom = a.domainId ? domMap.get(String(a.domainId)) : undefined;
     return Boolean(accName && accDom && `${accName}@${accDom}` === cleanEmail);
   });
@@ -302,6 +304,16 @@ export async function resolveStalwartAccountIdForSession(session: {
         const domList: any[] = (domResult.methodResponses || []).find(([name, , tag]: any) => name === 'x:Domain/get' && tag === 'domList')?.[1]?.list || [];
         const matched = matchStalwartAccountByEmail(accList, domList, cleanEmail);
         if (!matched || String(matched.id) !== String(authoritativeId)) {
+          console.warn('[JMAP resolveStalwartAccountIdForSession] Binding mismatch', {
+            authoritativeId,
+            accId: accList[0]?.id,
+            accType: accList[0]?.['@type'],
+            accKeys: Object.keys(accList[0] || {}),
+            hasEmailAddress: Boolean(accList[0]?.emailAddress),
+            hasName: Boolean(accList[0]?.name),
+            hasDomainId: Boolean(accList[0]?.domainId),
+            domCount: domList.length,
+          });
           throw new StalwartResolutionError('The mailbox account binding could not be verified.', 503, true);
         }
         if (scopedKey) accountIdCache.set(scopedKey, { id: authoritativeId, cachedAt: Date.now() });
