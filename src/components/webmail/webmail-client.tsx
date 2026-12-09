@@ -4296,6 +4296,26 @@ export function JmapWebmailClient({
 
                   {!isReadOnlySharedView && (
                     <div className="flex items-center gap-0.5 md:hidden">
+                      {selectedEmail.folder !== 'drafts' && (
+                        <>
+                          <button
+                            type="button"
+                            className="grid size-11 place-items-center rounded-lg active:bg-muted"
+                            aria-label="Reply"
+                            onClick={() => openSmartReply(selectedEmail)}
+                          >
+                            <Reply className="size-4" />
+                          </button>
+                          <button
+                            type="button"
+                            className="grid size-11 place-items-center rounded-lg active:bg-muted"
+                            aria-label="Forward"
+                            onClick={() => openSmartForward(latestThreadMessage || selectedEmail)}
+                          >
+                            <Forward className="size-4" />
+                          </button>
+                        </>
+                      )}
                       {['spam', 'trash', 'archive', 'snoozed'].includes(selectedEmail.folder) ? (
                         <button type="button" className="grid size-11 place-items-center rounded-lg active:bg-muted"
                           aria-label={selectedEmail.folder === 'spam' ? 'Not spam' : 'Move to Inbox'}
@@ -4982,7 +5002,7 @@ export function JmapWebmailClient({
                   selectedEmail.folder !== 'drafts' &&
                   latestThreadMessage.folder !== 'drafts' &&
                   activeFolder !== 'drafts' && (
-                  <div className="pt-4 border-t border-border space-y-2">
+                  <div className="hidden md:block pt-4 border-t border-border space-y-2">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>
                         Reply as{" "}

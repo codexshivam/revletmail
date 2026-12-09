@@ -65,34 +65,44 @@ interface GmailSettingsModalProps {
   initialTab?: SettingsTab;
 }
 
-type ConsolidatedSettingsTab = 'experience' | 'identity' | 'mail-flow' | 'clients' | 'security';
-type LegacySettingsTab = 'general' | 'accounts' | 'snippets' | 'filters' | 'imap-pop' | 'app-passwords' | 'signin-security' | 'password' | 'data-privacy';
+type ConsolidatedSettingsTab =
+  | 'general'
+  | 'accounts'
+  | 'filters'
+  | 'imap-pop'
+  | 'signin-security'
+  | 'password-data'
+  | 'appearance';
+type LegacySettingsTab = 'experience' | 'identity' | 'mail-flow' | 'clients' | 'security' | 'snippets' | 'app-passwords' | 'password' | 'data-privacy';
 type SettingsTab = ConsolidatedSettingsTab | LegacySettingsTab;
-const CONSOLIDATED_TABS: ConsolidatedSettingsTab[] = ['experience', 'identity', 'mail-flow', 'clients', 'security'];
 
 function normalizeSettingsTab(tab?: string | null): ConsolidatedSettingsTab {
   switch (tab) {
-    case 'experience':
     case 'general':
-      return 'experience';
-    case 'identity':
+    case 'experience':
+      return 'general';
     case 'accounts':
+    case 'identity':
     case 'snippets':
-      return 'identity';
-    case 'mail-flow':
+      return 'accounts';
     case 'filters':
-      return 'mail-flow';
-    case 'clients':
+    case 'mail-flow':
+      return 'filters';
     case 'imap-pop':
+    case 'clients':
     case 'app-passwords':
-      return 'clients';
-    case 'security':
+      return 'imap-pop';
     case 'signin-security':
+    case 'security':
+      return 'signin-security';
+    case 'password-data':
     case 'password':
     case 'data-privacy':
-      return 'security';
+      return 'password-data';
+    case 'appearance':
+      return 'appearance';
     default:
-      return 'experience';
+      return 'general';
   }
 }
 
@@ -201,7 +211,7 @@ export function GmailSettingsModal({
     if (isOpen) loadMfa();
   }, [isOpen]);
 
-  const [activeTab, setActiveTab] = useState<ConsolidatedSettingsTab>('experience');
+  const [activeTab, setActiveTab] = useState<ConsolidatedSettingsTab>('general');
   const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     try {
@@ -418,11 +428,11 @@ export function GmailSettingsModal({
       imapExpungeAction !== (userSettings?.imapPop?.imapExpungeAction ?? 'archive') ||
       imapFolderSizeLimit !== (userSettings?.imapPop?.imapFolderSizeLimit ?? 'unlimited'));
   const dirtyByTab: Partial<Record<ConsolidatedSettingsTab, boolean>> = {
-    experience: generalDirty,
-    identity: identityDirty || snippetDirty,
-    'mail-flow': filtersDirty,
-    clients: imapPopDirty,
-    security: passwordDirty,
+    general: generalDirty,
+    accounts: identityDirty || snippetDirty,
+    filters: filtersDirty,
+    'imap-pop': imapPopDirty,
+    'password-data': passwordDirty,
   };
   const hasUnsavedChanges = Object.values(dirtyByTab).some(Boolean);
 
@@ -434,7 +444,7 @@ export function GmailSettingsModal({
       if (!initialTab && saved) target = normalizeSettingsTab(saved);
     } catch {}
     setActiveTab(target);
-    setMobileView(target === 'experience' ? 'menu' : 'detail');
+    setMobileView(target === 'general' ? 'menu' : 'detail');
   }, [isOpen, initialTab, settingsTabStorageKey]);
 
   const switchTab = (next: SettingsTab) => {
@@ -464,7 +474,7 @@ export function GmailSettingsModal({
   }, [hasUnsavedChanges, isOpen]);
 
   useEffect(() => {
-    if (activeTab === 'identity' && snippetEditorRef.current) {
+    if (activeTab === 'accounts' && snippetEditorRef.current) {
       const targetHtml = toSnippetHtml(snippetBody);
       if (snippetEditorRef.current.innerHTML !== targetHtml && document.activeElement !== snippetEditorRef.current) {
         snippetEditorRef.current.innerHTML = targetHtml;
@@ -832,41 +842,53 @@ export function GmailSettingsModal({
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     {
-      id: 'experience',
-      label: 'Experience',
-      description: 'Appearance, reading density, shortcuts and notifications',
+      id: 'general',
+      label: 'General',
+      description: 'Reading density, undo send, shortcuts and notifications',
       icon: Sliders,
     },
     {
-      id: 'identity',
-      label: 'Identity',
+      id: 'accounts',
+      label: 'Accounts',
       description: 'Sending addresses, signatures and reusable templates',
       icon: User,
     },
     {
-      id: 'mail-flow',
-      label: 'Mail Flow',
+      id: 'filters',
+      label: 'Blocking & Filters',
       description: 'Organize incoming mail, filter rules and blocked senders',
       icon: Shield,
     },
     {
-      id: 'clients',
-      label: 'Clients',
+      id: 'imap-pop',
+      label: 'IMAP & POP',
       description: 'IMAP, POP3, folder limits and device app passwords',
       icon: Server,
     },
     {
-      id: 'security',
-      label: 'Security',
-      description: 'Passkeys, 2-Step Verification, password and privacy',
+      id: 'signin-security',
+      label: 'Signin Security',
+      description: 'Passkeys, 2-Step Verification and account activity',
       icon: KeyRound,
+    },
+    {
+      id: 'password-data',
+      label: 'Password & Data',
+      description: 'Password, telemetry preferences and platform policies',
+      icon: Lock,
+    },
+    {
+      id: 'appearance',
+      label: 'Appearance',
+      description: 'Choose how RevletMail looks on this device',
+      icon: Moon,
     },
   ];
 
   const activeSectionMeta = settingsSections.find(section => section.id === activeTab) ?? settingsSections[0];
   const canSaveSettings = generalDirty || identityDirty || filtersDirty || imapPopDirty;
-  const showSave = canSaveSettings || activeTab === 'experience' || activeTab === 'identity' || activeTab === 'mail-flow' || activeTab === 'clients';
-  const passwordTab = activeTab === 'security' && passwordDirty;
+  const showSave = canSaveSettings || activeTab === 'general' || activeTab === 'accounts' || activeTab === 'filters' || activeTab === 'imap-pop';
+  const passwordTab = activeTab === 'password-data' && passwordDirty;
   const busy = isSaving || isUpdatingPassword;
   const privacyLinks = [
     { label: 'Privacy Policy', detail: 'How RevletMail collects and processes data', href: 'https://revlet.me/privacy/' },
@@ -961,9 +983,8 @@ export function GmailSettingsModal({
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{activeSectionMeta.description}</p>
                 </div>
-          {/* 1. EXPERIENCE TAB (Appearance + General) */}
-          {activeTab === 'experience' && (
-            <div className="space-y-6">
+          {/* APPEARANCE TAB */}
+          {activeTab === 'appearance' && (
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
                   <CardTitle className="font-semibold text-foreground">
@@ -1004,6 +1025,10 @@ export function GmailSettingsModal({
                   </div>
                 </CardContent>
               </Card>
+          )}
+          {/* 1. GENERAL TAB */}
+          {activeTab === 'general' && (
+            <div className="space-y-6">
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
                   <CardTitle className="font-semibold text-foreground">
@@ -1208,8 +1233,8 @@ export function GmailSettingsModal({
             </div>
           )}
 
-          {/* 2. IDENTITY TAB (Accounts & Signatures) */}
-          {activeTab === 'identity' && (
+          {/* 2. ACCOUNTS TAB (Accounts & Signatures) */}
+          {activeTab === 'accounts' && (
             <div className="space-y-5 divide-y divide-border">
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1300,7 +1325,7 @@ export function GmailSettingsModal({
           )}
 
           {/* 2b. SNIPPETS & TEMPLATES */}
-          {activeTab === 'identity' && (
+          {activeTab === 'accounts' && (
             <div className="space-y-5 divide-y divide-border">
               <div className="flex items-center justify-between">
                 <div>
@@ -1566,8 +1591,8 @@ export function GmailSettingsModal({
             </div>
           )}
 
-          {/* 5b. PASSWORD */}
-          {activeTab === 'security' && (
+          {/* 6a. PASSWORD */}
+          {activeTab === 'password-data' && (
             <div className="space-y-4 max-w-xl">
               <div className="space-y-1">
                 <h3 className="font-medium text-foreground text-sm">Change Mailbox Password</h3>
@@ -1668,8 +1693,8 @@ export function GmailSettingsModal({
             </div>
           )}
 
-          {/* 3. MAIL FLOW TAB (Filters & Blocked Senders) */}
-          {activeTab === 'mail-flow' && (
+          {/* 3. BLOCKING & FILTERS TAB */}
+          {activeTab === 'filters' && (
             <div className="divide-y divide-border space-y-6">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -1750,8 +1775,8 @@ export function GmailSettingsModal({
           </div>
           )}
 
-          {/* 4. CLIENTS TAB (IMAP & POP) */}
-          {activeTab === 'clients' && (() => {
+          {/* 4. IMAP & POP TAB */}
+          {activeTab === 'imap-pop' && (() => {
             const orgLocked = orgImapPopPolicy?.externalClientsEnabled === false || orgImapPopPolicy?.allowUserOverride === false;
             return (
               <div className="space-y-7 divide-y divide-border max-w-none">
@@ -2065,14 +2090,14 @@ export function GmailSettingsModal({
           })()}
 
           {/* 4b. APP PASSWORDS */}
-          {activeTab === 'clients' && (
+          {activeTab === 'imap-pop' && (
             <div className="space-y-4 max-w-none">
               {currentUser?.email && <DevicePasswords key={currentUser.email} email={currentUser.email} />}
             </div>
           )}
 
-          {/* 5. SECURITY TAB (Sign-in Security) */}
-          {activeTab === 'security' && (
+          {/* 5. SIGNIN SECURITY TAB */}
+          {activeTab === 'signin-security' && (
             <div className="space-y-5 max-w-none">
               {mfaLoading ? (
                 <div className="space-y-4">
@@ -2643,46 +2668,61 @@ export function GmailSettingsModal({
               )}
             </div>
           )}
-                {/* 5c. YOUR DATA WITH REVLET */}
-                {activeTab === 'security' && (
-                  <div className="divide-y divide-border">
-                    {privacyLinks.map(link => (
-                      <a key={link.href} href={link.href}
-                        target="_blank" rel="noopener noreferrer"
-                        className="flex min-h-14 items-center gap-3 py-3.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium text-foreground">{link.label}</span>
-                          <span className="mt-0.5 block break-words text-xs text-muted-foreground">{link.detail}</span>
-                        </span>
-                        <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      </a>
-                    ))}
-
-                    <div className="flex items-center justify-between gap-4 py-4">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-medium text-foreground">Help us Improve RevletMail and Revlet Services</p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          Share anonymized performance and page-view diagnostics (enabled by default; toggle off anytime).
-                        </p>
+                {/* 6b. YOUR DATA WITH REVLET (Revlet Grid Widget) */}
+                {activeTab === 'password-data' && (
+                  <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                    <CardHeader className="p-6 pb-4">
+                      <CardTitle className="font-semibold text-foreground">
+                        Data &amp; Privacy
+                      </CardTitle>
+                      <CardDescription className="text-muted-foreground">
+                        Review our platform policies or manage optional diagnostics and telemetry preferences.
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="p-6 pt-0 space-y-4">
+                      <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/50 p-4">
+                        <div className="space-y-0.5 text-left">
+                          <Label htmlFor="mail-allow-telemetry-switch" className="text-xs font-semibold text-foreground cursor-pointer">
+                            Allow Telemetry Services
+                          </Label>
+                          <p className="text-xs text-muted-foreground">
+                            Share anonymized performance and page-view diagnostics (enabled by default; toggle off anytime).
+                          </p>
+                        </div>
+                        <Switch
+                          id="mail-allow-telemetry-switch"
+                          checked={telemetryEnabled}
+                          onCheckedChange={(checked: boolean) => {
+                            setTelemetryEnabled(checked);
+                            try {
+                              window.localStorage.setItem(
+                                'revlet_cookie_preferences_v1',
+                                JSON.stringify({ telemetry: checked, updatedAt: new Date().toISOString(), policyVersion: '2026-11-24' })
+                              );
+                              window.dispatchEvent(new Event('revlet-telemetry-consent-changed'));
+                            } catch {
+                              // Non-fatal
+                            }
+                          }}
+                          aria-label="Allow Telemetry Services"
+                        />
                       </div>
-                      <Switch
-                        checked={telemetryEnabled}
-                        onCheckedChange={(checked: boolean) => {
-                          setTelemetryEnabled(checked);
-                          try {
-                            window.localStorage.setItem(
-                              'revlet_cookie_preferences_v1',
-                              JSON.stringify({ telemetry: checked, updatedAt: new Date().toISOString(), policyVersion: '2026-11-24' })
-                            );
-                            window.dispatchEvent(new Event('revlet-telemetry-consent-changed'));
-                          } catch {
-                            // Non-fatal
-                          }
-                        }}
-                        aria-label="Help us Improve RevletMail and Revlet Services"
-                      />
-                    </div>
-                  </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {privacyLinks.map(link => (
+                          <a key={link.href} href={link.href}
+                            target="_blank" rel="noopener noreferrer"
+                            className="flex items-center justify-between gap-3 rounded-lg border border-border px-4 py-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-foreground">{link.label}</p>
+                              <p className="text-xs text-muted-foreground truncate">{link.detail}</p>
+                            </div>
+                            <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          </a>
+                        ))}
+                      </div>
+                    </CardContent>
+                  </Card>
                 )}
               </section>
             </div>
