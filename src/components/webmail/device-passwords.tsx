@@ -1,4 +1,5 @@
 'use client';
+import { Table } from '@/components/ui/table';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,7 +48,7 @@ export function DevicePasswords({ email }: { email: string }) {
       </p>
     </div>
 
-    <div className="rounded-lg border border-border bg-muted p-3.5 space-y-3 text-xs">
+    <div className="rounded-lg border border-border bg-muted p-4 space-y-3 text-xs">
       <div className="font-medium text-foreground">How to connect an email app</div>
       <ol className="list-decimal pl-4 space-y-1.5 text-muted-foreground leading-relaxed">
         <li>
@@ -61,20 +62,17 @@ export function DevicePasswords({ email }: { email: string }) {
         </li>
       </ol>
 
-      <dl className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3.5 border-t border-border">
-        <div className="space-y-0.5">
-          <dt className="text-muted-foreground">Incoming Mail · IMAP (SSL/TLS)</dt>
-          <dd className="font-medium tabular-nums text-foreground">mx.revlet.me : 993</dd>
-        </div>
-        <div className="space-y-0.5">
-          <dt className="text-muted-foreground">Incoming Mail · POP3 (SSL/TLS)</dt>
-          <dd className="font-medium tabular-nums text-foreground">mx.revlet.me : 995</dd>
-        </div>
-        <div className="space-y-0.5">
-          <dt className="text-muted-foreground">Outgoing Mail · SMTP (SSL/TLS)</dt>
-          <dd className="font-medium tabular-nums text-foreground">mx.revlet.me : 465</dd>
-        </div>
-      </dl>
+      <div className="mt-4">
+        <Table>
+          <caption className="sr-only">Mail server settings</caption>
+          <thead><tr><th scope="col">Protocol</th><th scope="col">Server</th><th scope="col">Port</th></tr></thead>
+          <tbody>
+            {([['Incoming IMAP', 993], ['Incoming POP3', 995], ['Outgoing SMTP', 465]] as const).map(([protocol, port]) => (
+              <tr key={protocol}><th scope="row" className="font-medium">{protocol}</th><td>mx.revlet.me</td><td className="tabular-nums">{port}</td></tr>
+            ))}
+          </tbody>
+        </Table>
+      </div>
     </div>
 
     <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -97,8 +95,8 @@ export function DevicePasswords({ email }: { email: string }) {
       <p className="rounded-lg border border-border bg-muted px-3 py-2 text-xs text-foreground/90">{state.blockedReason}</p>
     )}
     <form className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={e => { e.preventDefault(); if (!label.trim() || busy || !state || !!state.blockedReason) return; setIsCreateConfirmOpen(true); }}>
-      <Input aria-label="Device name" placeholder="Device name (e.g. MacBook Mail, Outlook)" maxLength={80} value={label} onChange={e => setLabel(e.target.value)} className="h-9 text-xs" />
-      <Button type="submit" size="sm" className="h-9 bg-primary hover:bg-primary/90 text-primary-foreground text-xs" disabled={!state || !!state.blockedReason || !label.trim() || busy}>Create password</Button>
+      <Input aria-label="Device name" placeholder="Device name (e.g. MacBook Mail, Outlook)" maxLength={80} value={label} onChange={e => setLabel(e.target.value)} className="h-control text-xs" />
+      <Button type="submit" size="sm" className="h-control bg-primary hover:bg-primary/90 text-primary-foreground text-xs" disabled={!state || !!state.blockedReason || !label.trim() || busy}>Create password</Button>
     </form>
     {state?.devices && state.devices.length > 0 && (
       <div className="divide-y divide-border border-t border-border">
@@ -108,11 +106,11 @@ export function DevicePasswords({ email }: { email: string }) {
         </div>)}
       </div>
     )}
-    {!!state?.devices?.length && <Button type="button" variant="outline" size="sm" className="h-8 text-xs text-red-700 border-red-200 hover:bg-red-50" disabled={busy} onClick={() => { if (window.confirm('Revoke every device password for this mailbox?')) void change('DELETE', '?all=1'); }}>Revoke all devices</Button>}
-    {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+    {!!state?.devices?.length && <Button type="button" variant="outline" size="sm" className="h-8 text-xs text-status-error border-status-error/35 hover:bg-status-error-surface" disabled={busy} onClick={() => { if (window.confirm('Revoke every device password for this mailbox?')) void change('DELETE', '?all=1'); }}>Revoke all devices</Button>}
+    {error && <p role="alert" className="text-xs text-status-error">{error}</p>}
     <Dialog open={!!secret} onOpenChange={open => { if (!open) { setSecret(''); setError(''); } }}>
       <DialogContent onPointerDownOutside={e => e.preventDefault()} onEscapeKeyDown={e => e.preventDefault()}><DialogTitle className="font-headline">Your app password</DialogTitle>
-        <DialogDescription>Copy and paste this password into your mail app now. For your security, it is only shown once — if you lose it, revoke it and create a new one.</DialogDescription>{error && <p role="alert" className="text-xs text-red-600">{error}</p>}<div className="select-all rounded-md border border-border bg-muted px-3 py-2 text-xs font-medium tracking-wide text-foreground">{secret}</div>
+        <DialogDescription>Copy and paste this password into your mail app now. For your security, it is only shown once — if you lose it, revoke it and create a new one.</DialogDescription>{error && <p role="alert" className="text-xs text-status-error">{error}</p>}<div className="select-all rounded-md border border-border bg-muted px-3 py-2 text-xs font-medium tracking-wide text-foreground">{secret}</div>
         <Button type="button" className="bg-primary hover:bg-primary/90 text-primary-foreground" onClick={() => {
           if (!navigator.clipboard?.writeText) { setError('Select the password to copy it manually.'); return; }
           navigator.clipboard.writeText(secret).catch(() => setError('Select the password to copy it manually.'));

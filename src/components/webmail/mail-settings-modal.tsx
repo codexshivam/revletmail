@@ -1,5 +1,8 @@
 "use client";
 
+import { useMailDensity } from '@/hooks/use-mail-density';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { DevicePasswords } from './device-passwords';
 import { useSecurityRequest } from './use-security-request';
 import React, { useState, useEffect, useRef } from 'react';
@@ -122,6 +125,7 @@ export function GmailSettingsModal({
     orgImapPopPolicy,
     updateUserSettings,
   } = useRevletMail();
+  const [density, setDensity] = useMailDensity(currentUser?.orgId, currentUser?.userId);
   const { toast } = useToast();
 
   // Sign-in security state
@@ -447,20 +451,26 @@ export function GmailSettingsModal({
     setMobileView(target === 'general' ? 'menu' : 'detail');
   }, [isOpen, initialTab, settingsTabStorageKey]);
 
+  const [confirmClose, setConfirmClose] = useState(false);
+
   const switchTab = (next: SettingsTab) => {
     const normalized = normalizeSettingsTab(next);
-    if (normalized !== activeTab && dirtyByTab[activeTab] && !window.confirm('This tab has unsaved edits. Switch tabs and keep editing later?')) return;
     setActiveTab(normalized);
     setMobileView('detail');
     try { sessionStorage.setItem(settingsTabStorageKey, normalized); } catch {}
   };
 
-  const requestClose = () => {
-    if (hasUnsavedChanges && !window.confirm('Discard unsaved settings changes?')) return;
+  const closeSettings = () => {
+    setConfirmClose(false);
     setEditingSnippetId(null);
     setSnippetTitle('');
     setSnippetBody('');
     onClose();
+  };
+
+  const requestClose = () => {
+    if (hasUnsavedChanges) setConfirmClose(true);
+    else closeSettings();
   };
 
   useEffect(() => {
@@ -912,43 +922,36 @@ export function GmailSettingsModal({
             {mobileView === 'detail' && (
               <Button type="button" size="icon" variant="ghost" aria-label="Back to settings sections"
                 className="-ml-2 shrink-0 lg:hidden"
-                onClick={() => {
-                  if (!dirtyByTab[activeTab] || window.confirm('Go back and keep these unsaved edits?')) setMobileView('menu');
-                }}>
+                onClick={() => setMobileView('menu')}>
                 <ChevronLeft aria-hidden="true" />
               </Button>
             )}
-            <DialogTitle className="min-w-0 text-lg font-semibold tracking-tight text-foreground">Settings</DialogTitle>
+            <div className="min-w-0">
+              <DialogTitle className="text-lg font-semibold tracking-tight text-foreground">Settings</DialogTitle>
+              {mobileView === 'detail' && (
+                <nav aria-label="Current settings location" className="truncate text-xs text-muted-foreground lg:hidden">
+                  <span aria-current="page">{activeSectionMeta.label}</span>
+                </nav>
+              )}
+            </div>
           </div>
           <Button type="button" size="icon" variant="ghost" aria-label="Close settings" className="shrink-0" onClick={requestClose}>
             <X aria-hidden="true" />
           </Button>
         </header>
 
-        {/* Desktop horizontal section bar matching Revlet SettingsPage */}
-        <nav aria-label="Settings sections" className="hidden lg:flex shrink-0 items-center gap-2 border-b border-border bg-card px-6 py-2">
-          {settingsSections.map((section) => {
-            const active = activeTab === section.id;
-            const Icon = section.icon;
-            return (
-              <Button
-                key={section.id}
-                type="button"
-                variant={active ? 'secondary' : 'ghost'}
-                aria-current={active ? 'true' : undefined}
-                onClick={() => switchTab(section.id)}
-                className="justify-start gap-2"
-              >
+        <Tabs value={activeTab} onValueChange={(next) => switchTab(next as SettingsTab)} activationMode="manual" className="flex min-h-0 flex-1 flex-col">
+          <TabsList aria-label="Settings sections" className="hidden lg:flex shrink-0 flex-wrap gap-2 rounded-none border-b border-border bg-card px-6">
+            {settingsSections.map(({ id, label, icon: Icon }) => (
+              <TabsTrigger key={id} value={id} className="justify-start gap-2">
                 <Icon className="size-4 shrink-0" aria-hidden="true" />
-                <span>{section.label}</span>
-                {dirtyByTab[section.id] && (
-                  <span className="size-2 shrink-0 rounded-full bg-primary"><span className="sr-only">Unsaved changes</span></span>
+                {label}
+                {dirtyByTab[id] && (
+                  <span className="size-2 rounded-full bg-primary"><span className="sr-only">Unsaved changes</span></span>
                 )}
-              </Button>
-            );
-          })}
-        </nav>
-
+              </TabsTrigger>
+            ))}
+          </TabsList>
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Mobile menu list */}
           <nav aria-label="Settings sections mobile" className={cn(
@@ -974,7 +977,12 @@ export function GmailSettingsModal({
             </div>
           </nav>
 
-          <div className={cn('min-w-0 flex-1 flex-col bg-background', mobileView === 'menu' ? 'hidden lg:flex' : 'flex')}>
+          <TabsContent value={activeTab} className={cn('mt-0 min-h-0 min-w-0 flex-1 flex-col bg-background', mobileView === 'menu' ? 'hidden lg:flex' : 'flex')}>
+            {dirtyByTab[activeTab] && (
+              <p role="status" className="border-b border-border bg-status-pending-surface px-4 py-2 text-sm text-status-pending sm:px-6">
+                Unsaved changes in {activeSectionMeta.label}
+              </p>
+            )}
             <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background">
               <section aria-label={activeSectionMeta.label} className="w-full space-y-6 px-4 py-5 text-sm text-foreground sm:px-6">
           {/* APPEARANCE TAB */}
@@ -1034,6 +1042,21 @@ export function GmailSettingsModal({
                 </CardHeader>
                 <CardContent className="p-6 pt-0">
             <div className="divide-y divide-border max-w-none">
+              <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center">
+                <div className="space-y-1">
+                  <Label htmlFor="mail-density">Message list density</Label>
+                  <p className="text-xs text-muted-foreground">Applies immediately on this device.</p>
+                </div>
+                <select id="mail-density" value={density} className="h-control rounded-control border border-input bg-card px-2"
+                  onChange={event => {
+                    const { value } = event.target;
+                    if (value === 'compact' || value === 'standard' || value === 'comfortable') setDensity(value);
+                  }}>
+                  <option value="compact">Compact</option>
+                  <option value="standard">Standard</option>
+                  <option value="comfortable">Comfortable</option>
+                </select>
+              </div>
               {/* Maximum conversations per page */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
                 <div className="space-y-0.5">
@@ -1050,7 +1073,7 @@ export function GmailSettingsModal({
                     aria-describedby="mail-page-size-help"
                     value={pageSize}
                     onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
-                    className="h-9 min-w-[116px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
+                    className="h-control min-w-[116px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
                   >
                     {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
                   </select>
@@ -1134,7 +1157,7 @@ export function GmailSettingsModal({
                     aria-label="Undo Send window"
                     value={undoSendSeconds}
                     onChange={(e) => setUndoSendSeconds(e.target.value)}
-                    className="h-9 min-w-[128px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
+                    className="h-control min-w-[128px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
                   >
                     <option value="5">5 seconds</option>
                     <option value="10">10 seconds</option>
@@ -1158,7 +1181,7 @@ export function GmailSettingsModal({
                     type="button"
                     onClick={() => setDefaultReplyBehavior('reply')}
                     className={cn(
-                      'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                      'rounded-md px-3 py-2 text-xs font-medium transition-colors',
                       defaultReplyBehavior === 'reply'
                         ? 'bg-card text-foreground shadow-2xs'
                         : 'text-muted-foreground hover:text-foreground'
@@ -1170,7 +1193,7 @@ export function GmailSettingsModal({
                     type="button"
                     onClick={() => setDefaultReplyBehavior('reply_all')}
                     className={cn(
-                      'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                      'rounded-md px-3 py-2 text-xs font-medium transition-colors',
                       defaultReplyBehavior === 'reply_all'
                         ? 'bg-card text-foreground shadow-2xs'
                         : 'text-muted-foreground hover:text-foreground'
@@ -1190,24 +1213,24 @@ export function GmailSettingsModal({
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">j</kbd>
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">k</kbd>
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">j</kbd>
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">k</kbd>
                       <span>navigate</span>
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">e</kbd>
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">e</kbd>
                       <span>archive</span>
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">r</kbd>
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">r</kbd>
                       <span>reply</span>
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">s</kbd>
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">s</kbd>
                       <span>star</span>
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">?</kbd>
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">?</kbd>
                       <span>all shortcuts</span>
                     </span>
                   </div>
@@ -1277,14 +1300,14 @@ export function GmailSettingsModal({
                       Email Signature:
                     </Label>
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         Automatically appended to outgoing emails (supports HTML)
                       </span>
                       {signatureHtml && (
                         <button
                           type="button"
                           onClick={() => setSignatureHtml('')}
-                          className="text-[11px] font-medium text-destructive hover:underline"
+                          className="text-xs font-medium text-destructive hover:underline"
                         >
                           Clear
                         </button>
@@ -1300,7 +1323,7 @@ export function GmailSettingsModal({
                   />
                   {signatureHtml.trim() && (
                     <div className="mt-2 rounded-lg border border-border bg-card p-3 space-y-1">
-                      <div className="text-[11px] font-semibold  text-muted-foreground">
+                      <div className="text-xs font-semibold  text-muted-foreground">
                         Signature Preview
                       </div>
                       <div
@@ -1350,7 +1373,7 @@ export function GmailSettingsModal({
 
               {/* Snippet Editor Card */}
               <div className="p-4 bg-muted rounded-xl border border-border space-y-3.5">
-                <div className="font-semibold text-foreground text-xs flex items-center gap-1.5">
+                <div className="font-semibold text-foreground text-xs flex items-center gap-2">
                   <FileText className="w-3.5 h-3.5 text-muted-foreground" />
                   <span>{editingSnippetId ? 'Edit Snippet' : 'Create New Snippet'}</span>
                 </div>
@@ -1368,32 +1391,32 @@ export function GmailSettingsModal({
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs font-semibold text-foreground/90">Template Content (Rich HTML)</Label>
-                    <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
                       <span>Click to insert:</span>
                       <button
                         type="button"
                         onClick={() => insertSnippetVariable('{{first_name}}')}
-                        className="px-1.5 py-0.5 rounded bg-muted text-foreground/90 hover:bg-secondary font-mono text-[11px] border border-border cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-muted text-foreground/90 hover:bg-secondary font-mono text-xs border border-border cursor-pointer"
                       >
                         {"{{first_name}}"}
                       </button>
                       <button
                         type="button"
                         onClick={() => insertSnippetVariable('{{my_name}}')}
-                        className="px-1.5 py-0.5 rounded bg-muted text-foreground/90 hover:bg-secondary font-mono text-[11px] border border-border cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-muted text-foreground/90 hover:bg-secondary font-mono text-xs border border-border cursor-pointer"
                       >
                         {"{{my_name}}"}
                       </button>
                       <button
                         type="button"
                         onClick={() => insertSnippetVariable('{{date}}')}
-                        className="px-1.5 py-0.5 rounded bg-muted text-foreground/90 hover:bg-secondary font-mono text-[11px] border border-border cursor-pointer"
+                        className="px-1.5 py-0.5 rounded bg-muted text-foreground/90 hover:bg-secondary font-mono text-xs border border-border cursor-pointer"
                       >
                         {"{{date}}"}
                       </button>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-border bg-card overflow-hidden focus-within:ring-2 focus-within:ring-zinc-900/10 focus-within:border-ring">
+                  <div className="rounded-lg border border-border bg-card overflow-hidden focus-within:ring-2 focus-within:ring-ring/10 focus-within:border-ring">
                     <div className="flex items-center gap-0.5 px-2 py-1 border-b border-border bg-muted">
                       <button
                         type="button"
@@ -1492,7 +1515,7 @@ export function GmailSettingsModal({
                       onInput={syncSnippetEditor}
                       onBlur={syncSnippetEditor}
                       data-placeholder="Hi {{first_name}}, thank you for reaching out..."
-                      className="min-h-[120px] max-h-56 overflow-y-auto px-3 py-2 text-xs text-foreground leading-relaxed outline-none prose prose-sm max-w-none [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-blue-600 [&_a]:underline empty:before:content-[attr(data-placeholder)] empty:before:text-muted-foreground"
+                      className="min-h-[120px] max-h-56 overflow-y-auto px-3 py-2 text-xs text-foreground leading-relaxed outline-none prose prose-sm max-w-none [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-status-info [&_a]:underline empty:before:content-[attr(data-placeholder)] empty:before:text-muted-foreground"
                     />
                   </div>
                 </div>
@@ -1517,7 +1540,7 @@ export function GmailSettingsModal({
                     type="button"
                     size="sm"
                     onClick={handleSaveSnippet}
-                    className="h-7 px-3.5 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg"
+                    className="h-7 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg"
                   >
                     {editingSnippetId ? 'Update Snippet' : 'Save Snippet'}
                   </Button>
@@ -1546,7 +1569,7 @@ export function GmailSettingsModal({
                             <span className="truncate">{snip.title}</span>
                           </div>
                           <div
-                            className="text-[11px] text-muted-foreground line-clamp-3 leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-blue-600 [&_a]:underline"
+                            className="text-xs text-muted-foreground line-clamp-3 leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_a]:text-status-info [&_a]:underline"
                             dangerouslySetInnerHTML={{
                               __html: toSnippetHtml(snip.body),
                             }}
@@ -1603,14 +1626,14 @@ export function GmailSettingsModal({
                 <CardContent className="p-6 pt-0 space-y-4">
 
               {passwordError && (
-                <div className="p-3 rounded-lg bg-status-error-surface border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive animate-in fade-in">
+                <div className="p-3 rounded-lg bg-status-error-surface border border-destructive/30 flex items-start gap-2 text-xs text-destructive animate-in fade-in">
                   <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
                   <div className="leading-relaxed flex-1">{passwordError}</div>
                 </div>
               )}
 
               {passwordSuccess && (
-                <div className="p-3 rounded-lg bg-status-success/10 border border-status-success/30 flex items-start gap-2.5 text-xs text-status-success animate-in fade-in">
+                <div className="p-3 rounded-lg bg-status-success/10 border border-status-success/30 flex items-start gap-2 text-xs text-status-success animate-in fade-in">
                   <Check className="w-4 h-4 text-status-success shrink-0 mt-0.5" />
                   <div className="leading-relaxed flex-1">{passwordSuccess}</div>
                 </div>
@@ -1655,12 +1678,12 @@ export function GmailSettingsModal({
                       {showNewPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   </div>
-                  <div className="pt-1 space-y-1 text-[11px]">
-                    <div className={cn('flex items-center gap-1.5', newPassword.length >= 8 && newPassword.length <= 128 ? 'text-status-success' : 'text-muted-foreground')}>
+                  <div className="pt-1 space-y-1 text-xs">
+                    <div className={cn('flex items-center gap-2', newPassword.length >= 8 && newPassword.length <= 128 ? 'text-status-success' : 'text-muted-foreground')}>
                       <Check className="w-3 h-3" />
                       <span>8–128 characters</span>
                     </div>
-                    <div className={cn('flex items-center gap-1.5', /[A-Za-z]/.test(newPassword) && /[\d\W_]/.test(newPassword) ? 'text-status-success' : 'text-muted-foreground')}>
+                    <div className={cn('flex items-center gap-2', /[A-Za-z]/.test(newPassword) && /[\d\W_]/.test(newPassword) ? 'text-status-success' : 'text-muted-foreground')}>
                       <Check className="w-3 h-3" />
                       <span>At least one letter and one number or symbol</span>
                     </div>
@@ -1771,7 +1794,7 @@ export function GmailSettingsModal({
                     placeholder="Enter email to block (e.g. spammer@example.com)..."
                     className="h-10 min-w-0 flex-1 bg-card"
                   />
-                  <Button type="submit" size="sm" className="h-10 shrink-0 px-3 gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground">
+                  <Button type="submit" size="sm" className="h-10 shrink-0 px-3 gap-2 bg-primary hover:bg-primary/90 text-primary-foreground">
                     <Plus className="w-3.5 h-3.5" />
                     Block
                   </Button>
@@ -1850,14 +1873,14 @@ export function GmailSettingsModal({
                   <CardContent className="p-6 pt-0">
                     <div className="space-y-6 divide-y divide-border max-w-none">
                 {orgImapPopPolicy?.externalClientsEnabled === false && (
-                  <div className="rounded-lg border border-border bg-muted px-3.5 py-2.5 text-xs text-foreground/90">
+                  <div className="rounded-lg border border-border bg-muted px-4 py-2.5 text-xs text-foreground/90">
                     <span className="font-semibold text-foreground">Disabled by organization:</span>{' '}
                     Your organization administrator has disabled external IMAP and POP mail clients. Contact your administrator to re-enable external access.
                   </div>
                 )}
 
                 {orgImapPopPolicy?.externalClientsEnabled !== false && orgImapPopPolicy?.allowUserOverride === false && (
-                  <div className="rounded-lg border border-border bg-muted px-3.5 py-2.5 text-xs text-foreground/90">
+                  <div className="rounded-lg border border-border bg-muted px-4 py-2.5 text-xs text-foreground/90">
                     <span className="font-semibold text-foreground">Managed by organization:</span>{' '}
                     IMAP &amp; POP settings are locked to your organization&apos;s defaults and cannot be changed per account.
                   </div>
@@ -1903,7 +1926,7 @@ export function GmailSettingsModal({
                     <div className="space-y-2.5">
                       <div className="text-xs font-medium text-foreground/90">1. Status:</div>
                       <div className="space-y-2.5 pl-2">
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="popStatus"
@@ -1915,7 +1938,7 @@ export function GmailSettingsModal({
                           />
                           <span>POP is disabled</span>
                         </label>
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="popStatus"
@@ -1927,7 +1950,7 @@ export function GmailSettingsModal({
                           />
                           <span>Enable POP for all mail <span className="text-muted-foreground">(even mail that has already been downloaded)</span></span>
                         </label>
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="popStatus"
@@ -1952,7 +1975,7 @@ export function GmailSettingsModal({
                           value={popDeleteBehavior}
                           disabled={orgLocked || popStatus === 'disabled'}
                           onChange={(e) => setPopDeleteBehavior(e.target.value as 'keep' | 'mark_read' | 'archive' | 'delete')}
-                          className="h-9 w-full max-w-sm rounded-md border border-border bg-card px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                          className="h-control w-full max-w-sm rounded-md border border-border bg-card px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                         >
                           <option value="keep">keep RevletMail&apos;s copy in the Inbox</option>
                           <option value="mark_read">mark RevletMail&apos;s copy as read</option>
@@ -2029,7 +2052,7 @@ export function GmailSettingsModal({
                     <div className="space-y-2.5">
                       <div className="text-xs font-medium text-foreground/90">When I mark a message in IMAP as deleted:</div>
                       <div className="space-y-2.5 pl-2">
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="imapAutoExpunge"
@@ -2040,7 +2063,7 @@ export function GmailSettingsModal({
                           />
                           <span>Auto-Expunge on — Immediately update the server. <span className="text-muted-foreground">(default)</span></span>
                         </label>
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="imapAutoExpunge"
@@ -2059,7 +2082,7 @@ export function GmailSettingsModal({
                         When a message is marked as deleted and expunged from the last visible IMAP folder:
                       </div>
                       <div className="space-y-2.5 pl-2">
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="imapExpungeAction"
@@ -2071,7 +2094,7 @@ export function GmailSettingsModal({
                           />
                           <span>Archive the message <span className="text-muted-foreground">(default)</span></span>
                         </label>
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="imapExpungeAction"
@@ -2083,7 +2106,7 @@ export function GmailSettingsModal({
                           />
                           <span>Move the message to the Trash</span>
                         </label>
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked || !imapEnabled || imapAutoExpunge ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="imapExpungeAction"
@@ -2101,7 +2124,7 @@ export function GmailSettingsModal({
                     <div className="space-y-2">
                       <div className="text-xs font-medium text-foreground/90">Folder size limits</div>
                       <div className="space-y-2 pl-2">
-                        <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <label className={cn('flex items-center gap-2 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                           <input
                             type="radio"
                             name="imapFolderLimitMode"
@@ -2112,8 +2135,8 @@ export function GmailSettingsModal({
                           />
                           <span>Do not limit the number of messages in an IMAP folder <span className="text-muted-foreground">(default)</span></span>
                         </label>
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <label className={cn('flex items-center gap-2.5 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className={cn('flex items-center gap-2 text-xs', orgLocked || !imapEnabled ? 'text-muted-foreground cursor-not-allowed' : 'text-foreground cursor-pointer')}>
                             <input
                               type="radio"
                               name="imapFolderLimitMode"
@@ -2129,7 +2152,7 @@ export function GmailSettingsModal({
                             value={imapFolderSizeLimit === 'unlimited' ? 1000 : imapFolderSizeLimit}
                             disabled={orgLocked || !imapEnabled || imapFolderSizeLimit === 'unlimited'}
                             onChange={(e) => setImapFolderSizeLimit(Number(e.target.value) as 1000 | 2000 | 5000 | 10000)}
-                            className="h-8 rounded-md border border-border bg-card px-2.5 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                            className="h-8 rounded-md border border-border bg-card px-2 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                           >
                             <option value={1000}>1,000</option>
                             <option value={2000}>2,000</option>
@@ -2208,7 +2231,7 @@ export function GmailSettingsModal({
                     <span className="font-semibold text-xs text-foreground">2-Step Verification</span>
                     <span
                       className={cn(
-                        'px-2 py-0.5 rounded-full text-[11px] font-semibold',
+                        'px-2 py-0.5 rounded-full text-xs font-semibold',
                         mfaTotpEnabled || mfaPasskeys.length > 0 || mfaSecondaryVerified
                           ? 'bg-status-success/10 text-status-success'
                           : 'bg-secondary text-foreground/90'
@@ -2217,16 +2240,16 @@ export function GmailSettingsModal({
                       {mfaTotpEnabled || mfaPasskeys.length > 0 || mfaSecondaryVerified ? 'On' : 'Off'}
                     </span>
                     {mfaEnforced && (
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-status-pending-surface text-status-pending">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-status-pending-surface text-status-pending">
                         Required by Organization
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Protect your RevletMail account with an authenticator app, passkeys, recovery email, and single-use backup codes.
                   </p>
                 </div>
-                <div className="text-[11px] font-medium text-muted-foreground">
+                <div className="text-xs font-medium text-muted-foreground">
                   {[mfaTotpEnabled, mfaPasskeys.length > 0, mfaSecondaryVerified].filter(Boolean).length} active method(s)
                 </div>
               </div>
@@ -2240,7 +2263,7 @@ export function GmailSettingsModal({
                   </div>
                   <span
                     className={cn(
-                      'text-[11px] font-medium px-2 py-0.5 rounded-full',
+                      'text-xs font-medium px-2 py-0.5 rounded-full',
                       mfaTotpEnabled ? 'bg-status-success/10 text-status-success' : 'text-muted-foreground'
                     )}
                   >
@@ -2249,7 +2272,7 @@ export function GmailSettingsModal({
                 </div>
                 {mfaTotpEnabled && !mfaTotpDisableMode && (
                   <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       6-digit time-based verification codes are active.
                     </span>
                     <Button
@@ -2259,7 +2282,7 @@ export function GmailSettingsModal({
                       onClick={() => {
                         setMfaTotpDisableMode(true);
                       }}
-                      className="h-7 px-2.5 text-[11px] text-destructive border-destructive/30 hover:bg-status-error-surface"
+                      className="h-7 px-2 text-xs text-destructive border-destructive/30 hover:bg-status-error-surface"
                     >
                       Disable Authenticator
                     </Button>
@@ -2336,7 +2359,7 @@ export function GmailSettingsModal({
                         </div>
                       )}
                       <div className="space-y-1.5 flex-1 min-w-0">
-                        <div className="text-[11px] font-medium text-muted-foreground">Setup Key</div>
+                        <div className="text-xs font-medium text-muted-foreground">Setup Key</div>
                         <div className="p-2 rounded bg-muted border font-mono text-xs select-all break-all">
                           {mfaTotpSecret}
                         </div>
@@ -2385,7 +2408,7 @@ export function GmailSettingsModal({
                     <KeyRound className="w-4 h-4 text-foreground/90" />
                     <span className="font-semibold text-xs text-foreground">Passkeys &amp; Security Keys</span>
                   </div>
-                  <span className="text-[11px] font-medium text-muted-foreground">{mfaPasskeys.length} registered</span>
+                  <span className="text-xs font-medium text-muted-foreground">{mfaPasskeys.length} registered</span>
                 </div>
                 {mfaPasskeys.length > 0 && (
                   <div className="space-y-1.5">
@@ -2397,7 +2420,7 @@ export function GmailSettingsModal({
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-foreground truncate">{pk.label || 'Passkey'}</div>
                           {pk.createdAt && (
-                            <div className="text-[11px] text-muted-foreground">
+                            <div className="text-xs text-muted-foreground">
                               Added {new Date(pk.createdAt).toLocaleDateString()}
                             </div>
                           )}
@@ -2420,7 +2443,7 @@ export function GmailSettingsModal({
                               toast({ title: sanitizeUserError(d.error, 'Could not remove passkey'), variant: 'destructive' });
                             }
                           }}
-                          className="h-7 px-2 text-[11px] text-destructive hover:bg-status-error-surface hover:text-destructive"
+                          className="h-7 px-2 text-xs text-destructive hover:bg-status-error-surface hover:text-destructive"
                         >
                           Remove
                         </Button>
@@ -2541,7 +2564,7 @@ export function GmailSettingsModal({
                     <span className="font-semibold text-xs text-foreground">Secondary Recovery Email</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-medium text-muted-foreground">
+                    <span className="text-xs font-medium text-muted-foreground">
                       {mfaSecondaryVerified ? 'Verified' : 'Not verified'}
                     </span>
                     {mfaSecondaryEmail && (
@@ -2566,7 +2589,7 @@ export function GmailSettingsModal({
                             toast({ title: sanitizeUserError(d.error, 'Could not remove recovery email'), variant: 'destructive' });
                           }
                         }}
-                        className="h-6 px-2 text-[11px] text-destructive hover:bg-status-error-surface"
+                        className="h-6 px-2 text-xs text-destructive hover:bg-status-error-surface"
                       >
                         Remove
                       </Button>
@@ -2645,11 +2668,11 @@ export function GmailSettingsModal({
                     <KeyRound className="w-4 h-4 text-foreground/90" />
                     <span className="font-semibold text-xs text-foreground">Backup Codes</span>
                   </div>
-                  <span className="text-[11px] font-medium text-muted-foreground">
+                  <span className="text-xs font-medium text-muted-foreground">
                     {mfaBackupRemaining} unused
                   </span>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Save single-use recovery codes in a safe place so you can sign in if you lose access to your authenticator or passkey.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
@@ -2730,7 +2753,7 @@ export function GmailSettingsModal({
                 <div className="p-4 rounded-xl border border-border flex items-center justify-between">
                   <div>
                     <div className="font-semibold text-xs text-foreground">Activity log</div>
-                    <div className="text-[11px] text-muted-foreground">Download recent security activity</div>
+                    <div className="text-xs text-muted-foreground">Download recent security activity</div>
                   </div>
                   <Button
                     type="button"
@@ -2755,7 +2778,7 @@ export function GmailSettingsModal({
           )}
               </section>
             </div>
-            <footer className="shrink-0 border-t border-border bg-card px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 lg:pb-3.5">
+            <footer className="shrink-0 border-t border-border bg-card px-5 pt-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 lg:pb-3.5">
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {(hasUnsavedChanges || imapPopDirty) && (
                   <p role="status" className="mr-auto min-w-0 text-xs font-medium text-muted-foreground">
@@ -2763,23 +2786,36 @@ export function GmailSettingsModal({
                   </p>
                 )}
                 <div className="flex items-center gap-2">
-                  <Button type="button" variant="outline" onClick={requestClose} disabled={busy} className="h-9 shrink-0 rounded-lg border-border bg-card px-4 text-xs font-medium text-foreground hover:bg-muted">
+                  <Button type="button" variant="outline" onClick={requestClose} disabled={busy} className="h-control shrink-0 rounded-lg border-border bg-card px-4 text-xs font-medium text-foreground hover:bg-muted">
                     {hasUnsavedChanges || imapPopDirty ? 'Cancel' : 'Close'}
                   </Button>
                   {passwordTab ? (
-                    <Button type="button" onClick={() => void handleUpdatePassword()} loading={isUpdatingPassword} disabled={busy || !passwordDirty} className="h-9 shrink-0 rounded-lg px-4 text-xs font-medium">
+                    <Button type="button" onClick={() => void handleUpdatePassword()} loading={isUpdatingPassword} disabled={busy || !passwordDirty} className="h-control shrink-0 rounded-lg px-4 text-xs font-medium">
                       {isUpdatingPassword ? 'Updating…' : 'Update password'}
                     </Button>
                   ) : showSave ? (
-                    <Button type="button" onClick={handleSaveAll} loading={isSaving} disabled={busy || !canSaveSettings} className="h-9 shrink-0 rounded-lg px-4 text-xs font-medium">
+                    <Button type="button" onClick={handleSaveAll} loading={isSaving} disabled={busy || !canSaveSettings} className="h-control shrink-0 rounded-lg px-4 text-xs font-medium">
                       {isSaving ? 'Saving…' : 'Save changes'}
                     </Button>
                   ) : null}
                 </div>
               </div>
             </footer>
-          </div>
+          </TabsContent>
         </div>
+        </Tabs>
+        <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Discard unsaved settings?</AlertDialogTitle>
+              <AlertDialogDescription>Your unsaved edits will be lost when you close Settings.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep editing</AlertDialogCancel>
+              <AlertDialogAction onClick={closeSettings} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Discard changes</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         {security.dialog}
         <Dialog open={isPasswordConfirmOpen} onOpenChange={setIsPasswordConfirmOpen}>
           <DialogContent className="max-w-sm bg-card border border-border">

@@ -43,6 +43,8 @@ export function SieveRuleBuilderModal({
   const rulesKey = currentUser ? `revletmail_sieve_rules:${currentUser.orgId}:${currentUser.userId}` : '';
   const { toast } = useToast();
   const [rules, setRules] = useState<VisualSieveRule[]>([]);
+  const [ruleStatus, setRuleStatus] = useState<'all' | 'active' | 'paused'>('all');
+  const visibleRules = ruleStatus === 'all' ? rules : rules.filter(rule => rule.is_active === (ruleStatus === 'active'));
   const [isLoadingRules, setIsLoadingRules] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isSavingRule, setIsSavingRule] = useState(false);
@@ -291,7 +293,7 @@ export function SieveRuleBuilderModal({
                       window.dispatchEvent(new Event('revlet_sieve_run_now'));
                     }
                   }}
-                  className="h-8 text-xs font-medium border-border text-foreground hover:bg-muted gap-1.5"
+                  className="h-8 text-xs font-medium border-border text-foreground hover:bg-muted gap-2"
                 >
                   <Play className="w-3 h-3 text-foreground/90" />
                   Run on loaded Inbox mail
@@ -304,7 +306,7 @@ export function SieveRuleBuilderModal({
                     resetForm();
                     setIsCreating(true);
                   }}
-                  className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium gap-1.5"
+                  className="h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium gap-2"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Create Rule
@@ -453,11 +455,25 @@ export function SieveRuleBuilderModal({
           )}
 
           {loadError && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+            <div role="alert" className="rounded-lg border border-status-error/35 bg-status-error-surface px-4 py-2.5 text-xs text-status-error">
               {loadError}
             </div>
           )}
 
+          {rules.length > 0 && (
+            <label className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
+              Rules
+              <select className="h-control rounded-control border border-input bg-background px-2" value={ruleStatus}
+                onChange={(event) => {
+                  const { value } = event.target;
+                  if (value === 'all' || value === 'active' || value === 'paused') setRuleStatus(value);
+                }}>
+                <option value="all">All rules ({rules.length})</option>
+                <option value="active">Active</option>
+                <option value="paused">Paused</option>
+              </select>
+            </label>
+          )}
           {/* Existing Rules List */}
           {isLoadingRules && rules.length === 0 ? (
             <div className="p-6 text-center text-xs text-muted-foreground">Loading filter rules…</div>
@@ -467,18 +483,19 @@ export function SieveRuleBuilderModal({
                 <Filter className="w-5 h-5" />
               </div>
               <h5 className="text-xs font-semibold text-foreground/90">No filter rules configured</h5>
-              <p className="text-[11px] text-muted-foreground max-w-sm mx-auto">
+              <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                 Create rules to automatically sort, star, or route incoming messages matching specific senders or subjects.
               </p>
             </div>
           ) : (
             <div className="divide-y divide-border rounded-xl border border-border bg-card overflow-hidden">
-              {rules.map((rule) => (
+              {visibleRules.length === 0 && <p role="status" className="p-4 text-sm text-muted-foreground">No {ruleStatus} rules.</p>}
+              {visibleRules.map((rule) => (
                 <div key={rule.id} className="px-5 py-4 flex items-center justify-between text-xs hover:bg-muted transition-colors">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-sm text-foreground">{rule.name}</span>
-                      <Badge variant="outline" className="text-[11px] font-mono text-muted-foreground border-border bg-muted">
+                      <Badge variant="outline" className="text-xs font-mono text-muted-foreground border-border bg-muted">
                         If {rule.conditionField} {rule.conditionOperator} &ldquo;{rule.conditionValue}&rdquo;
                       </Badge>
                     </div>
@@ -494,6 +511,7 @@ export function SieveRuleBuilderModal({
 
                   <div className="flex items-center space-x-2">
                     <Switch
+                      aria-label={`Enable rule ${rule.name}`}
                       checked={rule.is_active}
                       disabled={isSavingRule}
                       onCheckedChange={(checked) => handleToggleRule(rule.id, checked)}
@@ -504,7 +522,7 @@ export function SieveRuleBuilderModal({
                       disabled={isSavingRule}
                       onClick={() => handleEditRule(rule)}
                       className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground hover:bg-muted"
-                      title="Edit rule"
+                      aria-label={`Edit rule ${rule.name}`}
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </Button>
@@ -513,8 +531,8 @@ export function SieveRuleBuilderModal({
                       variant="ghost"
                       disabled={isSavingRule}
                       onClick={() => handleDeleteRule(rule.id)}
-                      className="h-8 w-8 p-0 text-muted-foreground hover:text-red-600 hover:bg-red-50"
-                      title="Delete rule"
+                      className="h-8 w-8 p-0 text-muted-foreground hover:text-status-error hover:bg-status-error-surface"
+                      aria-label={`Delete rule ${rule.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </Button>
@@ -526,13 +544,13 @@ export function SieveRuleBuilderModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-border bg-card flex items-center justify-end text-xs shrink-0">
+        <div className="px-5 sm:px-6 py-4 border-t border-border bg-card flex items-center justify-end text-xs shrink-0">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={onClose}
-            className="h-9 px-4 text-xs font-medium border-border bg-card text-foreground hover:bg-muted"
+            className="h-control px-4 text-xs font-medium border-border bg-card text-foreground hover:bg-muted"
           >
             Done
           </Button>

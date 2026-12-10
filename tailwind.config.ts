@@ -57,6 +57,7 @@ export default {
         ring: 'hsl(var(--ring))',
         status: {
           success: 'hsl(var(--color-status-success) / <alpha-value>)',
+          'success-surface': 'hsl(var(--color-status-success-bg) / <alpha-value>)',
           pending: 'hsl(var(--color-status-pending) / <alpha-value>)',
           'pending-surface': 'hsl(var(--color-status-warning-bg) / <alpha-value>)',
           error: 'hsl(var(--color-status-error) / <alpha-value>)',

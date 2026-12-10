@@ -54,7 +54,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
         );
       case 'FAIL':
         return (
-          <Badge className="bg-red-100 text-red-800 border-red-200 hover:bg-red-100">
+          <Badge className="bg-status-error-surface text-status-error border-status-error/35 hover:bg-status-error-surface">
             Failed
           </Badge>
         );
@@ -143,7 +143,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
               Sender checks
             </h4>
             {(email.folder === 'sent' || email.folder === 'drafts') && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Inbound SPF, DKIM, and DMARC verification applies to received messages rather than outbound {email.folder === 'sent' ? 'Sent' : 'Draft'} copies.
               </p>
             )}
@@ -153,7 +153,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
                   <div className="font-medium text-foreground">
                     Sending address
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Checked whether the sender allowed this connection.
                   </p>
                 </div>
@@ -165,7 +165,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
                   <div className="font-medium text-foreground">
                     Message signature
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Checked whether the signature matches the message.
                   </p>
                 </div>
@@ -177,7 +177,7 @@ export function SecurityDetailsModal({ email, isOpen, onClose }: SecurityDetails
                   <div className="font-medium text-foreground">
                     Sender match
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Checked whether the verified sender matches the From address.
                   </p>
                 </div>

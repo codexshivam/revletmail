@@ -166,7 +166,7 @@ export function CommandPalette({
     <CommandDialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }} shouldFilter={false}>
       <CommandInput placeholder="Search commands and folders…" aria-label="Search commands" value={searchQuery} onValueChange={setSearchQuery} />
       <CommandList>
-        <CommandEmpty>No matching commands.</CommandEmpty>
+        <CommandEmpty>No matching commands. Try a folder name, “compose”, or “settings”.</CommandEmpty>
         {query ? matches.map(renderCommand) : groups.filter(group => group.items.length > 0).map(group => (
           <CommandGroup key={group.heading} heading={group.heading}>{group.items.map(renderCommand)}</CommandGroup>
         ))}

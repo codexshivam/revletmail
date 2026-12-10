@@ -324,7 +324,7 @@ export default function MailLoginPage() {
             </div>
 
             {errorMessage && (
-              <div className="p-3 rounded-control bg-status-error-surface border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive">
+              <div className="p-3 rounded-control bg-status-error-surface border border-destructive/30 flex items-start gap-2 text-xs text-destructive">
                 <AlertCircle className="size-4 text-destructive shrink-0 mt-0.5" />
                 <div className="leading-relaxed flex-1">{errorMessage}</div>
               </div>
@@ -551,7 +551,7 @@ export default function MailLoginPage() {
           </div>
 
           {errorMessage && (
-            <div role="alert" aria-live="assertive" className="p-3 rounded-control bg-status-error-surface border border-destructive/30 flex items-start gap-2.5 text-xs text-destructive animate-in fade-in">
+            <div role="alert" aria-live="assertive" className="p-3 rounded-control bg-status-error-surface border border-destructive/30 flex items-start gap-2 text-xs text-destructive animate-in fade-in">
               <AlertCircle className="size-4 text-destructive shrink-0 mt-0.5" />
               <div className="leading-relaxed flex-1">{errorMessage}</div>
             </div>
@@ -636,13 +636,13 @@ export default function MailLoginPage() {
               </a>
               . Contact your workspace administrator if you need your password reset.
             </p>
-            <p className="text-[11px] text-slate-500 text-center sm:text-left">
+            <p className="text-xs text-muted-foreground text-center sm:text-left">
               Need help?{' '}
               <a
                 href="https://app.revlet.me/support"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-zinc-900 hover:text-zinc-700 underline underline-offset-2"
+                className="font-medium text-foreground hover:text-foreground underline underline-offset-2"
               >
                 Visit Revlet Support
               </a>
@@ -651,7 +651,7 @@ export default function MailLoginPage() {
                 href="https://revlet.me/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-slate-700 hover:text-zinc-900 underline underline-offset-2"
+                className="font-medium text-foreground hover:text-foreground underline underline-offset-2"
               >
                 About Revlet
               </a>

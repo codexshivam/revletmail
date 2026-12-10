@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Inbox,
   Star,
@@ -100,10 +101,17 @@ export function MailSidebar({
   onOpenShortcuts,
   onOpenSettings,
 }: MailSidebarProps) {
-  const itemHeight = isMobileDrawer ? 'min-h-11' : 'h-9';
+  const [showSharedMailboxes, setShowSharedMailboxes] = React.useState(false);
+  const visibleSharedMailboxes = sharedMailboxes.filter(mailbox => mailbox.accessLevel !== 'SEND_AS');
+  const selectedSharedMailbox = visibleSharedMailboxes.some(mailbox => normalizeAddress(mailbox.email) === selectedAliasFilter?.toLowerCase());
+  React.useEffect(() => {
+    if (selectedSharedMailbox) setShowSharedMailboxes(true);
+  }, [selectedSharedMailbox]);
+  const sharedExpanded = showSharedMailboxes;
+  const itemHeight = isMobileDrawer ? 'min-h-control-lg' : 'h-control';
   const folderItem =
     'relative flex w-full min-w-0 items-center justify-between gap-3 rounded-control px-3 text-sm transition-colors duration-150 group text-left';
-  const folderActive = 'bg-secondary text-foreground font-semibold border border-border';
+  const folderActive = 'bg-accent text-accent-foreground font-semibold border border-ring/40';
   const folderIdle =
     'text-muted-foreground hover:bg-muted hover:text-foreground font-medium border border-transparent';
 
@@ -111,7 +119,7 @@ export function MailSidebar({
     <div className="flex h-full flex-col bg-background text-foreground select-none">
       {/* Brand Lockup — Sovereign Obsidian & Architectural Slate */}
       <div className="flex shrink-0 items-center justify-between px-4 pt-6 pb-4">
-        <div className="inline-flex items-center gap-2.5">
+        <div className="inline-flex items-center gap-2">
           <img src="/brand/revletmail-mark.svg" alt="" className="w-6 h-6 shrink-0 dark:invert" />
           <span className="font-bold text-lg tracking-tight text-foreground">
             Revlet<span className="font-medium text-muted-foreground">Mail</span>
@@ -139,7 +147,7 @@ export function MailSidebar({
           }}
           className={cn(
             'flex w-full items-center justify-start gap-2 rounded-control bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition-colors duration-150 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-            isMobileDrawer ? 'min-h-11' : 'h-control'
+            isMobileDrawer ? 'min-h-control-lg' : 'h-control'
           )}
         >
           <Plus className="size-4 shrink-0" aria-hidden="true" />
@@ -148,10 +156,8 @@ export function MailSidebar({
       </div>
 
       {/* Scrollable Folders & Navigation */}
-      <nav
-        aria-label="Mail folders"
-        className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 pb-3 custom-scrollbar"
-      >
+      <ScrollArea className="min-h-0 flex-1">
+      <nav aria-label="Mail folders" className="space-y-4 px-4 pb-4">
         {/* Primary Folders Region */}
         <div className="rounded-panel border border-border bg-card p-2 space-y-1">
           {(
@@ -363,14 +369,15 @@ export function MailSidebar({
         )}
 
         {/* Shared Mailboxes Section */}
-        {sharedMailboxes.some((mailbox) => mailbox.accessLevel !== 'SEND_AS') && (
+        {visibleSharedMailboxes.length > 0 && (
           <div className="rounded-panel border border-border bg-card p-2 space-y-1">
-            <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
+            <button type="button" className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-2')}
+              aria-expanded={sharedExpanded} onClick={() => setShowSharedMailboxes(!sharedExpanded)}>
+              <ChevronRight className={cn('size-4', sharedExpanded && 'rotate-90')} aria-hidden="true" />
               Shared mailboxes
-            </div>
-            {sharedMailboxes
-              .filter((mailbox) => mailbox.accessLevel !== 'SEND_AS')
-              .map((sm) => {
+              <span className="ml-auto tabular-nums text-muted-foreground">{visibleSharedMailboxes.length}</span>
+            </button>
+            {sharedExpanded && visibleSharedMailboxes.map((sm) => {
                 const cleanSharedEmail = normalizeAddress(sm.email);
                 const isSelected = selectedAliasFilter?.toLowerCase() === cleanSharedEmail;
                 return (
@@ -404,6 +411,7 @@ export function MailSidebar({
           </div>
         )}
       </nav>
+      </ScrollArea>
 
       {/* Bottom Pinned Items */}
       <div className="mt-auto shrink-0 space-y-1 border-t border-border bg-background p-3">

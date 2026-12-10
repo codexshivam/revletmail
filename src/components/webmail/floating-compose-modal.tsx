@@ -118,6 +118,7 @@ export function FloatingComposeModal() {
   const uploadControllersRef = useRef(new Map<string, AbortController>());
   const reduceFilesRef = useRef(false);
   const [showFormattingBar, setShowFormattingBar] = useState(false);
+  const [showMoreFormatting, setShowMoreFormatting] = useState(false);
   const [activeFormats, setActiveFormats] = useState<Record<string, boolean>>({});
   const [showLinkPopover, setShowLinkPopover] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('');
@@ -1347,7 +1348,7 @@ export function FloatingComposeModal() {
         <Button
           size="sm"
           variant="ghost"
-          className="h-9 px-2.5 text-xs text-primary-foreground/80 font-semibold hover:bg-primary/90 hover:text-primary-foreground"
+          className="h-control px-2 text-xs text-primary-foreground/80 font-semibold hover:bg-primary/90 hover:text-primary-foreground"
           onClick={() => {
             if (!undoAvailable) return;
             undoAvailable = false;
@@ -1399,7 +1400,7 @@ export function FloatingComposeModal() {
           'inset-0 w-full h-[100dvh] rounded-none border-0 shadow-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0',
           // Desktop / tablet: Gmail-style bottom-docked floating or centered full-height expanded
           isMinimized
-            ? 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-80 sm:h-11 sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-border sm:shadow-xl'
+            ? 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-80 sm:h-control-lg sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-border sm:shadow-xl'
             : isExpanded
             ? 'sm:inset-0 sm:m-auto sm:w-[min(92vw,68rem)] sm:h-[90dvh] sm:rounded-xl sm:border sm:border-border sm:shadow-2xl'
             : 'sm:inset-auto sm:bottom-0 sm:right-6 sm:w-[min(36rem,calc(100vw-2rem))] sm:h-[min(37rem,calc(100dvh-2rem))] sm:rounded-t-xl sm:rounded-b-none sm:border sm:border-b-0 sm:border-border sm:shadow-2xl'
@@ -1408,7 +1409,7 @@ export function FloatingComposeModal() {
       {/* Top Modal Header */}
       <div
         onClick={() => isMinimized && setIsMinimized(false)}
-        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-card px-4 text-foreground sm:min-h-11 sm:px-5"
+        className="flex min-h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-border bg-card px-4 text-foreground sm:min-h-control-lg sm:px-5"
       >
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1417,7 +1418,7 @@ export function FloatingComposeModal() {
               e.stopPropagation();
               handleCloseModal();
             }}
-            className="-ml-2 grid size-11 shrink-0 place-items-center rounded-lg text-foreground/90 hover:bg-muted sm:hidden"
+            className="-ml-2 grid size-control-lg shrink-0 place-items-center rounded-lg text-foreground/90 hover:bg-muted sm:hidden"
             title="Close"
             aria-label="Close composer"
           >
@@ -1551,7 +1552,7 @@ export function FloatingComposeModal() {
                     <span className="text-xs font-medium text-muted-foreground w-10 shrink-0 pt-1.5 flex items-center gap-1">
                       {cfg.label}:
                       {list.length > 2 && (
-                        <span className="text-[11px] font-mono text-muted-foreground bg-secondary px-1 rounded font-semibold">
+                        <span className="text-xs font-mono text-muted-foreground bg-secondary px-1 rounded font-semibold">
                           {list.length}
                         </span>
                       )}
@@ -1559,7 +1560,7 @@ export function FloatingComposeModal() {
 
                     <div
                       onClick={() => cfg.inputRef.current?.focus()}
-                      className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-1.5 flex-wrap py-0.5 cursor-text"
+                      className="flex-1 min-w-0 max-h-24 overflow-y-auto custom-scrollbar flex items-center gap-2 flex-wrap py-0.5 cursor-text"
                     >
                       {list.map((email) => {
                         const valid = isValidRecipientEmail(email);
@@ -1581,15 +1582,15 @@ export function FloatingComposeModal() {
                             }}
                             title={email}
                             className={cn(
-                              'inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing select-none',
+                              'inline-flex items-center gap-2 pl-1 pr-2 py-0.5 rounded-full text-xs font-medium border shrink-0 cursor-grab active:cursor-grabbing select-none',
                               valid
                                 ? 'bg-card text-foreground border-border hover:bg-muted'
-                                : 'bg-red-50 text-red-800 border-red-300'
+                                : 'bg-status-error-surface text-status-error border-status-error/35'
                             )}
                           >
                             <span className={cn(
                               'grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-bold uppercase',
-                              valid ? 'bg-primary text-primary-foreground' : 'bg-red-600 text-primary-foreground'
+                              valid ? 'bg-primary text-primary-foreground' : 'bg-destructive text-primary-foreground'
                             )}>
                               {(chipLabel.charAt(0) || '?')}
                             </span>
@@ -1611,7 +1612,7 @@ export function FloatingComposeModal() {
                                 'rounded-full p-0.5 transition-colors',
                                 valid
                                   ? 'text-muted-foreground hover:text-foreground hover:bg-secondary'
-                                  : 'text-red-500 hover:text-red-800 hover:bg-red-100'
+                                  : 'text-status-error hover:text-status-error hover:bg-status-error-surface'
                               )}
                               aria-label={`Remove ${email}`}
                             >
@@ -1723,7 +1724,7 @@ export function FloatingComposeModal() {
                               setShowCc(true);
                               setTimeout(() => ccInputRef.current?.focus(), 0);
                             }}
-                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors sm:min-h-8"
+                            className="min-h-control-lg min-w-9 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors sm:min-h-8"
                           >
                             Cc
                           </button>
@@ -1735,7 +1736,7 @@ export function FloatingComposeModal() {
                               setShowBcc(true);
                               setTimeout(() => bccInputRef.current?.focus(), 0);
                             }}
-                            className="min-h-11 min-w-9 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors sm:min-h-8"
+                            className="min-h-control-lg min-w-9 rounded-lg px-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors sm:min-h-8"
                           >
                             Bcc
                           </button>
@@ -1745,7 +1746,7 @@ export function FloatingComposeModal() {
                   </div>
 
                   {recipientErrors[cfg.field] && (
-                    <p id={`${subjectId}-${cfg.field}-error`} className="mt-1 break-words pl-[3.75rem] text-xs text-red-700">
+                    <p id={`${subjectId}-${cfg.field}-error`} className="mt-1 break-words pl-[3.75rem] text-xs text-status-error">
                       {recipientErrors[cfg.field]}
                     </p>
                   )}
@@ -1753,7 +1754,7 @@ export function FloatingComposeModal() {
                   {/* Anchored Directory & Recent Contacts Autocomplete Dropdown */}
                   {isDropdownOpen && (
                     <div className="absolute left-14 right-4 top-full mt-1 bg-card border border-border rounded-lg shadow-lg z-40 py-1 max-h-52 overflow-y-auto">
-                      <div className="px-3 py-1 text-[11px] font-medium text-muted-foreground ">
+                      <div className="px-3 py-1 text-xs font-medium text-muted-foreground ">
                         Contacts &amp; Directory
                       </div>
                       {directorySuggestions.map((item, idx) => {
@@ -1766,7 +1767,7 @@ export function FloatingComposeModal() {
                             onMouseDown={(event) => event.preventDefault()}
                             onClick={() => addChipsToField(cfg.field, item.email)}
                             className={cn(
-                              'flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors sm:min-h-9',
+                              'flex min-h-control-lg w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors sm:min-h-9',
                               isHighlighted
                                 ? 'bg-primary text-primary-foreground'
                                 : 'hover:bg-muted text-foreground'
@@ -1826,8 +1827,8 @@ export function FloatingComposeModal() {
 
           {/* Subject Row — sleek inline Gmail-style input */}
           <div className={cn(
-            'shrink-0 border-b px-4 py-1.5 sm:px-5',
-            subjectError ? 'border-red-400 bg-red-50/30' : 'border-border'
+            'shrink-0 border-b px-4 py-2 sm:px-5',
+            subjectError ? 'border-status-error/35 bg-status-error-surface' : 'border-border'
           )}>
             <div className="flex min-h-9 items-center gap-2">
               <label htmlFor={subjectId} className="sr-only">
@@ -1859,7 +1860,7 @@ export function FloatingComposeModal() {
               />
               <div className="flex shrink-0 items-center gap-2">
                 {draftStatus !== 'idle' && (
-                  <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground" role="status">
+                  <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground" role="status">
                     {draftStatus === 'saving' && 'Saving…'}
                 {draftStatus === 'saved' && (
                   <>
@@ -1867,11 +1868,11 @@ export function FloatingComposeModal() {
                     <span>Saved{lastSavedAt ? ` at ${lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}</span>
                   </>
                 )}
-                    {draftStatus === 'error' && <span className="text-red-600">Not saved</span>}
+                    {draftStatus === 'error' && <span className="text-status-error">Not saved</span>}
                   </div>
                 )}
                 {showSubjectCount && (
-                  <span id={`${subjectId}-count`} className="text-[11px] tabular-nums text-muted-foreground">
+                  <span id={`${subjectId}-count`} className="text-xs tabular-nums text-muted-foreground">
                     {composeState.subject.length}/{MAIL_SUBJECT_MAX_LENGTH}
                   </span>
                 )}
@@ -1893,7 +1894,7 @@ export function FloatingComposeModal() {
               </div>
             </div>
             {subjectError && (
-              <p id={`${subjectId}-error`} className="mt-1 text-xs text-red-700">
+              <p id={`${subjectId}-error`} className="mt-1 text-xs text-status-error">
                 {subjectError}
               </p>
             )}
@@ -1912,7 +1913,7 @@ export function FloatingComposeModal() {
               handleFileUpload(e.dataTransfer.files);
             }}
             className={cn(
-              'relative flex flex-1 flex-col space-y-2 bg-card px-4 py-3.5 sm:px-5 transition-colors',
+              'relative flex flex-1 flex-col space-y-2 bg-card px-4 py-4 sm:px-5 transition-colors',
               isDragging ? 'bg-muted border-2 border-dashed border-ring' : ''
             )}
           >
@@ -1969,12 +1970,12 @@ export function FloatingComposeModal() {
                 }
               }}
               className={cn(
-                'flex-1 bg-card outline-none text-base sm:text-sm text-foreground leading-relaxed [overflow-wrap:anywhere] empty:before:content-[attr(data-placeholder)] empty:before:text-muted-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-input [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_a]:text-blue-600 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5',
+                'flex-1 bg-card outline-none text-base sm:text-sm text-foreground leading-relaxed [overflow-wrap:anywhere] empty:before:content-[attr(data-placeholder)] empty:before:text-muted-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-input [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_a]:text-status-info [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5',
                 isExpanded ? 'min-h-[380px]' : 'min-h-[220px]'
               )}
             />
             {isUploadingAttachment && (
-              <div className="flex items-center gap-1.5 text-xs text-foreground pt-1">
+              <div className="flex items-center gap-2 text-xs text-foreground pt-1">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>Uploading attachment…</span>
               </div>
@@ -1982,17 +1983,17 @@ export function FloatingComposeModal() {
 
             {/* Gmail-style trimmed content toggle (•••) */}
             {quotedText && (
-              <div className="pt-2">
+              <div className="mt-4 rounded-control border border-border bg-muted/50 p-2">
                 <button
                   type="button"
                   onClick={() => setShowQuotedText(!showQuotedText)}
-                  className="min-h-11 rounded-lg bg-muted px-3 text-xs font-medium text-foreground/90 transition-colors hover:bg-secondary sm:min-h-8"
+                  className="min-h-control-lg rounded-lg bg-muted px-3 text-xs font-medium text-foreground/90 transition-colors hover:bg-secondary sm:min-h-8"
                   aria-expanded={showQuotedText}
                 >
                   {showQuotedText ? 'Hide earlier message' : 'Show earlier message'}
                 </button>
                 {showQuotedText && (
-                  <div className="mt-2.5 pl-3 border-l-2 border-input text-xs text-muted-foreground whitespace-pre-wrap font-sans leading-relaxed">
+                  <div className="mt-2 border-l-2 border-ring pl-4 text-xs text-muted-foreground whitespace-pre-wrap font-sans leading-relaxed">
                     {quotedText}
                   </div>
                 )}
@@ -2014,20 +2015,20 @@ export function FloatingComposeModal() {
             <span className="sr-only" role="status">{uploadAnnouncement}</span>
             {(attachments.length > 0 || pendingUploads.length > 0) && (
               <div className="space-y-1.5 pt-2 border-t border-border">
-                <span className="text-[11px] font-medium text-muted-foreground ">
+                <span className="text-xs font-medium text-muted-foreground ">
                   Attachments ({attachments.length}{pendingUploads.length > 0 ? ` + ${pendingUploads.length} pending` : ''})
                 </span>
                 <div className="flex flex-wrap gap-2">
                   {attachments.map((att) => (
                     <div
                       key={att.blobId}
-                      className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-muted border border-border text-xs"
+                      className="inline-flex items-center gap-2 px-2 py-1 rounded-md bg-muted border border-border text-xs"
                     >
                       <FileText className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                       <span className="font-medium text-foreground truncate max-w-[180px]">
                         {att.name}
                       </span>
-                      <span className="text-[11px] text-muted-foreground font-mono">
+                      <span className="text-xs text-muted-foreground font-mono">
                         {(att.size / 1024).toFixed(0)} KB
                       </span>
                       <button
@@ -2050,7 +2051,7 @@ export function FloatingComposeModal() {
                             } : {}),
                           });
                         }}
-                        className="text-muted-foreground hover:text-red-600"
+                        className="text-muted-foreground hover:text-status-error"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -2060,9 +2061,9 @@ export function FloatingComposeModal() {
                     <div
                       key={u.id}
                       className={cn(
-                        'inline-flex items-center gap-2 px-2.5 py-1 rounded-md border text-xs',
+                        'inline-flex items-center gap-2 px-2 py-1 rounded-md border text-xs',
                         u.status === 'failed'
-                          ? 'bg-red-50 border-red-200 text-red-700'
+                          ? 'bg-status-error-surface border-status-error/35 text-status-error'
                           : 'bg-status-pending-surface border-status-pending/30 text-status-pending'
                       )}
                     >
@@ -2081,12 +2082,12 @@ export function FloatingComposeModal() {
                               aria-label={`Uploading ${u.name}`}
                             />
                           </div>
-                          <span className="text-[11px] font-mono">
+                          <span className="text-xs font-mono">
                             {u.percent === undefined ? 'Preparing…' : `${u.percent}%`}
                           </span>
                         </>
                       ) : (
-                        <span className="text-[11px] font-mono">{'Failed'}</span>
+                        <span className="text-xs font-mono">{'Failed'}</span>
                       )}
                       {u.status === 'uploading' && (
                         <button type="button" className="underline" onClick={() => {
@@ -2100,14 +2101,14 @@ export function FloatingComposeModal() {
                           <button
                             type="button"
                             onClick={() => void uploadSingleAttachment(u.rawFile, u.id, u.reduce)}
-                            className="text-[11px] font-semibold underline hover:text-red-900"
+                            className="text-xs font-semibold underline hover:text-status-error"
                           >
                             Retry
                           </button>
                           <button
                             type="button"
                             onClick={() => setPendingUploads((prev) => prev.filter((x) => x.id !== u.id))}
-                            className="text-red-500 hover:text-red-800"
+                            className="text-status-error hover:text-status-error"
                             title="Remove failed file"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -2136,9 +2137,9 @@ export function FloatingComposeModal() {
 
           {/* Docked Gmail-Style Formatting Toolbar & Inline Link Popover */}
           {showFormattingBar && (
-            <div className="px-4 py-1.5 border-t border-border bg-card flex flex-col gap-1.5 shrink-0">
+            <div className="px-4 py-2 border-t border-border bg-card flex flex-col gap-2 shrink-0">
               {showLinkPopover && (
-                <div className="flex items-center gap-1.5 p-1.5 rounded-lg border border-border bg-muted text-xs">
+                <div className="flex items-center gap-2 p-1.5 rounded-lg border border-border bg-muted text-xs">
                   <Link2 className="w-3.5 h-3.5 text-muted-foreground shrink-0 ml-1" />
                   <input
                     type="url"
@@ -2157,7 +2158,7 @@ export function FloatingComposeModal() {
                     autoFocus
                     className="min-w-0 flex-1 bg-card border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-primary"
                   />
-                  <Button type="button" size="sm" onClick={applyInlineLink} className="h-7 px-2.5 text-xs bg-primary text-primary-foreground hover:bg-primary/90">
+                  <Button type="button" size="sm" onClick={applyInlineLink} className="h-7 px-2 text-xs bg-primary text-primary-foreground hover:bg-primary/90">
                     Apply
                   </Button>
                   <Button type="button" size="sm" variant="ghost" onClick={() => setShowLinkPopover(false)} className="h-7 px-2 text-xs text-muted-foreground">
@@ -2165,50 +2166,59 @@ export function FloatingComposeModal() {
                   </Button>
                 </div>
               )}
-              <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain">
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.bold ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Bold (Cmd/Ctrl+B)" aria-label="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
+              <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain">
+                <Button type="button" variant="ghost" size="sm" className={cn('size-control-lg shrink-0 p-0 sm:size-8', activeFormats.bold ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Bold (Cmd/Ctrl+B)" aria-label="Bold (Cmd/Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('bold')}>
                   <Bold className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.italic ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Italic (Cmd/Ctrl+I)" aria-label="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-control-lg shrink-0 p-0 sm:size-8', activeFormats.italic ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Italic (Cmd/Ctrl+I)" aria-label="Italic (Cmd/Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('italic')}>
                   <Italic className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.underline ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Underline (Cmd/Ctrl+U)" aria-label="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-control-lg shrink-0 p-0 sm:size-8', activeFormats.underline ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Underline (Cmd/Ctrl+U)" aria-label="Underline (Cmd/Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('underline')}>
                   <Underline className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.strikeThrough ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Strikethrough" aria-label="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
-                  <Strikethrough className="w-3.5 h-3.5" />
-                </Button>
-                <div className="w-px h-4 bg-secondary mx-1" />
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertUnorderedList ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Bulleted list" aria-label="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
-                  <List className="w-3.5 h-3.5" />
-                </Button>
-                <Button type="button" variant="ghost" size="sm" className={cn('size-11 shrink-0 p-0 sm:size-8', activeFormats.insertOrderedList ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Numbered list" aria-label="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
-                  <ListOrdered className="w-3.5 h-3.5" />
-                </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Quote" aria-label="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
-                  <Quote className="w-3.5 h-3.5" />
-                </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Insert link (Cmd/Ctrl+K)" aria-label="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
+                <Button type="button" variant="ghost" size="sm" className="size-control-lg shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Insert link (Cmd/Ctrl+K)" aria-label="Insert link (Cmd/Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={openInlineLinkPopover}>
                   <Link2 className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Insert inline image" aria-label="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
+                <Button type="button" variant="ghost" size="sm" className="min-h-control-lg shrink-0 sm:min-h-control-sm"
+                  aria-expanded={showMoreFormatting} onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setShowMoreFormatting(!showMoreFormatting)}>
+                  <ChevronDown className={showMoreFormatting ? 'rotate-180' : undefined} aria-hidden="true" />
+                  More formatting
+                </Button>
+              </div>
+              {showMoreFormatting && (
+                <div role="group" aria-label="More formatting" className="mt-2 flex items-center gap-1 overflow-x-auto border-t border-border pt-2">
+                <Button type="button" variant="ghost" size="sm" className={cn('size-control-lg shrink-0 p-0 sm:size-8', activeFormats.strikeThrough ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Strikethrough" aria-label="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('strikeThrough')}>
+                  <Strikethrough className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-control-lg shrink-0 p-0 sm:size-8', activeFormats.insertUnorderedList ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Bulleted list" aria-label="Bulleted list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertUnorderedList')}>
+                  <List className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className={cn('size-control-lg shrink-0 p-0 sm:size-8', activeFormats.insertOrderedList ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground')} title="Numbered list" aria-label="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('insertOrderedList')}>
+                  <ListOrdered className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className="size-control-lg shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Quote" aria-label="Quote" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('formatBlock', 'blockquote')}>
+                  <Quote className="w-3.5 h-3.5" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" className="size-control-lg shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Insert inline image" aria-label="Insert inline image" onMouseDown={(e) => e.preventDefault()} onClick={() => inlineImageInputRef.current?.click()}>
                   <ImagePlus className="w-3.5 h-3.5" />
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="size-11 shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Clear formatting" aria-label="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
+                <Button type="button" variant="ghost" size="sm" className="size-control-lg shrink-0 p-0 sm:size-8 text-muted-foreground hover:text-foreground" title="Clear formatting" aria-label="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => applyFormatCommand('removeFormat')}>
                   <RemoveFormatting className="w-3.5 h-3.5" />
                 </Button>
+                </div>
+              )}
 
-              </div>
             </div>
           )}
 
           {/* Quick Action Toolbar Row */}
-          <div className="flex shrink-0 items-center gap-0.5 border-t border-border bg-card px-4 py-1.5 sm:px-5">
+          <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-border bg-card px-4 py-2">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setShowFormattingBar((v) => !v)}
+              onClick={() => { setShowFormattingBar(!showFormattingBar); setShowMoreFormatting(false); }}
               className={cn(
                 'size-8 shrink-0 rounded-md p-0 transition-colors',
                 showFormattingBar
@@ -2275,7 +2285,7 @@ export function FloatingComposeModal() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64 text-xs">
-                <div className="px-2 py-1 text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
+                <div className="px-2 py-1 text-xs font-semibold text-muted-foreground flex items-center justify-between">
                   <span>Templates</span>
                 </div>
                 {userSnippets.length === 0 ? (
@@ -2327,7 +2337,7 @@ export function FloatingComposeModal() {
           {/* Bottom Action Footer: From pill on left, Discard + Split Send pill on right */}
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-card px-3 py-2.5 sm:px-5">
             {/* From: Pill Selector */}
-            <div className="flex flex-1 min-w-0 items-center gap-1.5 sm:gap-2 overflow-hidden">
+            <div className="flex flex-1 min-w-0 items-center gap-2 sm:gap-2 overflow-hidden">
               <span className="hidden sm:inline text-xs font-medium text-muted-foreground shrink-0">From:</span>
               <Select
                 value={selectedIdentity.id}
@@ -2337,7 +2347,7 @@ export function FloatingComposeModal() {
               >
                 <SelectTrigger
                   aria-label="Send from"
-                  className="h-9 w-auto max-w-full sm:max-w-[260px] min-w-0 rounded-full border border-border bg-card pl-1.5 pr-2.5 text-xs font-medium text-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate"
+                  className="h-control w-auto max-w-full sm:max-w-[260px] min-w-0 rounded-full border border-border bg-card pl-1.5 pr-2.5 text-xs font-medium text-foreground shadow-none hover:bg-muted [&>span]:min-w-0 [&>span]:truncate"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold uppercase text-primary-foreground">
@@ -2353,7 +2363,7 @@ export function FloatingComposeModal() {
                       value={idItem.id}
                       className="text-xs group cursor-pointer focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
                     >
-                      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+                      <div className="flex items-center gap-2 sm:gap-2 min-w-0 max-w-full">
                         <span className="min-w-0 truncate font-medium text-foreground group-data-[highlighted]:!text-primary-foreground group-focus:!text-primary-foreground">
                           {idItem.name}
                         </span>
@@ -2361,7 +2371,7 @@ export function FloatingComposeModal() {
                           &lt;{idItem.email}&gt;
                         </span>
                         {idItem.isPrimary && (
-                          <span className="hidden sm:inline-flex shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded bg-primary text-primary-foreground group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-primary-foreground group-focus:!bg-white/20 group-focus:!text-primary-foreground">
+                          <span className="hidden sm:inline-flex shrink-0 text-xs font-medium px-1.5 py-0.5 rounded bg-primary text-primary-foreground group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-primary-foreground group-focus:!bg-white/20 group-focus:!text-primary-foreground">
                             Primary
                           </span>
                         )}
@@ -2372,13 +2382,13 @@ export function FloatingComposeModal() {
               </Select>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 onClick={requestDiscard}
-                className="hidden size-9 rounded-full text-muted-foreground hover:bg-red-50 hover:text-red-700 sm:inline-flex"
+                className="hidden size-9 rounded-full text-muted-foreground hover:bg-status-error-surface hover:text-status-error sm:inline-flex"
                 title="Discard draft"
                 aria-label="Discard draft"
               >
@@ -2392,27 +2402,27 @@ export function FloatingComposeModal() {
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-52">
-                  <DropdownMenuItem className="min-h-11" disabled={draftStatus === 'saving'} onSelect={() => void triggerSaveDraft(true)}>Save draft</DropdownMenuItem>
+                  <DropdownMenuItem className="min-h-control-lg" disabled={draftStatus === 'saving'} onSelect={() => void triggerSaveDraft(true)}>Save draft</DropdownMenuItem>
                   {userSnippets.length > 0 && <>
                     <DropdownMenuSeparator />
                     <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Insert template</DropdownMenuLabel>
                     {userSnippets.map((snippet) => (
-                      <DropdownMenuItem key={snippet.id} className="min-h-11" onSelect={() => handleApplySnippet(snippet.body)}>{snippet.title}</DropdownMenuItem>
+                      <DropdownMenuItem key={snippet.id} className="min-h-control-lg" onSelect={() => handleApplySnippet(snippet.body)}>{snippet.title}</DropdownMenuItem>
                     ))}
                     <DropdownMenuSeparator />
                   </>}
-                  <DropdownMenuItem className="min-h-11 text-red-700" onSelect={requestDiscard}>Discard draft</DropdownMenuItem>
+                  <DropdownMenuItem className="min-h-control-lg text-status-error" onSelect={requestDiscard}>Discard draft</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
 
               {/* Split Send Pill Button with Scheduled Send */}
-              <div className="inline-flex items-center rounded-full shadow-xs overflow-hidden border border-primary bg-primary">
+              <div className="inline-flex shrink-0 items-center overflow-hidden rounded-control border border-border">
                 <Button
                   type="button"
                   disabled={deliveryDisabled}
                   data-mail-icon-motion
                   onClick={() => void handleSend()}
-                  className="h-9 px-4 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-semibold text-xs gap-1.5 rounded-none border-r border-zinc-800"
+                  className="h-control px-4 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground font-semibold text-xs gap-2 rounded-none"
                 >
                   <span>
                     {uploadsInProgress
@@ -2435,7 +2445,7 @@ export function FloatingComposeModal() {
                     setScheduleError('');
                     setShowScheduleModal(true);
                   }}
-                  className="h-9 min-w-8 bg-primary hover:bg-primary/90 disabled:opacity-50 text-primary-foreground flex items-center justify-center transition"
+                  className="flex h-control min-w-control items-center justify-center border-l border-border bg-accent text-accent-foreground transition-colors hover:bg-secondary disabled:opacity-50"
                   title="Schedule send"
                 >
                   <ChevronDown className="w-3.5 h-3.5" />
@@ -2453,8 +2463,8 @@ export function FloatingComposeModal() {
             <AlertDialogDescription>The draft will be deleted.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="min-h-11">Keep writing</AlertDialogCancel>
-            <AlertDialogAction className="min-h-11 bg-red-700 text-primary-foreground hover:bg-red-800" onClick={() => void handleDiscardDraft()}>
+            <AlertDialogCancel className="min-h-control-lg">Keep writing</AlertDialogCancel>
+            <AlertDialogAction className="min-h-control-lg bg-destructive text-primary-foreground hover:bg-destructive/90" onClick={() => void handleDiscardDraft()}>
               Discard draft
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -2513,12 +2523,12 @@ export function FloatingComposeModal() {
               Date and time
               <input type="datetime-local" required value={sendTime}
                 onChange={(event) => { setSendTime(event.target.value); setScheduleError(''); }}
-                className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-input px-2 text-base" />
+                className="mt-1 block min-h-control-lg w-full min-w-0 rounded-lg border border-input px-2 text-base" />
             </label>
-            {scheduleError && <p role="alert" className="text-sm text-red-700">{scheduleError}</p>}
+            {scheduleError && <p role="alert" className="text-sm text-status-error">{scheduleError}</p>}
             <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" className="h-11" onClick={() => setShowScheduleModal(false)}>Cancel</Button>
-              <Button type="submit" className="h-11">Schedule send</Button>
+              <Button type="button" variant="outline" className="h-control-lg" onClick={() => setShowScheduleModal(false)}>Cancel</Button>
+              <Button type="submit" className="h-control-lg">Schedule send</Button>
             </DialogFooter>
           </form>
         </DialogContent>

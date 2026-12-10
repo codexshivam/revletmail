@@ -308,23 +308,23 @@ export function StepUpMfaModal({
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={v => { if (!submitting) { setError(null); setTab(v as typeof tab); } }}>
-          <TabsList className="grid grid-cols-4 w-full">
-            <TabsTrigger value="totp" className="text-[11px] gap-1 px-1.5">
+          <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full">
+            <TabsTrigger value="totp" className="min-w-0 gap-1 px-2 text-xs">
               <Smartphone className="w-3 h-3" /> App
             </TabsTrigger>
-            <TabsTrigger value="passkey" className="text-[11px] gap-1 px-1.5">
+            <TabsTrigger value="passkey" className="min-w-0 gap-1 px-2 text-xs">
               <KeyRound className="w-3 h-3" /> Passkey
             </TabsTrigger>
-            <TabsTrigger value="email" className="text-[11px] gap-1 px-1.5">
+            <TabsTrigger value="email" className="min-w-0 gap-1 px-2 text-xs">
               <Mail className="w-3 h-3" /> Email
             </TabsTrigger>
-            <TabsTrigger value="backup" className="text-[11px] gap-1 px-1.5">
+            <TabsTrigger value="backup" className="min-w-0 gap-1 px-2 text-xs">
               <ShieldCheck className="w-3 h-3" /> Backup
             </TabsTrigger>
           </TabsList>
 
           {error && (tab === 'passkey' || (tab === 'email' && !emailSent)) && (
-            <div role="alert" className="mt-3 p-2.5 rounded bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+            <div role="alert" className="mt-3 p-2.5 rounded bg-status-error-surface border border-status-error/35 text-status-error text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -352,7 +352,7 @@ export function StepUpMfaModal({
                   className="font-mono text-center"
                 />
                 {error && tab === 'totp' && (
-                  <p id="totp-error" className="mt-1 text-xs text-red-700" role="alert">
+                  <p id="totp-error" className="mt-1 text-xs text-status-error" role="alert">
                     {error}
                   </p>
                 )}
@@ -398,7 +398,7 @@ export function StepUpMfaModal({
                   className="font-mono text-center"
                 />
                 {error && tab === 'email' && (
-                  <p id="email-error" className="mt-1 text-xs text-red-700" role="alert">
+                  <p id="email-error" className="mt-1 text-xs text-status-error" role="alert">
                     {error}
                   </p>
                 )}
@@ -429,7 +429,7 @@ export function StepUpMfaModal({
                   className="font-mono text-center uppercase"
                 />
                 {error && tab === 'backup' && (
-                  <p id="backup-error" className="mt-1 text-xs text-red-700" role="alert">
+                  <p id="backup-error" className="mt-1 text-xs text-status-error" role="alert">
                     {error}
                   </p>
                 )}
