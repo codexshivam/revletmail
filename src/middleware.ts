@@ -2,6 +2,28 @@ import { mailSecurityState } from './lib/mail-security-state';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
+const SESSION_COOKIE_NAME =
+  process.env.NODE_ENV === 'production' ? '__Host-revlet_mail_session' : 'revlet_mail_session';
+const LEGACY_SESSION_COOKIE_NAME = 'revlet_mail_session';
+
+function buildCsp(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https:`,
+    "script-src-attr 'none'",
+    "style-src 'self' 'unsafe-inline' https:",
+    "img-src 'self' https: data: blob: cid:",
+    "font-src 'self' data: https:",
+    "connect-src 'self' https: wss:",
+    "frame-src 'self' blob: https:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    'upgrade-insecure-requests',
+  ].join('; ');
+}
+
 const BLOCKED_PATTERNS = [
   /^\/\.env/i,
   /^\/\.git/i,
@@ -191,7 +213,9 @@ async function handleRequest(request: NextRequest) {
     if (origin !== publicBaseUrl) return NextResponse.json({ ok: false, error: 'Same-origin request required.' }, { status: 403 });
   }
 
-  const sessionCookie = request.cookies.get('revlet_mail_session')?.value;
+  const sessionCookie =
+    request.cookies.get(SESSION_COOKIE_NAME)?.value ||
+    request.cookies.get(LEGACY_SESSION_COOKIE_NAME)?.value;
   const isPublic = isRspamdWebhook || PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const isProtected =
     !isPublic &&
@@ -209,7 +233,8 @@ async function handleRequest(request: NextRequest) {
         const response = pathname === '/login' ? NextResponse.next() : pathname.startsWith('/api/')
           ? NextResponse.json({ ok: false, error: 'Sign in again.' }, { status: 401 })
           : NextResponse.redirect(new URL('/login', publicBaseUrl));
-        response.cookies.delete('revlet_mail_session');
+        response.cookies.delete(SESSION_COOKIE_NAME);
+        response.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
         return response;
       }
     } catch {
@@ -265,7 +290,10 @@ async function handleRequest(request: NextRequest) {
         { ok: false, error: 'Unauthorized: Valid session required.' },
         { status: 401, headers: { 'X-Robots-Tag': 'noindex, nofollow' } }
       );
-      if (sessionCookie) res.cookies.delete('revlet_mail_session');
+      if (sessionCookie) {
+        res.cookies.delete(SESSION_COOKIE_NAME);
+        res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
+      }
       return res;
     }
     const nextPath = sanitizeReturnPath(`${pathname}${request.nextUrl.search}`);
@@ -275,11 +303,27 @@ async function handleRequest(request: NextRequest) {
     }
     const res = NextResponse.redirect(loginUrl);
     res.headers.set('X-Robots-Tag', 'noindex, nofollow');
-    if (sessionCookie) res.cookies.delete('revlet_mail_session');
+    if (sessionCookie) {
+      res.cookies.delete(SESSION_COOKIE_NAME);
+      res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
+    }
     return res;
   }
 
-  const response = NextResponse.next();
+  const isHtmlRequest = !pathname.startsWith('/api/');
+  const requestHeaders = new Headers(request.headers);
+  let cspHeader: string | undefined;
+  if (isHtmlRequest) {
+    const nonce = globalThis.crypto.randomUUID().replace(/-/g, '');
+    cspHeader = buildCsp(nonce);
+    requestHeaders.set('x-csp-nonce', nonce);
+    requestHeaders.set('Content-Security-Policy', cspHeader);
+  }
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  if (cspHeader) {
+    response.headers.set('Content-Security-Policy', cspHeader);
+  }
   if (isProtected || pathname.startsWith('/api/')) {
     response.headers.set('Cache-Control', 'private, no-store, max-age=0');
     response.headers.set('X-Robots-Tag', 'noindex, nofollow');

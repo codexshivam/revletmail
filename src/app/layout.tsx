@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { Inter } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/theme/theme-provider';
@@ -281,16 +282,19 @@ const siteSchema = {
   ],
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const headersList = await headers();
+  const cspNonce = headersList.get('x-csp-nonce') || undefined;
+
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
-        <JsonLd data={siteSchema} />
+        <script nonce={cspNonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
+        <JsonLd data={siteSchema} nonce={cspNonce} />
       </head>
       <body className="font-body antialiased bg-background text-foreground">
         <a
@@ -308,7 +312,7 @@ export default function RootLayout({
           </div>
           <Toaster />
         </ThemeProvider>
-        <script src="/sw-register.js" defer />
+        <script nonce={cspNonce} src="/sw-register.js" defer />
       </body>
     </html>
   );

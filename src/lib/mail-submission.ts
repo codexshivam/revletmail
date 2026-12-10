@@ -4,17 +4,24 @@ import {
   callStalwartJmap as callStalwartJmapRaw,
   getMailboxMessageBlob,
   resolveStalwartAccountIdForSession,
+  type JmapMethodCall,
+  type JmapMethodResponse,
 } from '@/lib/mail-server-client';
 import { evaluateOutboundGovernance, emitSiemAuditEvent } from '@/lib/governance-engine';
 
-async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]): Promise<any[]> {
+async function callStalwartJmap(methodCalls: JmapMethodCall[]): Promise<JmapMethodResponse[]> {
   const data = await callStalwartJmapRaw(methodCalls);
   return Array.isArray(data?.methodResponses) ? data.methodResponses : [];
 }
 
-export const MAX_SES_RECIPIENTS = 50;
-export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
-export const MAX_COMBINED_ATTACHMENTS_BYTES = 18 * 1024 * 1024; // 18 MB combined per message
+function positiveIntEnv(name: string, fallback: number): number {
+  const raw = Number(process.env[name]);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
+}
+
+export const MAX_SES_RECIPIENTS = positiveIntEnv('REVLET_MAX_SES_RECIPIENTS', 50);
+export const MAX_ATTACHMENT_BYTES = positiveIntEnv('REVLET_MAX_ATTACHMENT_BYTES', 15 * 1024 * 1024);
+export const MAX_COMBINED_ATTACHMENTS_BYTES = positiveIntEnv('REVLET_MAX_COMBINED_ATTACHMENTS_BYTES', 18 * 1024 * 1024);
 
 export function fitsOutboundMessageSize(
   text: string, html: string, subject: string, recipientCount: number, attachments: Array<{ size: number }>,

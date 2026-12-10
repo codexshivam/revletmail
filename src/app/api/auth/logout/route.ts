@@ -2,13 +2,15 @@ import { mailSecurityState } from '@/lib/mail-security-state';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   SESSION_COOKIE_NAME,
+  LEGACY_SESSION_COOKIE_NAME,
   STEPUP_COOKIE_NAME,
+  getSessionCookieValue,
   verifySessionToken,
 } from '@/lib/session';
 
 export async function POST(req: NextRequest) {
   const tokens = [
-    verifySessionToken(req.cookies.get(SESSION_COOKIE_NAME)?.value || ''),
+    verifySessionToken(getSessionCookieValue(req.cookies) || ''),
     verifySessionToken(req.cookies.get('revletmail_mfa_trusted')?.value || '', 'trusted-device'),
   ];
   const writes = await Promise.allSettled(tokens.filter(token => token !== null).map(session =>
@@ -24,7 +26,7 @@ export async function POST(req: NextRequest) {
     { ok: revoked },
     { status: revoked ? 200 : 503, headers: { 'Cache-Control': 'private, no-store' } }
   );
-  for (const name of [SESSION_COOKIE_NAME, STEPUP_COOKIE_NAME, 'revletmail_mfa_trusted']) {
+  for (const name of [SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME, STEPUP_COOKIE_NAME, 'revletmail_mfa_trusted']) {
     response.cookies.set({
       name,
       value: '',

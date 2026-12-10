@@ -3,9 +3,13 @@ import {
   verifySessionToken,
   createSessionToken,
   computeUaHash,
+  getSessionCookieValue,
   SESSION_COOKIE_NAME,
+  LEGACY_SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
+import { enforceRateLimit, hashKey, isUpstashConfigured } from '@/lib/cache/upstash';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 /**
  * GET /api/auth/me
@@ -14,7 +18,19 @@ import {
  * Rejects revoked, suspended, or MFA-pending sessions immediately.
  */
 export async function GET(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+  const ipHash = hashKey(clientIp);
+  const ipLimit = isUpstashConfigured
+    ? await enforceRateLimit({ key: `auth:me:ip:${ipHash}`, limit: 60, windowSec: 60, bucket: 'auth' })
+    : await checkRateLimit(`auth:me:ip:${ipHash}`, 60, 60_000);
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { ok: false, user: null, error: 'Too many session checks.' },
+      { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } }
+    );
+  }
+
+  const token = getSessionCookieValue(req.cookies);
   if (!token) {
     return NextResponse.json({ ok: false, user: null }, { status: 401 });
   }
@@ -23,6 +39,7 @@ export async function GET(req: NextRequest) {
   if (!session) {
     const res = NextResponse.json({ ok: false, user: null }, { status: 401 });
     res.cookies.delete(SESSION_COOKIE_NAME);
+    res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
     return res;
   }
 

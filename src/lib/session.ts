@@ -69,8 +69,14 @@ export function verifyStepUpToken(token: string | undefined | null, session: Mai
   }
 }
 
-export const SESSION_COOKIE_NAME = 'revlet_mail_session';
+export const LEGACY_SESSION_COOKIE_NAME = 'revlet_mail_session';
+export const SESSION_COOKIE_NAME =
+  process.env.NODE_ENV === 'production' ? '__Host-revlet_mail_session' : LEGACY_SESSION_COOKIE_NAME;
 export const SESSION_COOKIE_MAX_AGE = 24 * 60 * 60; // 24 hours in seconds
+
+export function getSessionCookieValue(cookies: { get(name: string): { value: string } | undefined }): string | undefined {
+  return cookies.get(SESSION_COOKIE_NAME)?.value || cookies.get(LEGACY_SESSION_COOKIE_NAME)?.value;
+}
 
 function getMasterKey(): Buffer {
   const secret = (process.env.TOKEN_ENCRYPTION_SECRET || '').trim();

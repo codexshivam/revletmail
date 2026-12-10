@@ -226,7 +226,7 @@ export function sanitizeEmailHtml(
           const style = (el as HTMLElement).style;
           const declarations = Array.from(style).flatMap((property) => {
             const value = style.getPropertyValue(property);
-            return READING_STYLE_PROPERTIES.has(property) && !/url\s*\(|var\s*\(|expression\s*\(/i.test(value)
+            return READING_STYLE_PROPERTIES.has(property) && !/url\s*\(|var\s*\(|expression\s*\(|image-set\s*\(|attr\s*\(|@import/i.test(value)
               ? [`${property}: ${value}`]
               : [];
           });

@@ -72,6 +72,9 @@ export function getStalwartConfig() {
   return { baseUrl, user, pass, authHeader };
 }
 
+export type JmapMethodCall = [string, Record<string, unknown>, string];
+export type JmapMethodResponse<T = Record<string, any>> = [string, T, string];
+
 const READ_ONLY_JMAP_METHODS = new Set([
   'Email/get',
   'Email/query',
@@ -82,31 +85,80 @@ const READ_ONLY_JMAP_METHODS = new Set([
   'SieveScript/get',
 ]);
 
+const CIRCUIT_FAILURE_THRESHOLD = 5;
+const CIRCUIT_OPEN_MS = 30_000;
+const circuitState = {
+  consecutiveFailures: 0,
+  openUntilMs: 0,
+};
+
+function recordStalwartSuccess() {
+  circuitState.consecutiveFailures = 0;
+  circuitState.openUntilMs = 0;
+}
+
+function recordStalwartFailure() {
+  circuitState.consecutiveFailures += 1;
+  if (circuitState.consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+    circuitState.openUntilMs = Date.now() + CIRCUIT_OPEN_MS;
+  }
+}
+
 export async function callStalwartJmap(
-  methodCalls: any[],
+  methodCalls: JmapMethodCall[],
   using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission', 'urn:stalwart:jmap']
-) {
+): Promise<{ methodResponses?: JmapMethodResponse[]; [key: string]: unknown }> {
+  if (Date.now() < circuitState.openUntilMs) {
+    throw new Error('Stalwart JMAP circuit breaker is open; retrying shortly.');
+  }
+
   const { baseUrl, authHeader } = getStalwartConfig();
   const isReadOnlyBatch =
     Array.isArray(methodCalls) &&
     methodCalls.length > 0 &&
     methodCalls.every((call) => Array.isArray(call) && typeof call[0] === 'string' && READ_ONLY_JMAP_METHODS.has(call[0]));
 
-  const attempt = () =>
-    stalwartFetch(`${baseUrl}/jmap/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: authHeader,
-      },
-      body: JSON.stringify({ using, methodCalls }),
-      timeoutMs: 7000,
-    });
+  const maxAttempts = isReadOnlyBatch ? 3 : 1;
+  let lastError: unknown;
+  let res: Awaited<ReturnType<typeof stalwartFetch>> | null = null;
 
-  let res = await attempt();
-  if (isReadOnlyBatch && [502, 503, 504].includes(res.status)) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    res = await attempt();
+  for (let attemptIdx = 0; attemptIdx < maxAttempts; attemptIdx++) {
+    try {
+      res = await stalwartFetch(`${baseUrl}/jmap/`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: authHeader,
+        },
+        body: JSON.stringify({ using, methodCalls }),
+        timeoutMs: 7000,
+      });
+
+      if (res.status >= 500) {
+        recordStalwartFailure();
+        if (isReadOnlyBatch && [502, 503, 504].includes(res.status) && attemptIdx < maxAttempts - 1) {
+          const backoffMs = 100 * Math.pow(2, attemptIdx) + Math.floor(Math.random() * 60);
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          continue;
+        }
+      } else {
+        recordStalwartSuccess();
+      }
+      break;
+    } catch (err) {
+      lastError = err;
+      recordStalwartFailure();
+      if (attemptIdx < maxAttempts - 1) {
+        const backoffMs = 100 * Math.pow(2, attemptIdx) + Math.floor(Math.random() * 60);
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!res) {
+    throw lastError instanceof Error ? lastError : new Error('Stalwart JMAP request failed.');
   }
 
   if (!res.ok) {

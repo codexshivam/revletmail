@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   CommandDialog,
   CommandInput,
@@ -136,7 +136,8 @@ export function CommandPalette({
     }))), [aliases, onSelectAlias, onClose, addRecent]);
 
   const commands = [...allCommands, ...aliasCommands].filter(command => !command.disabled);
-  const query = searchQuery.trim();
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const query = deferredSearchQuery.trim();
   const recent = query ? [] : recentCommands.flatMap(id => commands.filter(command => command.id === id));
   const matches = query ? commands.map(command => ({
     command,

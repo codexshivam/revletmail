@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   MailUserSession,
   SESSION_COOKIE_NAME,
+  LEGACY_SESSION_COOKIE_NAME,
   STEPUP_COOKIE_NAME,
+  getSessionCookieValue,
   verifySessionToken,
   verifyStepUpToken,
 } from '@/lib/session';
@@ -12,7 +14,7 @@ export type AuthResult =
   | { ok: false; response: NextResponse };
 
 export function requireSessionAllowPendingMfa(req: NextRequest): AuthResult {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const token = getSessionCookieValue(req.cookies);
   if (!token) {
     return {
       ok: false,
@@ -30,6 +32,7 @@ export function requireSessionAllowPendingMfa(req: NextRequest): AuthResult {
       { status: 401 }
     );
     res.cookies.delete(SESSION_COOKIE_NAME);
+    res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
     return { ok: false, response: res };
   }
 

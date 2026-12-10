@@ -73,7 +73,7 @@ function countUnreadForAddress(emails: JmapEmail[], cleanAddress: string): numbe
   ).length;
 }
 
-export function MailSidebar({
+export const MailSidebar = React.memo(function MailSidebar({
   isMobileDrawer = false,
   activeFolder,
   selectedAliasFilter,
@@ -467,4 +467,4 @@ export function MailSidebar({
       </div>
     </div>
   );
-}
+});

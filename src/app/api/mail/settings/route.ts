@@ -30,7 +30,7 @@ async function jmapRequest(
 ): Promise<{ methodResponses: [string, any, string][] }> {
   const accountId = await resolveStalwartAccountIdForSession(session);
   if (!accountId) return { methodResponses: [] };
-  const resolvedCalls = methodCalls.map(([name, args, tag]) => [
+  const resolvedCalls: [string, Record<string, unknown>, string][] = methodCalls.map(([name, args, tag]) => [
     name,
     { ...args, accountId: args.accountId ?? accountId },
     tag,

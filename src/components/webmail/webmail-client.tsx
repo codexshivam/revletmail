@@ -1,6 +1,9 @@
 "use client";
 
 import { useMailDensity } from '@/hooks/use-mail-density';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { extractSearchHighlightTerms, stripQuotes, tokenizeSearchQuery } from '@/lib/mail-search-parser';
+import { executeSieveRulesOnMessages } from '@/lib/sieve-executor';
 import { ContextMenuRoot, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import { SenderCard } from './sender-card';
 import { MailSearchOptions, type MailSearchOptionsValues } from './mail-search-options';
@@ -806,33 +809,11 @@ export function JmapWebmailClient({
     setIsRulesModalOpen(true);
   };
 
-  // Full-text search index & tokenizer helpers
-  const tokenizeSearchQuery = (query: string): string[] => {
-    const tokens: string[] = [];
-    const regex = /[^\s"]*"[^"]*"[^\s"]*|[^\s]+/g;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(query)) !== null) {
-      if (match[0]) tokens.push(match[0]);
-    }
-    return tokens;
-  };
-
-  const stripQuotes = (value: string): string => {
-    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
-      return value.slice(1, -1);
-    }
-    return value.replace(/"/g, '');
-  };
-
-  const searchHighlightTerms = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [] as string[];
-    const opPrefixes = ['in:', 'from:', 'to:', 'cc:', 'bcc:', 'subject:', 'filename:', 'after:', 'before:', 'size:', 'has:', 'is:', '-'];
-    return tokenizeSearchQuery(q)
-      .filter((t) => !opPrefixes.some((p) => t.startsWith(p)))
-      .map((t) => stripQuotes(t).trim())
-      .filter((t) => t.length >= 2);
-  }, [searchQuery]);
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 150);
+  const searchHighlightTerms = useMemo(
+    () => extractSearchHighlightTerms(debouncedSearchQuery),
+    [debouncedSearchQuery],
+  );
 
   const highlightSearchText = (text: string): React.ReactNode => {
     if (!text || searchHighlightTerms.length === 0) return text;
@@ -1884,80 +1865,16 @@ export function JmapWebmailClient({
         toast({ title: 'No loaded Inbox messages to filter' });
         return;
       }
-      let matched = 0;
-      let updated = 0;
-      let failed = 0;
-      for (const email of messages) {
-        if (filterSessionRef.current !== filterSessionKey) return;
-        let current = email;
-        let didMatch = false;
-        let changed = false;
-        let hadFailure = false;
-        for (const rule of rules) {
-          if (rule.conditions.some(condition => condition.field === 'body') && current.isSummaryOnly) {
-            const [loaded] = await loadFullThread('', email.id, { byMessageId: true });
-            if (!loaded || loaded.id !== email.id || loaded.bodyTruncated) {
-              hadFailure = true;
-              continue;
-            }
-            current = { ...current, bodyText: loaded.bodyText, bodyHtml: loaded.bodyHtml, isSummaryOnly: false };
-          }
-          const conditions = rule.conditions.map(condition => {
-            const value = condition.value.trim().toLowerCase();
-            if (!value) return false;
-            const candidates = {
-              from: [
-                ...(current.from.name ? [`${current.from.name} <${current.from.email}>`, current.from.name] : []),
-                current.from.email,
-              ],
-              to: [
-                current.deliveredTo,
-                ...[...current.to, ...(current.cc ?? [])].flatMap(address => [
-                  ...(address.name ? [`${address.name} <${address.email}>`, address.name] : []),
-                  address.email,
-                ]),
-              ],
-              body: [current.bodyText || current.bodyHtml.replace(/<[^>]*>/g, ' ')],
-              subject: [current.subject],
-            }[condition.field];
-            return Boolean(candidates?.some(candidate => {
-              const text = (candidate || '').toLowerCase();
-              if (condition.operator === 'equals') return text === value;
-              if (condition.operator === 'starts_with') return text.startsWith(value);
-              return text.includes(value);
-            }));
-          });
-          if (!(rule.matchType === 'any' ? conditions.some(Boolean) : conditions.every(Boolean))) continue;
-          didMatch = true;
-          for (const action of rule.actions) {
-            if (filterSessionRef.current !== filterSessionKey) return;
-            let ok: boolean;
-            if (action.type === 'star') {
-              if (current.isFlagged) continue;
-              ok = await toggleEmailStar(email.id, true);
-              if (ok) current = { ...current, isFlagged: true };
-            } else if (action.type === 'mark_read') {
-              if (!current.isUnread) continue;
-              ok = await batchActionEmails([email.id], 'read');
-              if (ok) current = { ...current, isUnread: false };
-            } else {
-              const target = action.type === 'trash' ? 'trash' : action.targetMailboxRole === 'junk' ? 'spam' : action.targetMailboxRole;
-              if (target === current.folder) continue;
-              ok = Boolean(target && ['archive', 'inbox', 'sent', 'drafts', 'spam', 'trash'].includes(target)
-                && await moveEmailToFolder(email.id, target as JmapFolderRole));
-              if (ok) current = { ...current, folder: target as JmapFolderRole };
-            }
-            changed ||= ok;
-            hadFailure ||= !ok;
-            if (ok && (current.folder === 'spam' || current.folder === 'trash')) break;
-          }
-          if (current.folder === 'spam' || current.folder === 'trash') break;
-        }
-        if (didMatch) matched++;
-        if (changed) updated++;
-        if (hadFailure) failed++;
-      }
-      if (filterSessionRef.current !== filterSessionKey) return;
+      const { matched, updated, failed, cancelled } = await executeSieveRulesOnMessages({
+        messages,
+        rules,
+        isCancelled: () => filterSessionRef.current !== filterSessionKey,
+        loadFullMessage: async (id) => (await loadFullThread('', id, { byMessageId: true }))[0],
+        toggleStar: toggleEmailStar,
+        markRead: (id) => batchActionEmails([id], 'read'),
+        moveToFolder: moveEmailToFolder,
+      });
+      if (cancelled || filterSessionRef.current !== filterSessionKey) return;
       toast({
         title: failed ? 'Some messages could not be filtered' : 'Inbox filter run complete',
         description: `${messages.length} loaded · ${matched} matched · ${updated} updated · ${failed} failed`,
