@@ -37,7 +37,7 @@ const SUMMARY_EMAIL_PROPERTIES = [
   'references',
   'header:Delivered-To:asText:all',
   'header:X-Original-To:asText:all',
-  'header:List-Unsubscribe:asText',
+  'header:List-Unsubscribe',
 ];
 
 const deliveryHeaders = ['Delivered-To', 'X-Original-To'];
@@ -193,8 +193,8 @@ function mapRawJmapEmail(
   const listUnsubHeader = rawHeaders.find(
     (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'list-unsubscribe'
   );
-  const listUnsubscribe = typeof e['header:List-Unsubscribe:asText'] === 'string'
-    ? e['header:List-Unsubscribe:asText']
+  const listUnsubscribe = typeof e['header:List-Unsubscribe'] === 'string'
+    ? e['header:List-Unsubscribe'].trim()
     : typeof listUnsubHeader?.value === 'string' ? listUnsubHeader.value.trim() : undefined;
   const mdnHeader = rawHeaders.find(
     (h: any) => typeof h?.name === 'string' && h.name.toLowerCase() === 'disposition-notification-to'
