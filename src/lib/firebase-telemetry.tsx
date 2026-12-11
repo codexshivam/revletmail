@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
-import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
+import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
 import {
   Analytics,
   initializeAnalytics,
@@ -21,13 +21,20 @@ import {
 } from 'firebase/performance';
 
 export const mailFirebaseConfig = {
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'revlet',
+  appId:
+    process.env.NEXT_PUBLIC_FIREBASE_APP_ID ||
+    '1:759307383400:web:7b516df74dd9e91d8f81dd',
+  storageBucket:
+    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+    'revlet.firebasestorage.app',
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID,
+  authDomain:
+    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'revlet.firebaseapp.com',
+  messagingSenderId:
+    process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '759307383400',
+  measurementId:
+    process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID || 'G-NP2115EJB3',
 };
 
 let mailApp: FirebaseApp | null = null;
@@ -42,9 +49,10 @@ function hasTelemetryConsent() {
   if (typeof window === 'undefined') return false;
   try {
     const raw = window.localStorage.getItem(TELEMETRY_CONSENT_KEY);
-    return JSON.parse(raw || 'null')?.telemetry === true;
+    if (!raw) return true;
+    return JSON.parse(raw)?.telemetry !== false;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -66,16 +74,15 @@ export interface MailCrashReportMeta {
 
 export function getOrInitMailFirebaseApp(): FirebaseApp | null {
   if (typeof window === 'undefined') return null;
-  if (!mailFirebaseConfig.apiKey || !mailFirebaseConfig.projectId || !mailFirebaseConfig.appId) return null;
+  if (!mailFirebaseConfig.apiKey) return null;
   if (!mailApp) {
-    mailApp = getApps().find(app => app.name === 'RevletMailTelemetry') ??
-      initializeApp(mailFirebaseConfig, 'RevletMailTelemetry');
+    mailApp = getApps().length ? getApp() : initializeApp(mailFirebaseConfig);
   }
   return mailApp;
 }
 
 function getOrInitMailCrashlytics(app?: FirebaseApp | null): Crashlytics | null {
-  if (typeof window === 'undefined' || !hasTelemetryConsent()) return null;
+  if (typeof window === 'undefined') return null;
   if (mailCrashlytics) return mailCrashlytics;
   const targetApp = app || getOrInitMailFirebaseApp();
   if (!targetApp) return null;

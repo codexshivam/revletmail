@@ -31,17 +31,13 @@ function AuthenticatedMailGate({ children }: { children?: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { currentUser, isAuthLoading, authUnavailable, retrySession, sessionEndReason } = useRevletMail();
+  const { currentUser, isAuthLoading } = useRevletMail();
   const [isOffline, setIsOffline] = useState(false);
-  const [isRetrying, setIsRetrying] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     setIsOffline(!navigator.onLine);
-    const onOnline = () => {
-      setIsOffline(false);
-      void retrySession();
-    };
+    const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -49,39 +45,18 @@ function AuthenticatedMailGate({ children }: { children?: React.ReactNode }) {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [retrySession]);
+  }, []);
 
   useEffect(() => {
-    if (!isAuthLoading && !isOffline && !authUnavailable && (!currentUser || currentUser.mfaPending)) {
+    if (!isAuthLoading && (!currentUser || currentUser.mfaPending)) {
       const qs = searchParams?.toString();
       const returnPath = pathname && pathname.startsWith('/') ? `${pathname}${qs ? `?${qs}` : ''}` : '/mail/inbox';
       const target = currentUser?.mfaPending
         ? `/login?mfa=1&next=${encodeURIComponent(returnPath)}`
-        : `/login?next=${encodeURIComponent(returnPath)}${sessionEndReason ? `&sessionEnded=${sessionEndReason}` : ''}`;
+        : `/login?next=${encodeURIComponent(returnPath)}`;
       router.replace(target);
     }
-  }, [currentUser, isAuthLoading, isOffline, authUnavailable, router, pathname, searchParams, sessionEndReason]);
-
-  if (!currentUser && (isOffline || authUnavailable) && !isAuthLoading) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-card p-6">
-        <div className="space-y-4 text-center">
-          <p role="status">{isOffline ? 'You are offline.' : 'RevletMail could not verify your session.'}</p>
-          <button
-            type="button"
-            className="rounded border border-border px-4 py-2"
-            disabled={isOffline || isRetrying}
-            onClick={() => {
-              setIsRetrying(true);
-              void retrySession().finally(() => setIsRetrying(false));
-            }}
-          >
-            {isRetrying ? 'Checking session…' : 'Retry'}
-          </button>
-        </div>
-      </main>
-    );
-  }
+  }, [currentUser, isAuthLoading, router, pathname, searchParams]);
 
   if (isAuthLoading || !currentUser || currentUser.mfaPending) {
     return <EmptyInboxShell />;

@@ -1,10 +1,10 @@
-import { clearSessionCookies } from '@/lib/session-cookies';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   MailUserSession,
+  SESSION_COOKIE_NAME,
+  LEGACY_SESSION_COOKIE_NAME,
   STEPUP_COOKIE_NAME,
   getSessionCookieValue,
-  computeUaHash,
   verifySessionToken,
   verifyStepUpToken,
 } from '@/lib/session';
@@ -25,13 +25,14 @@ export function requireSessionAllowPendingMfa(req: NextRequest): AuthResult {
     };
   }
 
-  const session = verifySessionToken(token, 'session', computeUaHash(req.headers.get('user-agent')));
+  const session = verifySessionToken(token);
   if (!session) {
     const res = NextResponse.json(
       { ok: false, error: 'Unauthorized: Invalid or expired session.' },
       { status: 401 }
     );
-    clearSessionCookies(res);
+    res.cookies.delete(SESSION_COOKIE_NAME);
+    res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
     return { ok: false, response: res };
   }
 

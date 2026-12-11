@@ -26,17 +26,6 @@ export default function MailLoginPage() {
   };
   const { toast } = useToast();
 
-  const [sessionNotice, setSessionNotice] = useState('');
-  React.useEffect(() => {
-    const reason = new URLSearchParams(window.location.search).get('sessionEnded');
-    const messages = {
-      paused: 'Your mailbox was paused. It can still receive mail. Contact your workspace administrator to restore access.',
-      suspended: 'Your mailbox was suspended. Contact your workspace administrator to restore access.',
-      inactive_domain: 'Your mailbox domain is inactive. Contact your workspace administrator to restore access.',
-      revoked: 'Your session ended. Sign in again or contact your workspace administrator if you need help.',
-    };
-    if (reason && Object.hasOwn(messages, reason)) setSessionNotice(messages[reason as keyof typeof messages]);
-  }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -68,13 +57,11 @@ export default function MailLoginPage() {
   const [mfaEmailSent, setMfaEmailSent] = useState(false);
   const [enrollSecret, setEnrollSecret] = useState<string | null>(null);
   const [enrollQr, setEnrollQr] = useState<string | null>(null);
-  const operation = React.useRef(false);
-  const [cancelBusy, setCancelBusy] = useState(false);
 
   const loadMfaChallenge = async (fallbackEmail?: string) => {
     try {
       const res = await fetch('/api/auth/mfa', { cache: 'no-store' });
-      if (!res.ok) throw new Error('Could not load verification. Please try signing in again.');
+      if (!res.ok) return;
       const d = await res.json();
       if (d?.ok && d.mfaPending) {
         if (fallbackEmail) setMfaUserEmail(fallbackEmail);
@@ -89,7 +76,7 @@ export default function MailLoginPage() {
           backupCodesRemaining: Number(d.mfa?.backupCodesRemaining || 0),
         });
         if (d.hasEnrolledMfa) {
-          setMfaMethod(totpOn ? 'totp' : pkCount > 0 ? 'passkey' : secVerified ? 'secondary_email' : 'backup_code');
+          setMfaMethod(totpOn ? 'totp' : pkCount > 0 ? 'passkey' : 'secondary_email');
           setMfaStep('verify');
         } else {
           setMfaStep('enroll');
@@ -103,12 +90,12 @@ export default function MailLoginPage() {
           if (setupData?.ok && setupData.secret) {
             setEnrollSecret(setupData.secret);
             if (setupData.otpauthUri) {
-              setEnrollQr(await QRCode.toDataURL(setupData.otpauthUri, { width: 176, margin: 1 }).catch(() => null));
+              QRCode.toDataURL(setupData.otpauthUri, { width: 176, margin: 1 })
+                .then(setEnrollQr)
+                .catch(() => {});
             }
           }
         }
-      } else if (fallbackEmail) {
-        throw new Error('The verification session is unavailable. Please sign in again.');
       }
     } catch {
       setErrorMessage('Could not load verification. Please try signing in again.');
@@ -116,20 +103,13 @@ export default function MailLoginPage() {
   };
 
   React.useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('mfa') === '1' && !operation.current) {
-      operation.current = true;
-      setIsLoading(true);
-      void loadMfaChallenge().finally(() => { operation.current = false; setIsLoading(false); });
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mfa') === '1') {
+      loadMfaChallenge();
     }
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (operation.current) return;
-    if (!navigator.onLine) {
-      setErrorMessage("You’re offline. Reconnect to sign in.");
-      return;
-    }
     setErrorMessage(null);
 
     const trimmedEmail = email.trim().toLowerCase();
@@ -143,13 +123,11 @@ export default function MailLoginPage() {
       return;
     }
 
-    operation.current = true;
     setIsLoading(true);
 
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        signal: AbortSignal.timeout(20_000),
         headers: {
           'Content-Type': 'application/json',
         },
@@ -163,12 +141,12 @@ export default function MailLoginPage() {
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.ok) {
+        setTurnstileResetKey((k) => k + 1);
         throw new Error(
-          sanitizeUserError(data.error, res.status >= 500 ? 'Sign-in is temporarily unavailable. Try again.' : 'Unable to sign in. Check your email and password.')
+          sanitizeUserError(data.error, 'Authentication failed. Please verify your credentials.')
         );
       }
 
-      setPassword('');
       if (data.mfaRequired || data.mfaEnforceSetup || data.authState === 'mfa_setup_required' || data.authState === 'mfa_verification_required') {
         setMfaUserEmail(data.user?.email || trimmedEmail);
         await loadMfaChallenge(data.user?.email || trimmedEmail);
@@ -183,8 +161,6 @@ export default function MailLoginPage() {
       // Force full page reload or router push to refresh context with authenticated session
       router.replace(getSafeNextPath());
     } catch (err: any) {
-      setTurnstileToken(null);
-      setTurnstileResetKey(key => key + 1);
       const safeMessage = sanitizeUserError(err, 'Unable to sign in. Please try again.');
       setErrorMessage(safeMessage);
       toast({
@@ -193,15 +169,12 @@ export default function MailLoginPage() {
         description: safeMessage,
       });
     } finally {
-      operation.current = false;
       setIsLoading(false);
     }
   };
 
   const handleVerifyMfa = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (operation.current) return;
-    operation.current = true;
     setErrorMessage(null);
     setMfaBusy(true);
     try {
@@ -285,14 +258,11 @@ export default function MailLoginPage() {
     } catch (err: any) {
       setErrorMessage(sanitizeUserError(err, 'Verification failed.'));
     } finally {
-      operation.current = false;
       setMfaBusy(false);
     }
   };
 
   const handleSendMfaEmailCode = async () => {
-    if (operation.current) return;
-    operation.current = true;
     setErrorMessage(null);
     setMfaBusy(true);
     try {
@@ -308,35 +278,17 @@ export default function MailLoginPage() {
     } catch (err: any) {
       setErrorMessage(sanitizeUserError(err, 'Could not send code.'));
     } finally {
-      operation.current = false;
       setMfaBusy(false);
     }
   };
 
   const handleSwitchMailAccount = async () => {
-    if (operation.current) return;
-    operation.current = true;
-    setCancelBusy(true);
-    try {
-      const result = await fetch('/api/auth/logout', { method: 'POST' });
-      if (!result.ok) throw new Error('Could not end this sign-in session. Try again.');
-      setPassword('');
-      setTurnstileToken(null);
-      setTurnstileResetKey(key => key + 1);
-      setMfaStep('none');
-      setMfaCode('');
-      setMfaEmailSent(false);
-      setShowMethodPicker(false);
-      setMfaStatus(null);
-      setEnrollSecret(null);
-      setEnrollQr(null);
-      setErrorMessage(null);
-    } catch {
-      setErrorMessage('Could not end this sign-in session. Try again.');
-    } finally {
-      operation.current = false;
-      setCancelBusy(false);
-    }
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setTurnstileToken(null);
+    setTurnstileResetKey(key => key + 1);
+    setMfaStep('none');
+    setMfaCode('');
+    setErrorMessage(null);
   };
 
   if (mfaStep !== 'none') {
@@ -353,7 +305,6 @@ export default function MailLoginPage() {
                 <button
                   type="button"
                   onClick={handleSwitchMailAccount}
-                  disabled={mfaBusy || cancelBusy}
                   className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
                 >
                   <ArrowLeft className="size-4" />
@@ -410,7 +361,7 @@ export default function MailLoginPage() {
                 </div>
                 <Button
                   type="submit"
-                  disabled={mfaBusy || cancelBusy || !enrollSecret || mfaCode.trim().length < 6}
+                  disabled={mfaBusy || mfaCode.trim().length < 6}
                   className="w-full"
                 >
                   {mfaBusy ? 'Verifying...' : 'Verify & Open Mailbox'}
@@ -606,7 +557,6 @@ export default function MailLoginPage() {
             </div>
           )}
 
-          {sessionNotice && <p role="status" className="rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground">{sessionNotice}</p>}
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="email" className="text-xs font-medium text-foreground">
@@ -677,7 +627,7 @@ export default function MailLoginPage() {
             <p className="text-xs text-muted-foreground leading-relaxed text-left">
               Mail accounts are provisioned and managed by organization administrators in the{' '}
               <a
-                href="https://app.revlet.me/home"
+                href="https://app.revlet.me/services/email"
                 target="_blank"
                 rel="noopener noreferrer nofollow"
                 className="font-medium text-foreground underline underline-offset-2 hover:text-muted-foreground"

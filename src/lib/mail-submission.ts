@@ -1,4 +1,3 @@
-import { senderAddresses } from '@/lib/mail-address-access';
 import crypto from 'crypto';
 import { getMailSubjectError } from '@/lib/mail-subject';
 import {
@@ -8,7 +7,7 @@ import {
   type JmapMethodCall,
   type JmapMethodResponse,
 } from '@/lib/mail-server-client';
-import { evaluateOutboundGovernance, emitSiemAuditEvent, fetchOrgGovernancePolicy } from '@/lib/governance-engine';
+import { evaluateOutboundGovernance, emitSiemAuditEvent } from '@/lib/governance-engine';
 
 async function callStalwartJmap(methodCalls: JmapMethodCall[]): Promise<JmapMethodResponse[]> {
   const data = await callStalwartJmapRaw(methodCalls);
@@ -17,10 +16,10 @@ async function callStalwartJmap(methodCalls: JmapMethodCall[]): Promise<JmapMeth
 
 function positiveIntEnv(name: string, fallback: number): number {
   const raw = Number(process.env[name]);
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : fallback;
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : fallback;
 }
 
-export const MAX_SES_RECIPIENTS = Math.min(50, positiveIntEnv('REVLET_MAX_SES_RECIPIENTS', 50));
+export const MAX_SES_RECIPIENTS = positiveIntEnv('REVLET_MAX_SES_RECIPIENTS', 50);
 export const MAX_ATTACHMENT_BYTES = positiveIntEnv('REVLET_MAX_ATTACHMENT_BYTES', 15 * 1024 * 1024);
 export const MAX_COMBINED_ATTACHMENTS_BYTES = positiveIntEnv('REVLET_MAX_COMBINED_ATTACHMENTS_BYTES', 18 * 1024 * 1024);
 
@@ -35,28 +34,6 @@ export function fitsOutboundMessageSize(
       return total + encoded + Math.ceil(encoded / 76) * 2 + 1024;
     }, 0);
   return bytes <= 25 * 1024 * 1024;
-}
-
-const outboundAddress = /^[^\s<>@,;\x00-\x1f\x7f]+@[^\s<>@,;\x00-\x1f\x7f]+$/;
-
-export function normalizeOutboundRecipients(...lists: unknown[]) {
-  const seen = new Set<string>();
-  const normalized: string[][] = [];
-  for (const list of lists) {
-    if (!Array.isArray(list)) return null;
-    const addresses: string[] = [];
-    for (const entry of list) {
-      if (typeof entry !== 'string' || /[\r\n\0]/.test(entry)) return null;
-      const value = entry.trim();
-      const email = (value.match(/^[^<>]*<([^<>]+)>$/)?.[1] ?? value).trim().toLowerCase();
-      if (email.length > 320 || !outboundAddress.test(email)) return null;
-      if (seen.has(email)) continue;
-      seen.add(email);
-      addresses.push(email);
-    }
-    normalized.push(addresses);
-  }
-  return { lists: normalized, all: [...seen] };
 }
 
 export interface VerifiedAttachmentInput {
@@ -241,13 +218,18 @@ export async function verifyLiveSenderAuthorization(params: {
       return { ok: false, status: 503, error: 'Could not verify live sender permissions. Please try again.' };
     }
 
-    const mb = data.mailbox;
-    if (data.organization?.id !== params.orgId || (params.userId && mb.id !== params.userId) ||
-        String(mb.primaryEmail).trim().toLowerCase() !== params.ownerEmail.trim().toLowerCase()) {
-      return { ok: false, status: 403, error: 'Could not verify the sending mailbox.' };
-    }
+    const mb = data.mailbox || {};
     const primary = String(mb.primaryEmail || params.ownerEmail).toLowerCase().trim();
-    const allowed = senderAddresses(primary, mb.aliases, Array.isArray(mb.sharedMailboxes) ? mb.sharedMailboxes : []);
+    const aliases: string[] = Array.isArray(mb.aliases)
+      ? mb.aliases.map((a: string) => String(a).toLowerCase().trim())
+      : [];
+    const shared: string[] = Array.isArray(data.mailbox?.sharedMailboxes)
+      ? data.mailbox?.sharedMailboxes
+          .filter((sm: any) => sm?.accessLevel === 'FULL_ACCESS' || sm?.accessLevel === 'SEND_AS')
+          .map((sm: any) => String(sm.email || '').toLowerCase().trim())
+      : [];
+
+    const allowed = new Set([primary, ...aliases, ...shared]);
     const requested = params.requestedFromEmail.toLowerCase().trim();
     if (!allowed.has(requested)) {
       return {
@@ -419,16 +401,20 @@ export async function submitOutboundMail(params: {
   submissionId?: string;
   draftId?: string | null;
 }): Promise<OutboundSubmissionResult> {
-  const recipients = normalizeOutboundRecipients(params.to, params.cc ?? [], params.bcc ?? []);
+  const address = /^[^\s<>@,;]+@[^\s<>@,;]+$/;
+  const recipientLists = [params.to, params.cc ?? [], params.bcc ?? []];
   if ([params.inReplyTo, params.references].some(list => list !== undefined && (!Array.isArray(list) || list.length > 100))) {
     return { ok: false, status: 400, error: 'Invalid message references.' };
   }
   const headerValues = [params.fromName ?? '', params.subject, ...(params.inReplyTo ?? []), ...(params.references ?? [])];
-  if (!recipients || !outboundAddress.test(params.fromEmail) ||
-      headerValues.some(value => typeof value !== 'string' || /[\r\n\0]/.test(value))) {
+  if (recipientLists.some(list => !Array.isArray(list) || list.some(value => typeof value !== 'string' || !address.test(value.trim()))) ||
+      !address.test(params.fromEmail) || headerValues.some(value => typeof value !== 'string' || /[\r\n\0]/.test(value))) {
     return { ok: false, status: 400, error: 'Invalid message address or header.' };
   }
-  const { lists: [cleanTo, cleanCc, cleanBcc], all: allRecipients } = recipients;
+  const cleanTo = Array.from(new Set(params.to.map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'))));
+  const cleanCc = Array.from(new Set((params.cc || []).map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'))));
+  const cleanBcc = Array.from(new Set((params.bcc || []).map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'))));
+  const allRecipients = Array.from(new Set([...cleanTo, ...cleanCc, ...cleanBcc]));
 
   if (allRecipients.length === 0) {
     return {
@@ -656,11 +642,6 @@ export async function submitOutboundMail(params: {
     // Reconcile idempotent replays BEFORE touching Stalwart so retries never send duplicates
     if (quotaData.idempotentReplay === true) {
       const rec = quotaData.submissionRecord || {};
-      if (rec.deliveryState === 'failed' || rec.submissionStatus === 'failed') {
-        return { ok: false, status: 422, deliveryState: 'failed',
-          error: rec.error || 'Delivery failed for all recipients.',
-          ...(Array.isArray(rec.failedRecipients) ? { failedRecipients: rec.failedRecipients } : {}) };
-      }
       if (rec.submissionStatus === 'submitted') {
         return {
           ok: true,
@@ -675,6 +656,9 @@ export async function submitOutboundMail(params: {
             ? { failedRecipients: rec.failedRecipients }
             : {}),
         };
+      }
+      if (rec.submissionStatus === 'failed') {
+        return { ok: false, status: 422, error: rec.error || 'This submission was rejected.' };
       }
       if (!rec.canStartDispatch) {
         const recovered = await recoverAcceptedSubmission().catch(() => null);
@@ -725,7 +709,6 @@ export async function submitOutboundMail(params: {
 
   const persistSubmissionOutcome = async (outcome: {
     submissionStatus: 'submitted' | 'failed';
-    refundUnaccepted?: true;
     emailId?: string;
     threadId?: string;
     jmapSubmissionId?: string;
@@ -735,7 +718,7 @@ export async function submitOutboundMail(params: {
     failedRecipients?: RecipientDeliveryOutcome[];
     error?: string;
   }) => {
-    const persist = () => fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
+    await fetch(`${controlPlaneUrl}/api/mail/v1/quota`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -748,9 +731,7 @@ export async function submitOutboundMail(params: {
         ...outcome,
       }),
       signal: AbortSignal.timeout(4000),
-    }).catch(() => null);
-    const response = await persist();
-    if (outcome.refundUnaccepted && (!response || response.status >= 500)) await persist();
+    }).catch(() => {});
   };
 
   // 6. Create message in Sent Items & submit via RFC 8621 JMAP (textBody + htmlBody + attachments)
@@ -837,23 +818,16 @@ export async function submitOutboundMail(params: {
   const createdMsg = emailSetData?.created?.msg1;
   let createdSub = subSetData?.created?.sub1;
 
-  if (!createdMsg?.id && !emailSetData?.notCreated?.msg1) {
-    return { ok: false, status: 409, retryable: true, error: 'The mail server has not confirmed submission.' };
-  }
   if (!createdMsg?.id) {
     const errDesc =
       emailSetData?.notCreated?.msg1?.description ||
       emailSetData?.notCreated?.msg1?.type ||
       'Mail server rejected message creation.';
-    await persistSubmissionOutcome({ submissionStatus: 'failed', error: String(errDesc), refundUnaccepted: true });
+    await persistSubmissionOutcome({ submissionStatus: 'failed', error: String(errDesc) });
     return { ok: false, status: 502, error: String(errDesc) };
   }
 
-  const ownerEmail = params.ownerEmail.toLowerCase();
-  const originalRejection = subSetData?.notCreated?.sub1;
-  let submissionRejection = originalRejection;
-  if (!createdSub?.id && originalRejection && senderEmail !== ownerEmail &&
-      senderEmail.split('@')[1] === ownerEmail.split('@')[1]) {
+  if (!createdSub?.id && subSetData?.notCreated?.sub1 && senderEmail !== params.ownerEmail.toLowerCase()) {
     // Shared Mailbox fallback: submit with authenticated delegate envelope on the same domain
     const fbRes = await callStalwartJmap([
       [
@@ -876,22 +850,20 @@ export async function submitOutboundMail(params: {
     ]).catch(() => null);
     if (!fbRes) return { ok: false, status: 409, retryable: true,
       error: 'Delivery is awaiting confirmation. Retry this submission to check its status.' };
-    const fallbackResult = fbRes.find(([name, , tag]) => name === 'EmailSubmission/set' && tag === 'sFallback')?.[1];
-    createdSub = fallbackResult?.created?.subFallback;
-    submissionRejection = fallbackResult?.notCreated?.subFallback;
+    createdSub = fbRes.find((r: any) => r[2] === 'sFallback')?.[1]?.created?.subFallback;
   }
 
-  if (!createdSub?.id && !submissionRejection) {
+  if (!createdSub?.id && !subSetData?.notCreated?.sub1) {
     return { ok: false, status: 409, retryable: true, error: 'The mail server has not confirmed delivery.' };
   }
   if (!createdSub?.id) {
     // Submission itself was rejected before queueing — clean up the unsent Sent copy
     await callStalwartJmap([['Email/set', { accountId, destroy: [createdMsg.id] }, 'delUnsent']]).catch(() => {});
     const errDesc =
-      submissionRejection?.description ||
-      submissionRejection?.type ||
+      subSetData?.notCreated?.sub1?.description ||
+      subSetData?.notCreated?.sub1?.type ||
       'Mail server rejected outbound submission.';
-    await persistSubmissionOutcome({ submissionStatus: 'failed', error: String(errDesc), refundUnaccepted: true });
+    await persistSubmissionOutcome({ submissionStatus: 'failed', error: String(errDesc) });
     return { ok: false, status: 502, error: String(errDesc) };
   }
 
@@ -1010,15 +982,9 @@ export async function submitOutboundMail(params: {
       const checkRes = await callStalwartJmap([
         ['Email/get', { accountId, ids: [targetDraftId], properties: ['id', 'keywords'] }, 'dChk'],
       ]);
-      const check = checkRes.find(([method, , tag]) => method === 'Email/get' && tag === 'dChk')?.[1];
-      const msg = check?.list?.find((item: { id: string }) => item.id === targetDraftId);
-      if (check?.accountId === accountId && check.state && msg?.keywords?.['$draft'] === true) {
-        const policy = await fetchOrgGovernancePolicy(params.orgId, { fresh: true });
-        if (policy && !policy.legalHolds.some(hold => hold.status.toLowerCase() === 'active')) {
-          await callStalwartJmap([['Email/set', {
-            accountId, ifInState: check.state, destroy: [targetDraftId],
-          }, 'delDraft']]);
-        }
+      const msg = checkRes.find((r: any) => r[2] === 'dChk')?.[1]?.list?.[0];
+      if (msg?.keywords?.['$draft'] === true) {
+        await callStalwartJmap([['Email/set', { accountId, destroy: [targetDraftId] }, 'delDraft']]);
       }
     } catch {
       // Non-fatal draft cleanup error

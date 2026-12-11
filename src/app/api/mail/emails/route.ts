@@ -1,5 +1,3 @@
-import type { MailUserSession } from '@/lib/session';
-import { canMutateSharedRecipients, normalizeAddresses, sharedMailboxAddresses, sharedMailboxGrantIndex } from '@/lib/mail-address-access';
 import { requireLiveMailSession } from '@/lib/live-mail-session';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -11,7 +9,7 @@ import {
   resolveStalwartAccountIdForSession,
   StalwartResolutionError,
 } from '@/lib/mail-server-client';
-import { normalizeOutboundRecipients, submitOutboundMail } from '@/lib/mail-submission';
+import { submitOutboundMail } from '@/lib/mail-submission';
 import { fetchSnoozeQueue, isPhysicalFolder, mailboxRole, moveMailMessages, snoozeDate } from '@/lib/mail-folder-actions';
 import { getMailSubjectError } from '@/lib/mail-subject';
 
@@ -97,7 +95,7 @@ function buildMailboxMaps(mailboxes: any[]) {
 
 function mapRawJmapEmail(
   e: any,
-  session: MailUserSession,
+  session: any,
   mailboxRoleMap: Map<string, JmapFolderRole>,
   isSummaryOnly: boolean,
   threadCounts?: Map<string, number>
@@ -160,7 +158,7 @@ function mapRawJmapEmail(
   } else {
     const sessionAliasesAndShared = new Set([
       ...(session.aliases || []),
-      ...(session.sharedMailboxes || []).filter(grant => grant.accessLevel !== 'SEND_AS').flatMap(sharedMailboxAddresses),
+      ...(session.sharedMailboxes || []).map((grant: { email: string }) => grant.email),
     ].map(normalizeMailAddress));
     const recipients = [...originalRecipients(e), ...toAddresses.concat(ccAddresses || []).map((recipient: { email: string }) => normalizeMailAddress(recipient.email))];
     const matchedAddress = recipients.find(address => sessionAliasesAndShared.has(address));
@@ -273,19 +271,18 @@ function mapRawJmapEmail(
 export async function GET(req: NextRequest) {
   const requestUrl = new URL(req.url);
   const sharedMailbox = requestUrl.searchParams.get('sharedMailbox')?.trim().toLowerCase();
-  const requestedAddresses = normalizeAddresses(requestUrl.searchParams.getAll('deliveryAddress'));
-  const deliveryAddress = requestedAddresses[0];
+  const deliveryAddress = requestUrl.searchParams.get('deliveryAddress')?.trim().toLowerCase();
   const addressFilter = sharedMailbox || deliveryAddress;
-  if (deliveryAddress && (sharedMailbox || requestedAddresses.length > 101
-    || requestedAddresses.some(address => address.length > 320 || !/^[^\s<>@]+@[^\s<>@]+$/.test(address)) || ['id', 'threadId', 'sinceState'].some(key => requestUrl.searchParams.has(key)))) {
+  if (deliveryAddress && (sharedMailbox || !/^[^\s<>@]+@[^\s<>@]+$/.test(deliveryAddress)
+    || deliveryAddress.length > 320 || ['id', 'threadId', 'sinceState'].some(key => requestUrl.searchParams.has(key)))) {
     return NextResponse.json({ ok: false, error: 'Invalid mailbox address filter.' }, { status: 400 });
   }
   const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const { session } = auth;
-  const grant = sharedMailbox ? sharedMailboxGrantIndex(session.sharedMailboxes ?? []).get(sharedMailbox) : undefined;
-  const filterAddresses = grant ? sharedMailboxAddresses(grant) : requestedAddresses;
-  if (sharedMailbox && ((!grant || grant.accessLevel === 'SEND_AS') || requestUrl.searchParams.has('id') || requestUrl.searchParams.has('threadId') || requestUrl.searchParams.has('sinceState'))) {
+  if (sharedMailbox && (!session.sharedMailboxes?.some(grant =>
+    typeof grant.email === 'string' && grant.email.toLowerCase() === sharedMailbox && ['READ_ONLY', 'FULL_ACCESS'].includes(grant.accessLevel)
+  ) || requestUrl.searchParams.has('id') || requestUrl.searchParams.has('threadId') || requestUrl.searchParams.has('sinceState'))) {
     return NextResponse.json({ ok: false, error: 'Shared mailbox access is unavailable.' }, { status: 403 });
   }
 
@@ -548,10 +545,10 @@ function parseMailSearch(query: string, mailboxNames: Map<string, Record<string,
     const conditions = [...search.conditions];
     if (addressFilter) conditions.push({
       operator: 'OR',
-      conditions: filterAddresses.flatMap(address => [
-        { to: address }, { cc: address }, { bcc: address }, { from: address },
-        ...deliveryHeaders.map(header => ({ header: [header, address] })),
-      ]),
+      conditions: [
+        { to: addressFilter }, { cc: addressFilter }, { bcc: addressFilter }, { from: addressFilter },
+        ...deliveryHeaders.map(header => ({ header: [header, addressFilter] })),
+      ],
     });
     if (folderFilter && !searchScope) conditions.push(folderFilter);
     if ((effectiveFolder === 'starred' || effectiveFolder === 'sent') && !searchScope
@@ -645,7 +642,7 @@ function parseMailSearch(query: string, mailboxNames: Map<string, Record<string,
       if (!addressFilter) return true;
       const addresses = [email.from, email.to, email.cc, email.bcc].flatMap(list =>
         Array.isArray(list) ? list.map(item => item?.email) : []);
-      return [...addresses.map(normalizeMailAddress), ...originalRecipients(email)].some(address => filterAddresses.includes(address));
+      return [...addresses.map(normalizeMailAddress), ...originalRecipients(email)].includes(addressFilter);
     });
     const threadCountMap = new Map<string, number>();
     if (Array.isArray(threadResponse?.list)) {
@@ -738,8 +735,11 @@ export async function PATCH(req: NextRequest) {
     if (!Array.isArray(session.sharedMailboxes) || !Array.isArray(session.sharedMailboxAddresses)) {
       return NextResponse.json({ ok: false, error: 'Mailbox permissions could not be verified.' }, { status: 503 });
     }
-    const grants = sharedMailboxGrantIndex(session.sharedMailboxes);
-    const sharedAddresses = new Set(normalizeAddresses(session.sharedMailboxAddresses));
+    const grants = new Map<string, string>(
+      session.sharedMailboxes
+        .map(mailbox => [String(mailbox.email).toLowerCase(), String(mailbox.accessLevel)])
+    );
+    const sharedAddresses = new Set(session.sharedMailboxAddresses);
     const sharedRecipients = new Set<string>();
     if (sharedAddresses.size) {
       const response = await callStalwartJmap([['Email/get', {
@@ -757,13 +757,13 @@ export async function PATCH(req: NextRequest) {
           ...['header:Delivered-To:asText:all', 'header:X-Original-To:asText:all']
             .flatMap(key => Array.isArray(message[key]) ? message[key] : []),
         ];
-        if (!canMutateSharedRecipients(addresses, sharedAddresses, grants)) {
-          return NextResponse.json({ ok: false, error: 'Full access is required to change shared mailbox messages.' }, { status: 403 });
-        }
-        for (const address of normalizeAddresses(addresses)) {
-          if (sharedAddresses.has(address)) {
-            for (const identity of sharedMailboxAddresses(grants.get(address)!)) sharedRecipients.add(identity);
-          }
+        for (const address of addresses) {
+          const raw = String(address).trim();
+          const email = (raw.match(/<([^<>]+)>/)?.[1] || raw).trim().toLowerCase();
+          if (!sharedAddresses.has(email)) continue;
+          if (grants.get(email) !== 'FULL_ACCESS')
+            return NextResponse.json({ ok: false, error: 'Full access is required to change shared mailbox messages.' }, { status: 403 });
+          sharedRecipients.add(email);
         }
       }
     }
@@ -869,6 +869,15 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
+function extractEmail(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const match =
+    raw.match(/<([^>]+)>/) ||
+    raw.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+  if (match) return match[1].trim().toLowerCase();
+  return raw.replace(/^[<"'\s]+|[>"'\s]+$/g, '').trim().toLowerCase();
+}
+
 /**
  * POST /api/mail/emails
  * Creates an email in the user's Sent mailbox and submits it for delivery via Stalwart JMAP
@@ -886,12 +895,21 @@ export async function POST(req: NextRequest) {
     if (subjectError) {
       return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
     }
-    const recipients = normalizeOutboundRecipients(body.to ?? [], body.cc ?? [], body.bcc ?? []);
-    if (!recipients) {
-      return NextResponse.json({ ok: false, error: 'Invalid recipient address.' }, { status: 400 });
-    }
-    const { lists: [cleanTo, cleanCc, cleanBcc], all } = recipients;
-    if (!all.length) {
+    const rawTo: string[] = Array.isArray(body.to) ? body.to : [];
+    const rawCc: string[] = Array.isArray(body.cc) ? body.cc : [];
+    const rawBcc: string[] = Array.isArray(body.bcc) ? body.bcc : [];
+
+    const cleanTo = Array.from(
+      new Set(rawTo.map(extractEmail).filter((e) => e.includes('@')))
+    );
+    const cleanCc = Array.from(
+      new Set(rawCc.map(extractEmail).filter((e) => e.includes('@')))
+    );
+    const cleanBcc = Array.from(
+      new Set(rawBcc.map(extractEmail).filter((e) => e.includes('@')))
+    );
+
+    if (cleanTo.length + cleanCc.length + cleanBcc.length === 0) {
       return NextResponse.json(
         { ok: false, error: 'At least one valid recipient email address (To, Cc, or Bcc) is required.' },
         { status: 400 }
@@ -941,7 +959,6 @@ export async function POST(req: NextRequest) {
         {
           ok: false,
           error: result.error || 'Failed to send email',
-          submissionUnconfirmed: result.status === 409 && result.retryable === true,
           deliveryState: result.deliveryState,
           recipientStatus: result.recipientStatus,
           failedRecipients: result.failedRecipients,

@@ -1,12 +1,9 @@
 import crypto from 'crypto';
-import { SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME } from './session-cookies';
-export { SESSION_COOKIE_NAME, LEGACY_SESSION_COOKIE_NAME } from './session-cookies';
 
 export interface SharedMailboxAccess {
   id: string;
   displayName: string;
   email: string;
-  aliases?: string[];
   accessLevel: 'FULL_ACCESS' | 'SEND_AS' | 'READ_ONLY';
 }
 
@@ -18,7 +15,6 @@ export interface MailUserSession {
   orgId: string;
   orgName?: string;
   orgDomain?: string;
-  accountDomains?: string[];
   orgUnitPath?: string;
   role?: 'ORG_ADMIN' | 'SECURITY_ADMIN' | 'COMPLIANCE_ADMIN' | 'HELP_DESK_ADMIN' | 'MEMBER' | string;
   jti?: string;
@@ -27,7 +23,6 @@ export interface MailUserSession {
   exp: number;
   mfaPending?: boolean;
   mfaVerified?: boolean;
-  factorVerified?: boolean;
   stalwartAccountId?: string;
   sharedMailboxes?: SharedMailboxAccess[];
   aliases?: string[];
@@ -74,6 +69,9 @@ export function verifyStepUpToken(token: string | undefined | null, session: Mai
   }
 }
 
+export const LEGACY_SESSION_COOKIE_NAME = 'revlet_mail_session';
+export const SESSION_COOKIE_NAME =
+  process.env.NODE_ENV === 'production' ? '__Host-revlet_mail_session' : LEGACY_SESSION_COOKIE_NAME;
 export const SESSION_COOKIE_MAX_AGE = 24 * 60 * 60; // 24 hours in seconds
 
 export function getSessionCookieValue(cookies: { get(name: string): { value: string } | undefined }): string | undefined {
@@ -121,7 +119,6 @@ export function createSessionToken(
     exp,
     mfaPending: payload.mfaPending,
     mfaVerified: payload.mfaVerified,
-    factorVerified: payload.factorVerified,
   };
 
   const plaintext = Buffer.from(JSON.stringify(sessionData), 'utf8');

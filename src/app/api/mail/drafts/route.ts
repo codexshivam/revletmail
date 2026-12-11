@@ -1,5 +1,3 @@
-import { normalizeAddress, sharedMailboxAddresses } from '@/lib/mail-address-access';
-import type { MailUserSession } from '@/lib/session';
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveAuthoritativeAttachments, verifyLiveSenderAuthorization } from '@/lib/mail-submission';
 import { requireLiveMailSession } from '@/lib/live-mail-session';
@@ -11,23 +9,14 @@ import {
   resolveStalwartAccountIdForSession,
 } from '@/lib/mail-server-client';
 
-async function checkDraftLegalHold(session: MailUserSession, storedFrom: unknown, nextFrom?: string) {
+async function checkDraftLegalHold(session: { orgId: string; email: string; aliases?: string[] }) {
   const policy = await fetchOrgGovernancePolicy(session.orgId, { fresh: true });
   if (!policy) {
     return NextResponse.json({ ok: false, error: 'Retention policy unavailable.' }, { status: 503 });
   }
-  const addresses = new Set([session.email, ...(session.aliases ?? [])].map(normalizeAddress));
-  const draftSenders = [
-    ...(Array.isArray(storedFrom) ? storedFrom.map(sender => normalizeAddress(sender?.email)) : []),
-    normalizeAddress(nextFrom),
-  ].filter(Boolean);
-  for (const from of draftSenders) {
-    addresses.add(from);
-    for (const grant of session.sharedMailboxes ?? []) {
-      const identities = sharedMailboxAddresses(grant);
-      if (identities.includes(from)) identities.forEach(address => addresses.add(address));
-    }
-  }
+  const addresses = new Set(
+    [session.email, ...(Array.isArray(session.aliases) ? session.aliases : [])].map((e) => e.toLowerCase())
+  );
   if (
     policy.legalHolds.some(
       (hold) =>
@@ -45,11 +34,6 @@ async function checkDraftLegalHold(session: MailUserSession, storedFrom: unknown
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
   const data = await callStalwartJmapRaw(methodCalls);
   return data.methodResponses || [];
-}
-
-function accountResult(responses: Awaited<ReturnType<typeof callStalwartJmap>>, method: string, tag: string, accountId: string) {
-  const result = responses.find(response => response[0] === method && response[2] === tag)?.[1];
-  return result?.accountId === accountId ? result : null;
 }
 
 function escapeHtml(text: string): string {
@@ -175,13 +159,9 @@ export async function POST(req: NextRequest) {
       const draftId = body.draftId.trim();
       // Verify the target ID is an actual draft in the Drafts folder before replacing/destroying it
       const verifyRes = await callStalwartJmap([
-        ['Email/get', { accountId, ids: [draftId], properties: ['id', 'mailboxIds', 'keywords', 'from'] }, 'dCheck'],
+        ['Email/get', { accountId, ids: [draftId], properties: ['id', 'mailboxIds', 'keywords'] }, 'dCheck'],
       ]);
-      const verification = accountResult(verifyRes, 'Email/get', 'dCheck', accountId);
-      const existingMsg = verification?.list?.find((message: { id: string }) => message.id === draftId);
-      if (!verification?.state || (!existingMsg && !verification.notFound?.includes(draftId))) {
-        return NextResponse.json({ ok: false, error: 'Could not verify the previous draft.' }, { status: 502 });
-      }
+      const existingMsg = verifyRes.find((r: any) => r[2] === 'dCheck')?.[1]?.list?.[0];
       const isValidDraft = Boolean(
         existingMsg &&
           existingMsg.keywords?.['$draft'] === true &&
@@ -195,36 +175,32 @@ export async function POST(req: NextRequest) {
       }
 
       if (isValidDraft) {
-        const holdErr = await checkDraftLegalHold(session, existingMsg?.from, senderEmail);
+        const holdErr = await checkDraftLegalHold(session);
         if (holdErr) return holdErr;
       }
 
       // Create the new draft first so the previous version is never lost on failure.
       const createNewRes = await callStalwartJmap([
-        ['Email/set', { accountId, ifInState: verification.state, create: { d1: draftData } }, 'dCreateNew'],
+        ['Email/set', { accountId, create: { d1: draftData } }, 'dCreateNew'],
       ]);
-      if (createNewRes.some(([method, data, tag]) =>
-        method === 'error' && tag === 'dCreateNew' && data?.type === 'stateMismatch')) {
-        return NextResponse.json({ ok: false, error: 'Mailbox changed while saving the draft. Try again.' }, { status: 409 });
-      }
-      const createData = accountResult(createNewRes, 'Email/set', 'dCreateNew', accountId);
+      const createData = createNewRes.find((r: any) => r[2] === 'dCreateNew')?.[1];
       const created = createData?.created?.d1;
       if (!created?.id) {
         return NextResponse.json(
-          { ok: false, error: 'Failed to save draft.' },
+          { ok: false, error: createData?.notCreated?.d1?.description || 'Failed to save draft.' },
           { status: 500 }
         );
       }
 
       if (isValidDraft) {
-        if (!createData?.newState) return NextResponse.json({ ok: true, previousDraftRetained: true, draftId: created.id });
         const destroyOldRes = await callStalwartJmap([
-          ['Email/set', { accountId, ifInState: createData.newState, destroy: [draftId] }, 'dDestroyOld'],
-        ]).catch(() => []);
-        const destroyData = accountResult(destroyOldRes, 'Email/set', 'dDestroyOld', accountId);
+          ['Email/set', { accountId, destroy: [draftId] }, 'dDestroyOld'],
+        ]);
+        const destroyData = destroyOldRes.find((r: any) => r[2] === 'dDestroyOld')?.[1];
         if (!Array.isArray(destroyData?.destroyed) || !destroyData.destroyed.includes(draftId)) {
           return NextResponse.json(
-            { ok: true, previousDraftRetained: true, draftId: created.id }
+            { ok: false, error: 'Saved new draft, but failed to remove previous draft version.', draftId: created.id },
+            { status: 500 }
           );
         }
       }
@@ -245,9 +221,10 @@ export async function POST(req: NextRequest) {
       ],
     ]);
 
-    const created = accountResult(createRes, 'Email/set', 'dNew', accountId)?.created?.d1;
+    const created = createRes.find((r: any) => r[2] === 'dNew')?.[1]?.created?.d1;
     if (!created?.id) {
-      return NextResponse.json({ ok: false, error: 'Failed to save draft.' }, { status: 502 });
+      const desc = createRes.find((r: any) => r[2] === 'dNew')?.[1]?.notCreated?.d1?.description || 'Failed to save draft';
+      return NextResponse.json({ ok: false, error: desc }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true, draftId: created.id });
@@ -268,8 +245,8 @@ export async function DELETE(req: NextRequest) {
 
   try {
     const body = await req.json().catch(() => ({}));
-    const draftId = typeof body.draftId === 'string' ? body.draftId.trim() : '';
-    if (!draftId) {
+    const { draftId } = body;
+    if (!draftId || typeof draftId !== 'string') {
       return NextResponse.json({ ok: false, error: 'Missing draftId' }, { status: 400 });
     }
 
@@ -280,13 +257,9 @@ export async function DELETE(req: NextRequest) {
 
     // Verify target message is actually a draft before destroying it
     const checkRes = await callStalwartJmap([
-      ['Email/get', { accountId, ids: [draftId], properties: ['id', 'keywords', 'from'] }, 'dChk'],
+      ['Email/get', { accountId, ids: [draftId.trim()], properties: ['id', 'keywords'] }, 'dChk'],
     ]);
-    const verification = accountResult(checkRes, 'Email/get', 'dChk', accountId);
-    if (!verification?.state || !Array.isArray(verification.list)) {
-      return NextResponse.json({ ok: false, error: 'Could not verify the requested draft.' }, { status: 502 });
-    }
-    const targetMsg = verification.list.find((message: { id: string }) => message.id === draftId);
+    const targetMsg = checkRes.find((r: any) => r[2] === 'dChk')?.[1]?.list?.[0];
     if (!targetMsg) {
       return NextResponse.json({ ok: false, error: 'Draft not found' }, { status: 404 });
     }
@@ -297,7 +270,7 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const holdErr = await checkDraftLegalHold(session, targetMsg?.from);
+    const holdErr = await checkDraftLegalHold(session);
     if (holdErr) return holdErr;
 
     const delRes = await callStalwartJmap([
@@ -305,22 +278,22 @@ export async function DELETE(req: NextRequest) {
         'Email/set',
         {
           accountId,
-          ifInState: verification.state,
-          destroy: [draftId],
+          destroy: [draftId.trim()],
         },
         'del',
       ],
     ]);
-    if (delRes.some(([method, data, tag]) => method === 'error' && tag === 'del' && data?.type === 'stateMismatch')) {
-      return NextResponse.json({ ok: false, error: 'Mailbox changed while deleting the draft. Try again.' }, { status: 409 });
-    }
-    const delResp = accountResult(delRes, 'Email/set', 'del', accountId);
+    const delResp = delRes.find((r: any) => r[2] === 'del')?.[1];
     if (
-      delResp?.notDestroyed?.[draftId] ||
+      delResp?.notDestroyed?.[draftId.trim()] ||
       !Array.isArray(delResp?.destroyed) ||
-      !delResp.destroyed.includes(draftId)
+      !delResp.destroyed.includes(draftId.trim())
     ) {
-      return NextResponse.json({ ok: false, error: 'Mail server rejected draft deletion.' }, { status: 502 });
+      const desc =
+        delResp?.notDestroyed?.[draftId.trim()]?.description ||
+        delResp?.notDestroyed?.[draftId.trim()]?.type ||
+        'Mail server rejected draft deletion.';
+      return NextResponse.json({ ok: false, error: String(desc) }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true });

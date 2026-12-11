@@ -83,9 +83,6 @@ const READ_ONLY_JMAP_METHODS = new Set([
   'Thread/get',
   'Identity/get',
   'SieveScript/get',
-  'x:Account/get',
-  'x:Account/query',
-  'x:Domain/get',
 ]);
 
 const CIRCUIT_FAILURE_THRESHOLD = 5;
@@ -107,12 +104,6 @@ function recordStalwartFailure() {
   }
 }
 
-class StalwartHttpError extends Error {
-  constructor(status: number) {
-    super(`Stalwart JMAP HTTP ${status}`);
-  }
-}
-
 export async function callStalwartJmap(
   methodCalls: JmapMethodCall[],
   using = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission', 'urn:stalwart:jmap']
@@ -128,9 +119,12 @@ export async function callStalwartJmap(
     methodCalls.every((call) => Array.isArray(call) && typeof call[0] === 'string' && READ_ONLY_JMAP_METHODS.has(call[0]));
 
   const maxAttempts = isReadOnlyBatch ? 3 : 1;
-  for (let attempt = 0; ; attempt++) {
+  let lastError: unknown;
+  let res: Awaited<ReturnType<typeof stalwartFetch>> | null = null;
+
+  for (let attemptIdx = 0; attemptIdx < maxAttempts; attemptIdx++) {
     try {
-      const res = await stalwartFetch(`${baseUrl}/jmap/`, {
+      res = await stalwartFetch(`${baseUrl}/jmap/`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -139,33 +133,40 @@ export async function callStalwartJmap(
         body: JSON.stringify({ using, methodCalls }),
         timeoutMs: 7000,
       });
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => {});
-        if (![502, 503, 504].includes(res.status)) {
-          if (res.status >= 500) recordStalwartFailure();
-          throw new StalwartHttpError(res.status);
-        }
-        throw new Error(`Stalwart JMAP HTTP ${res.status}`);
-      }
 
-      const result = await res.json();
-      if (!Array.isArray(result?.methodResponses) || !result.methodResponses.every(
-        (response: unknown) => Array.isArray(response) && response.length === 3 &&
-          typeof response[0] === 'string' && response[1] && typeof response[1] === 'object' &&
-          typeof response[2] === 'string',
-      )) {
-        throw new Error('Invalid Stalwart JMAP response.');
+      if (res.status >= 500) {
+        recordStalwartFailure();
+        if (isReadOnlyBatch && [502, 503, 504].includes(res.status) && attemptIdx < maxAttempts - 1) {
+          const backoffMs = 100 * Math.pow(2, attemptIdx) + Math.floor(Math.random() * 60);
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+          continue;
+        }
+      } else {
+        recordStalwartSuccess();
       }
-      recordStalwartSuccess();
-      return result;
-    } catch (error) {
-      if (error instanceof StalwartHttpError) throw error;
+      break;
+    } catch (err) {
+      lastError = err;
       recordStalwartFailure();
-      if (attempt + 1 >= maxAttempts || Date.now() < circuitState.openUntilMs) throw error;
-      const backoffMs = 100 * Math.pow(2, attempt) + Math.floor(Math.random() * 60);
-      await new Promise(resolve => setTimeout(resolve, backoffMs));
+      if (attemptIdx < maxAttempts - 1) {
+        const backoffMs = 100 * Math.pow(2, attemptIdx) + Math.floor(Math.random() * 60);
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        continue;
+      }
+      throw err;
     }
   }
+
+  if (!res) {
+    throw lastError instanceof Error ? lastError : new Error('Stalwart JMAP request failed.');
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Stalwart JMAP HTTP ${res.status}: ${errText || res.statusText}`);
+  }
+
+  return res.json();
 }
 
 export async function getJmapSessionMetadata() {
@@ -236,15 +237,29 @@ export function matchStalwartAccountByEmail(
     }
   }
 
-  const matching = accList.filter((account) => {
-    if (typeof account?.id !== 'string' || !account.id) return false;
-    const primary = typeof account.emailAddress === 'string' ? account.emailAddress.trim().toLowerCase() : '';
-    if (primary) return primary === cleanEmail;
-    const name = typeof account.name === 'string' ? account.name.trim().toLowerCase() : '';
-    const accountDomain = domMap.get(String(account.domainId));
-    return name === cleanEmail || Boolean(name && accountDomain && `${name}@${accountDomain}` === cleanEmail);
+  // 1. Exact primary email match (via emailAddress, emails[], full name, or canonical name + domainId)
+  const exact = accList.find((a: any) => {
+    if ((a.emailAddress || '').toLowerCase().trim() === cleanEmail) return true;
+    if (Array.isArray(a.emails) && a.emails.some((e: any) => String(e || '').toLowerCase().trim() === cleanEmail)) return true;
+    const accName = (a.name || '').toLowerCase().trim();
+    if (accName === cleanEmail) return true;
+    const accDom = a.domainId ? domMap.get(String(a.domainId)) : undefined;
+    return Boolean(accName && accDom && `${accName}@${accDom}` === cleanEmail);
   });
-  return matching.length === 1 ? matching[0] : undefined;
+  if (exact) return exact;
+
+  // 2. Domain-qualified alias match (no domainless fallback)
+  return accList.find((a: any) => {
+    const aliasesObj = a.aliases;
+    if (!aliasesObj || typeof aliasesObj !== 'object') return false;
+    return Object.values(aliasesObj).some((al: any) => {
+      if (!al || typeof al !== 'object') return false;
+      const aliasName = (al.name || '').toLowerCase().trim();
+      const aliasDom = al.domainId ? domMap.get(String(al.domainId)) : undefined;
+      if (!aliasName || !aliasDom) return false;
+      return `${aliasName}@${aliasDom}` === cleanEmail;
+    });
+  });
 }
 
 const accountIdCache = new Map<string, { id: string; cachedAt: number }>();
@@ -265,9 +280,7 @@ export class StalwartResolutionError extends Error {
 async function backfillStalwartAccountId(
   orgId: string,
   userId: string,
-  stalwartAccountId: string,
-  expectedEmail: string,
-  expectedAccountId: string | null,
+  stalwartAccountId: string
 ): Promise<void> {
   const controlPlaneUrl = (
     process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me'
@@ -281,7 +294,7 @@ async function backfillStalwartAccountId(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${internalSecret}`,
       },
-      body: JSON.stringify({ orgId, userId, stalwartAccountId, expectedEmail, expectedAccountId }),
+      body: JSON.stringify({ orgId, userId, stalwartAccountId }),
       cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
   } catch {
@@ -291,7 +304,7 @@ async function backfillStalwartAccountId(
 
 /**
  * Resolves the immutable Stalwart account ID for a verified session.
- * 1. Verifies the session’s stored account ID against its primary email.
+ * 1. Uses session.stalwartAccountId directly (0 Stalwart calls on cold start).
  * 2. Falls back to process-local cache keyed by tenant + user + email.
  * 3. On miss, queries Stalwart and backfills the mapping to the control plane.
  * 4. Throws StalwartResolutionError (retryable 503) on upstream failures so outages
@@ -397,7 +410,7 @@ export async function resolveStalwartAccountIdForSession(session: {
     if (resolvedId) {
       if (scopedKey) accountIdCache.set(scopedKey, { id: resolvedId, cachedAt: Date.now() });
       if (session.orgId && session.userId) {
-        void backfillStalwartAccountId(session.orgId, session.userId, resolvedId, cleanEmail, authoritativeId || null);
+        void backfillStalwartAccountId(session.orgId, session.userId, resolvedId);
       }
       return resolvedId;
     }

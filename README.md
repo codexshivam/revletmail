@@ -295,8 +295,6 @@ npm run start
 | `/api/cron/ephemeral-purge` | GET/POST | Retention cron proxy to Control Plane |
 | `/api/mail/v1/rspamd-webhook` | POST | Rspamd quarantine/reject webhook proxy to Control Plane |
 
-AWS SNS delivery and bounce events use the Revlet control-plane endpoint at `https://app.revlet.me/api/mail/v1/sns-bounce`.
-
 ---
 
 ## Project Structure

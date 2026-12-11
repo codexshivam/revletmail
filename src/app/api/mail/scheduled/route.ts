@@ -4,7 +4,6 @@ import { getMailSubjectError } from '@/lib/mail-subject';
 import { evaluateOutboundGovernance } from '@/lib/governance-engine';
 import {
   MAX_SES_RECIPIENTS,
-  normalizeOutboundRecipients,
   fitsOutboundMessageSize,
   resolveAuthoritativeAttachments,
   rewriteInlineImagesToCid,
@@ -134,12 +133,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: liveAuth.error }, { status: liveAuth.status });
     }
 
-    const recipients = normalizeOutboundRecipients(body.to ?? [], body.cc ?? [], body.bcc ?? []);
-    if (!recipients) {
-      return NextResponse.json({ ok: false, error: 'Invalid recipient address.' }, { status: 400 });
-    }
-    const { lists: [to, cc, bcc], all } = recipients;
-    const recipientCount = all.length;
+    const to = Array.isArray(body.to) ? body.to.filter((x: unknown) => typeof x === 'string' && x.includes('@')) : [];
+    const cc = Array.isArray(body.cc) ? body.cc.filter((x: unknown) => typeof x === 'string' && x.includes('@')) : [];
+    const bcc = Array.isArray(body.bcc) ? body.bcc.filter((x: unknown) => typeof x === 'string' && x.includes('@')) : [];
+
+    const recipientCount = new Set([...to, ...cc, ...bcc].map(address => address.trim().toLowerCase())).size;
     if (recipientCount > MAX_SES_RECIPIENTS) {
       return NextResponse.json({ ok: false, error: `Use no more than ${MAX_SES_RECIPIENTS} recipients per message.` }, { status: 400 });
     }

@@ -1,13 +1,14 @@
-import { clearSessionCookies, LEGACY_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME } from './lib/session-cookies';
-import { mailSessionEndReason } from './lib/mail-address-access';
 import { mailSecurityState } from './lib/mail-security-state';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
+const SESSION_COOKIE_NAME =
+  process.env.NODE_ENV === 'production' ? '__Host-revlet_mail_session' : 'revlet_mail_session';
+const LEGACY_SESSION_COOKIE_NAME = 'revlet_mail_session';
+
 function buildCsp(nonce: string): string {
   return [
     "default-src 'self'",
-    "worker-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https:`,
     "script-src-attr 'none'",
     "style-src 'self' 'unsafe-inline' https:",
@@ -154,7 +155,7 @@ async function verifySessionTokenEdge(
   }
 }
 
-const sessionChecks = new Map<string, { expires: number; result: Promise<{ active: boolean; enforceMfa: boolean; reason?: string }> }>();
+const sessionChecks = new Map<string, { expires: number; result: Promise<{ active: boolean; enforceMfa: boolean }> }>();
 
 function checkSession(claims: { orgId: string; userId: string; jti: string; iat: number }) {
   const key = JSON.stringify([claims.orgId, claims.userId, claims.jti, claims.iat]);
@@ -229,13 +230,11 @@ async function handleRequest(request: NextRequest) {
     try {
       const live = await checkSession(verified);
       if (!live.active || (live.enforceMfa && !verified.factorVerified && !verified.mfaPending)) {
-        const reason = mailSessionEndReason(live.reason);
-        const loginUrl = new URL('/login', publicBaseUrl);
-        loginUrl.searchParams.set('sessionEnded', reason);
         const response = pathname === '/login' ? NextResponse.next() : pathname.startsWith('/api/')
-          ? NextResponse.json({ ok: false, reason, error: 'Sign in again.' }, { status: 401 })
-          : NextResponse.redirect(loginUrl);
-        clearSessionCookies(response);
+          ? NextResponse.json({ ok: false, error: 'Sign in again.' }, { status: 401 })
+          : NextResponse.redirect(new URL('/login', publicBaseUrl));
+        response.cookies.delete(SESSION_COOKIE_NAME);
+        response.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
         return response;
       }
     } catch {
@@ -292,7 +291,8 @@ async function handleRequest(request: NextRequest) {
         { status: 401, headers: { 'X-Robots-Tag': 'noindex, nofollow' } }
       );
       if (sessionCookie) {
-        clearSessionCookies(res);
+        res.cookies.delete(SESSION_COOKIE_NAME);
+        res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
       }
       return res;
     }
@@ -304,12 +304,13 @@ async function handleRequest(request: NextRequest) {
     const res = NextResponse.redirect(loginUrl);
     res.headers.set('X-Robots-Tag', 'noindex, nofollow');
     if (sessionCookie) {
-      clearSessionCookies(res);
+      res.cookies.delete(SESSION_COOKIE_NAME);
+      res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
     }
     return res;
   }
 
-  const isHtmlRequest = pathname !== '/offline.html' && !pathname.startsWith('/api/');
+  const isHtmlRequest = !pathname.startsWith('/api/');
   const requestHeaders = new Headers(request.headers);
   let cspHeader: string | undefined;
   if (isHtmlRequest) {

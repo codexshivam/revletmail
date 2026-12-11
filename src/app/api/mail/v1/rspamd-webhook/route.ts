@@ -82,9 +82,9 @@ export async function POST(req: NextRequest) {
   const body = Buffer.concat(chunks, bytes);
 
   // Forward sanitized headers to control plane (no CR/LF injection).
-  const upstreamSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
+  const upstreamSecret = (process.env.STALWART_MTA_HOOK_SECRET || '').trim();
   if (!upstreamSecret) return NextResponse.json({ ok: false, error: 'Rspamd forwarding unavailable.' }, { status: 503 });
-  const sanitizedHeaders: Record<string, string> = { Authorization: `Bearer ${upstreamSecret}` };
+  const sanitizedHeaders: Record<string, string> = { 'X-Stalwart-Mta-Hook-Secret': upstreamSecret };
   const contentType = sanitizeHeaderValue(req.headers.get('content-type'));
   if (contentType) sanitizedHeaders['Content-Type'] = contentType;
   const spamAction = sanitizeHeaderValue(req.headers.get('x-spam-action'));

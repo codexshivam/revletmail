@@ -1,7 +1,5 @@
 "use client";
 
-import { snippetCacheKey } from '@/lib/mail-cache-db';
-import { sharedMailboxAddresses } from '@/lib/mail-address-access';
 import { useMailDensity } from '@/hooks/use-mail-density';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -121,8 +119,6 @@ export function GmailSettingsModal({
   const { theme, resolvedTheme, ready: themeReady, setTheme } = useTheme();
   const {
     currentUser,
-    accountDomains,
-    sharedMailboxes,
     sortedJmapIdentities,
     updateIdentityProfile,
     userSettings,
@@ -144,12 +140,9 @@ export function GmailSettingsModal({
       setMfaTotpQr(null);
       return;
     }
-    let current = true;
-    setMfaTotpQr(null);
     QRCode.toDataURL(mfaTotpUri, { width: 176, margin: 1 })
-      .then(qr => { if (current) setMfaTotpQr(qr); })
-      .catch(() => { if (current) setMfaTotpQr(null); });
-    return () => { current = false; };
+      .then(setMfaTotpQr)
+      .catch(() => setMfaTotpQr(null));
   }, [mfaTotpUri]);
   const [mfaPasskeys, setMfaPasskeys] = useState<Array<{ id: string; label: string; createdAt?: string }>>([]);
   const [mfaPasskeyLabel, setMfaPasskeyLabel] = useState('');
@@ -224,13 +217,13 @@ export function GmailSettingsModal({
 
   const [activeTab, setActiveTab] = useState<ConsolidatedSettingsTab>('general');
   const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined') return true;
     try {
       const raw = window.localStorage.getItem('revlet_cookie_preferences_v1');
-      if (!raw) return false;
-      return JSON.parse(raw)?.telemetry === true;
+      if (!raw) return true;
+      return JSON.parse(raw)?.telemetry !== false;
     } catch {
-      return false;
+      return true;
     }
   });
   const [mobileView, setMobileView] = useState<'menu' | 'detail'>('menu');
@@ -304,8 +297,6 @@ export function GmailSettingsModal({
     body: string;
   }
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
-  const [snippetsLoaded, setSnippetsLoaded] = useState(false);
-  const snippetWritePending = useRef(false);
   const [editingSnippetId, setEditingSnippetId] = useState<string | null>(null);
   const [snippetTitle, setSnippetTitle] = useState('');
   const [snippetBody, setSnippetBody] = useState('');
@@ -360,8 +351,6 @@ export function GmailSettingsModal({
   };
 
   const persistSnippetsToServer = async (next: SnippetItem[]) => {
-    if (!snippetsLoaded || snippetWritePending.current) return false;
-    snippetWritePending.current = true;
     try {
       const response = await fetch('/api/mail/settings', {
         method: 'PUT',
@@ -373,41 +362,45 @@ export function GmailSettingsModal({
     } catch {
       toast({ title: 'Could not save snippets', variant: 'destructive' });
       return false;
-    } finally {
-      snippetWritePending.current = false;
     }
   };
 
-  const snippetStorageKey = snippetCacheKey(currentUser);
-  useEffect(() => {
-    if (!isOpen || !snippetStorageKey) return;
-    const controller = new AbortController();
-    async function loadSnippets() {
+  const snippetStorageKey =
+    currentUser?.userId || currentUser?.email
+      ? `revlet_user_snippets:${String(currentUser.userId || currentUser.email).trim().toLowerCase()}`
+      : null;
+
+  const loadSnippets = async () => {
+    try {
+      localStorage.removeItem('revlet_user_snippets');
+    } catch {}
+    if (!snippetStorageKey) {
       setSnippets([]);
-      setSnippetsLoaded(false);
-      try {
-        const response = await fetch('/api/mail/settings', { cache: 'no-store', signal: controller.signal });
-        if (response.status === 401 || response.status === 403 || controller.signal.aborted) return;
-        if (response.ok) {
-          const data = await response.json();
-          if (controller.signal.aborted) return;
-          if (Array.isArray(data.snippets)) {
-            setSnippets(data.snippets);
-            setSnippetsLoaded(true);
-            try { localStorage.setItem(snippetStorageKey!, JSON.stringify(data.snippets)); } catch {}
-            return;
-          }
-        }
-      } catch {}
-      if (controller.signal.aborted) return;
-      try {
-        const cached = JSON.parse(localStorage.getItem(snippetStorageKey!) || 'null');
-        if (Array.isArray(cached)) setSnippets(cached);
-      } catch {}
+      return;
     }
-    void loadSnippets();
-    return () => controller.abort();
-  }, [isOpen, snippetStorageKey]);
+    try {
+      const res = await fetch('/api/mail/settings', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.snippets)) {
+          setSnippets(data.snippets);
+          localStorage.setItem(snippetStorageKey, JSON.stringify(data.snippets));
+          return;
+        }
+      }
+    } catch {}
+    try {
+      const saved = localStorage.getItem(snippetStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setSnippets(parsed);
+          return;
+        }
+      }
+    } catch {}
+    setSnippets([]);
+  };
 
   const generalDirty = pageSize !== normalizeMailPageSize(userSettings?.pageSize)
     || undoSendSeconds !== String(userSettings?.undoSendSeconds ?? 5)
@@ -540,7 +533,7 @@ export function GmailSettingsModal({
     if (!await persistSnippetsToServer(next)) return;
     setSnippets(next);
     if (snippetStorageKey) {
-      try { localStorage.setItem(snippetStorageKey, JSON.stringify(next)); } catch {}
+      localStorage.setItem(snippetStorageKey, JSON.stringify(next));
     }
     window.dispatchEvent(new Event('revlet_snippets_updated'));
 
@@ -558,7 +551,7 @@ export function GmailSettingsModal({
     if (!await persistSnippetsToServer(next)) return;
     setSnippets(next);
     if (snippetStorageKey) {
-      try { localStorage.setItem(snippetStorageKey, JSON.stringify(next)); } catch {}
+      localStorage.setItem(snippetStorageKey, JSON.stringify(next));
     }
     window.dispatchEvent(new Event('revlet_snippets_updated'));
     if (editingSnippetId === id) {
@@ -594,6 +587,7 @@ export function GmailSettingsModal({
   // Load persisted user preferences from userSettings & localStorage when modal opens
   useEffect(() => {
     if (!isOpen) return;
+    loadSnippets();
     setPasswordError(null);
     setPasswordSuccess(null);
     setCurrentPassword('');
@@ -703,7 +697,7 @@ export function GmailSettingsModal({
         const found = sortedJmapIdentities.find((i) => i.id === idKey);
         if (!found) continue;
         const nextName = draft.displayName.trim();
-        const nextSig = sanitizeEmailHtml(draft.signatureHtml).trim();
+        const nextSig = draft.signatureHtml.trim();
         const emailLower = found.email.toLowerCase();
         const prevName = (
           (typeof window !== 'undefined'
@@ -731,10 +725,8 @@ export function GmailSettingsModal({
           signatureHtml: nextSig,
         });
         if (typeof window !== 'undefined') {
-          try {
-            localStorage.setItem(`revlet_signature_${emailLower}`, nextSig);
-            localStorage.setItem(`revlet_display_name_${emailLower}`, nextName);
-          } catch {}
+          localStorage.setItem(`revlet_signature_${emailLower}`, draft.signatureHtml);
+          localStorage.setItem(`revlet_display_name_${emailLower}`, draft.displayName);
         }
       }
 
@@ -1269,24 +1261,6 @@ export function GmailSettingsModal({
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="p-6 pt-0 space-y-4">
-                  <section className="space-y-2 text-sm">
-                    {accountDomains.length > 0 && <div>
-                      <h3 className="font-medium">Verified domains</h3>
-                      <ul className="font-mono text-muted-foreground">{accountDomains.map(domain => <li key={domain}>{domain}</li>)}</ul>
-                    </div>}
-                    {Boolean(currentUser?.aliases?.length) && <div>
-                      <h3 className="font-medium">Your aliases</h3>
-                      <ul className="font-mono text-muted-foreground">{currentUser?.aliases?.map(email => <li key={email}>{email}</li>)}</ul>
-                    </div>}
-                    {sharedMailboxes.length > 0 && <div>
-                      <h3 className="font-medium">Shared inbox access</h3>
-                      <ul className="space-y-2">{sharedMailboxes.map(box => <li key={box.id}>
-                        {box.displayName} <span className="text-muted-foreground">· {box.accessLevel === 'FULL_ACCESS' ? 'Full access' : box.accessLevel === 'SEND_AS' ? 'Send as' : 'Read only'}</span>
-                        {sharedMailboxAddresses(box).map(email => <div key={email} className="break-all font-mono text-muted-foreground">{email}</div>)}
-                      </li>)}</ul>
-                    </div>}
-                    <a href="https://app.revlet.me/home" target="_blank" rel="noreferrer" className="underline underline-offset-4">Open Admin Center</a>
-                  </section>
                   <div className="space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="relative inline-flex items-center w-full">
@@ -1565,7 +1539,6 @@ export function GmailSettingsModal({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={!snippetsLoaded}
                     onClick={handleSaveSnippet}
                     className="h-7 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg"
                   >
@@ -1622,7 +1595,6 @@ export function GmailSettingsModal({
                             type="button"
                             variant="ghost"
                             size="icon"
-                            disabled={!snippetsLoaded}
                             onClick={() => handleDeleteSnippet(snip.id)}
                             className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-status-error-surface rounded-lg"
                             title="Delete snippet"

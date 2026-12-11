@@ -1,6 +1,5 @@
 'use client';
 
-import { normalizeAddresses, sharedMailboxAddresses } from '@/lib/mail-address-access';
 import React from 'react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
@@ -60,13 +59,13 @@ export interface MailSidebarProps {
   onOpenSettings: () => void;
 }
 
-function countUnreadForAddress(emails: JmapEmail[], addresses: string | string[]): number {
-  const match = new Set(Array.isArray(addresses) ? addresses : [addresses]);
+function countUnreadForAddress(emails: JmapEmail[], cleanAddress: string): number {
   return emails.filter(
     (e) =>
       e.isUnread &&
-      normalizeAddresses([e.deliveredTo, ...(e.to ?? []).map(item => item.email),
-        ...(e.cc ?? []).map(item => item.email)]).some(address => match.has(address)) &&
+      ((e.deliveredTo || '').trim().toLowerCase() === cleanAddress ||
+        e.to?.some((t) => (t.email || '').trim().toLowerCase() === cleanAddress) ||
+        e.cc?.some((c) => (c.email || '').trim().toLowerCase() === cleanAddress)) &&
       e.folder !== 'trash' &&
       e.folder !== 'spam' &&
       e.folder !== 'drafts' &&
@@ -104,7 +103,7 @@ export const MailSidebar = React.memo(function MailSidebar({
 }: MailSidebarProps) {
   const [showSharedMailboxes, setShowSharedMailboxes] = React.useState(false);
   const visibleSharedMailboxes = sharedMailboxes.filter(mailbox => mailbox.accessLevel !== 'SEND_AS');
-  const selectedSharedMailbox = visibleSharedMailboxes.some(mailbox => sharedMailboxAddresses(mailbox).includes(selectedAliasFilter?.toLowerCase() ?? ''));
+  const selectedSharedMailbox = visibleSharedMailboxes.some(mailbox => normalizeAddress(mailbox.email) === selectedAliasFilter?.toLowerCase());
   React.useEffect(() => {
     if (selectedSharedMailbox) setShowSharedMailboxes(true);
   }, [selectedSharedMailbox]);
@@ -326,7 +325,7 @@ export const MailSidebar = React.memo(function MailSidebar({
               activeMailboxGroups.map((grp) => {
                 const cleanGroupEmail = normalizeAddress(grp.group_email);
                 const isSelected = selectedAliasFilter?.toLowerCase() === cleanGroupEmail;
-                const unreadCount = countUnreadForAddress(activeMailboxEmails, normalizeAddresses([cleanGroupEmail, ...(grp.aliases ?? [])]));
+                const unreadCount = countUnreadForAddress(activeMailboxEmails, cleanGroupEmail);
 
                 return (
                   <button
@@ -380,10 +379,7 @@ export const MailSidebar = React.memo(function MailSidebar({
             </button>
             {sharedExpanded && visibleSharedMailboxes.map((sm) => {
                 const cleanSharedEmail = normalizeAddress(sm.email);
-                const addresses = sharedMailboxAddresses(sm);
-                const isSelected = addresses.includes(selectedAliasFilter?.toLowerCase() ?? '');
-                const unreadCount = countUnreadForAddress(activeMailboxEmails, addresses);
-                const aliasCount = addresses.length - 1;
+                const isSelected = selectedAliasFilter?.toLowerCase() === cleanSharedEmail;
                 return (
                   <button
                     key={sm.id}
@@ -406,11 +402,7 @@ export const MailSidebar = React.memo(function MailSidebar({
                         {cleanSharedEmail}
                       </span>
                     </div>
-                    {aliasCount > 0 && <span title={addresses.slice(1).join(', ')} className="shrink-0 text-xs text-muted-foreground">
-                      +{aliasCount}<span className="sr-only"> aliases</span>
-                    </span>}
-                    {unreadCount > 0 && <span className="shrink-0 text-xs tabular-nums">{unreadCount}<span className="sr-only"> unread</span></span>}
-                    {sm.accessLevel === 'READ_ONLY'  && (
+                    {sm.accessLevel === 'READ_ONLY' && (
                       <span className="shrink-0 text-xs text-muted-foreground">Read only</span>
                     )}
                   </button>

@@ -209,8 +209,7 @@ export async function savePersistedUserState(
   orgId: string | undefined,
   email: string,
   state: PersistedUserState,
-  writer: string,
-  editedIdentity?: string,
+  writer: string
 ): Promise<void> {
   if (!orgId) throw new Error('Missing organization.');
   const controlPlaneUrl = (process.env.REVLET_CONTROL_PLANE_URL || 'https://app.revlet.me').replace(/\/$/, '');
@@ -229,7 +228,6 @@ export async function savePersistedUserState(
       email: email.toLowerCase(),
       version: state.version ?? 0,
       writer,
-      editedIdentity,
       settings: state.settings,
       identityOverrides: state.identityOverrides,
       snippets: state.snippets,

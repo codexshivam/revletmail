@@ -20,10 +20,6 @@ export async function GET(req: NextRequest) {
   const orgFilename = auth.session.orgId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || 'organization';
   const format = (req.nextUrl.searchParams.get('format') || 'json').toLowerCase();
 
-  if (!['json', 'ndjson', 'cef'].includes(format)) {
-    return NextResponse.json({ ok: false, error: 'Choose JSON, NDJSON, or CEF.' }, { status: 400, headers: auditHeaders });
-  }
-
   await emitSiemAuditEvent({
     orgId: auth.session.orgId,
     actorUid: auth.session.userId,
@@ -67,7 +63,5 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ ok: true, count: events.length, events }, {
-    headers: { ...auditHeaders, 'Content-Disposition': `attachment; filename="revletmail-siem-${orgFilename}.json"` },
-  });
+  return NextResponse.json({ ok: true, count: events.length, events }, { headers: auditHeaders });
 }

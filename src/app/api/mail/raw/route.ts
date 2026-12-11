@@ -50,7 +50,6 @@ export async function GET(req: NextRequest) {
     const res = await stalwartFetch(downloadUrl, {
       method: 'GET',
       headers: { Authorization: authHeader },
-      timeoutMs: 90_000, signal: req.signal,
     });
 
     if (!res.ok) {
@@ -59,8 +58,6 @@ export async function GET(req: NextRequest) {
         { status: res.status === 404 ? 404 : 502 }
       );
     }
-
-    if (!res.body) return NextResponse.json({ ok: false, error: 'Message body unavailable.' }, { status: 502 });
 
     if (download) {
       return new NextResponse(res.body, {
@@ -97,7 +94,7 @@ export async function GET(req: NextRequest) {
       }
       raw += decoder.decode();
     }
-    return NextResponse.json({ ok: true, raw }, { headers: { 'Cache-Control': 'private, no-store' } });
+    return NextResponse.json({ ok: true, raw });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: 'Failed to retrieve raw message' },

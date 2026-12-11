@@ -32,7 +32,7 @@ export default function MailErrorBoundary({
             Something went wrong
           </h2>
           <p className="text-xs text-slate-500 leading-relaxed">
-            RevletMail could not load this view. Check your connection and try again.
+            An unexpected error occurred in RevletMail. Your messages are safe and our telemetry system has logged this issue.
           </p>
         </div>
         <div className="pt-1 flex justify-center">
@@ -41,7 +41,7 @@ export default function MailErrorBoundary({
             className="h-9 px-4 text-xs font-semibold bg-slate-900 hover:bg-black text-white rounded-lg gap-2"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            Try again
+            Reload Inbox
           </Button>
         </div>
       </div>

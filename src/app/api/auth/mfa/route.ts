@@ -34,14 +34,12 @@ interface UserMfaRecord {
   totpEnabled: boolean;
   totpSecret?: string;
   totpPendingSecret?: string;
-  totpEnrollment?: { sessionId: string; expiresAt: number };
   passkeys: StoredPasskey[];
-  pendingChallenge?: { challenge: string; type: 'create' | 'get'; expiresAt: number; sessionId?: string };
+  pendingChallenge?: { challenge: string; type: 'create' | 'get'; expiresAt: number };
   secondaryEmail?: string;
   secondaryEmailVerified: boolean;
   secondaryOtpHash?: string;
   secondaryOtpExpiresAt?: number;
-  secondaryOtpSessionId?: string;
   backupCodes?: Array<{ hash: string; usedAt?: string }>;
 }
 
@@ -59,7 +57,7 @@ async function loadMfaRecord(
   const { url, secret } = getMfaControlPlane();
   if (!secret) throw new Error('MFA service unavailable.');
   const qs = new URLSearchParams({ orgId, email, userId });
-  const res = await fetch(`${url}/api/mail/v1/mfa?${qs}`, { headers: { Authorization: `Bearer ${secret}` }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
+  const res = await fetch(`${url}/api/mail/v1/mfa?${qs}`, { headers: { Authorization: `Bearer ${secret}` }, cache: 'no-store' });
   if (!res.ok) throw new Error('MFA service unavailable.');
   const data = await res.json();
   if (!data.ok) throw new Error('MFA service unavailable.');
@@ -72,14 +70,12 @@ async function loadMfaRecord(
       totpEnabled: Boolean(data.record.totpEnabled),
       totpSecret: data.record.totpSecret || undefined,
       totpPendingSecret: data.record.totpPendingSecret || undefined,
-      totpEnrollment: data.record.totpEnrollment || undefined,
       passkeys: Array.isArray(data.record.passkeys) ? data.record.passkeys : [],
       pendingChallenge: data.record.pendingChallenge || undefined,
       secondaryEmail: data.record.secondaryEmail || undefined,
       secondaryEmailVerified: Boolean(data.record.secondaryEmailVerified),
       secondaryOtpHash: data.record.secondaryOtpHash || undefined,
       secondaryOtpExpiresAt: data.record.secondaryOtpExpiresAt || undefined,
-      secondaryOtpSessionId: data.record.secondaryOtpSessionId || undefined,
       backupCodes: Array.isArray(data.record.backupCodes) ? data.record.backupCodes : [],
     };
     return { rec: merged, enforceMfa };
@@ -98,7 +94,6 @@ async function saveMfaRecord(orgId: string, email: string, userId: string, rec: 
   if (!secret || !orgId || !email) throw new Error('MFA service unavailable.');
   const res = await fetch(`${url}/api/mail/v1/mfa`, {
     method: 'PUT',
-    signal: AbortSignal.timeout(8000),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${secret}`,
@@ -113,14 +108,12 @@ async function saveMfaRecord(orgId: string, email: string, userId: string, rec: 
         totpEnabled: rec.totpEnabled,
         totpSecret: rec.totpSecret || null,
         totpPendingSecret: rec.totpPendingSecret || null,
-        totpEnrollment: rec.totpEnrollment || null,
         passkeys: rec.passkeys,
         pendingChallenge: rec.pendingChallenge || null,
         secondaryEmail: rec.secondaryEmail || null,
         secondaryEmailVerified: rec.secondaryEmailVerified,
         secondaryOtpHash: rec.secondaryOtpHash || null,
         secondaryOtpExpiresAt: rec.secondaryOtpExpiresAt || null,
-        secondaryOtpSessionId: rec.secondaryOtpSessionId || null,
         backupCodes: Array.isArray(rec.backupCodes) ? rec.backupCodes : [],
       },
     }),
@@ -168,7 +161,6 @@ function upgradeSessionIfPending(
     ...(session.aliases ? { aliases: session.aliases } : {}),
     mfaPending: false,
     mfaVerified: true,
-    factorVerified: true,
     uaHash: computeUaHash(userAgent),
   };
   const nextToken = createSessionToken(upgraded);
@@ -306,8 +298,6 @@ async function postMfa(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const session = auth.session;
-  const sessionId = session.jti;
-  if (!sessionId) return NextResponse.json({ ok: false, error: 'Sign in again before verifying your mailbox.' }, { status: 401 });
   const { rec, enforceMfa } = await loadMfaRecord(session.orgId, session.email, session.userId);
   const body = await req.json().catch(() => ({}));
   const action = typeof body.action === 'string' ? body.action : '';
@@ -376,7 +366,7 @@ async function postMfa(req: NextRequest) {
       if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
     }
     const { url, secret } = getMfaControlPlane();
-    const res = await fetch(`${url}/api/mail/v1/auth`, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(8000),
+    const res = await fetch(`${url}/api/mail/v1/auth`, { method: 'POST', cache: 'no-store',
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: session.email, password }) });
     const data = res.ok ? await res.json() : null;
@@ -413,7 +403,6 @@ async function postMfa(req: NextRequest) {
   if (action === 'totp_setup') {
     const secret = generateTotpSecret();
     rec.totpPendingSecret = secret;
-    rec.totpEnrollment = { sessionId, expiresAt: Date.now() + 600_000 };
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     const otpauthUri = `otpauth://totp/${encodeURIComponent(`RevletMail:${session.email}`)}?secret=${secret}&issuer=RevletMail&algorithm=SHA1&digits=6&period=30`;
     return NextResponse.json({ ok: true, secret, otpauthUri });
@@ -421,12 +410,11 @@ async function postMfa(req: NextRequest) {
 
   if (action === 'totp_enable') {
     const code = typeof body.code === 'string' ? body.code : '';
-    if (!rec.totpPendingSecret || rec.totpEnrollment?.sessionId !== sessionId || rec.totpEnrollment.expiresAt <= Date.now() || !verifyTotpCode(rec, rec.totpPendingSecret, code)) {
+    if (!rec.totpPendingSecret || !verifyTotpCode(rec, rec.totpPendingSecret, code)) {
       return NextResponse.json({ ok: false, error: 'Invalid 6-digit code.' }, { status: 400 });
     }
     rec.totpSecret = rec.totpPendingSecret;
     rec.totpPendingSecret = undefined;
-    rec.totpEnrollment = undefined;
     rec.totpEnabled = true;
     await saveVerification();
     await emitSiemAuditEvent({
@@ -514,7 +502,6 @@ async function postMfa(req: NextRequest) {
     rec.secondaryEmail = undefined;
     rec.secondaryEmailVerified = false;
     rec.secondaryOtpHash = undefined;
-    rec.secondaryOtpSessionId = undefined;
     rec.secondaryOtpExpiresAt = undefined;
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     return NextResponse.json({ ok: true });
@@ -522,7 +509,7 @@ async function postMfa(req: NextRequest) {
 
   if (action === 'passkey_register_options') {
     const challenge = crypto.randomBytes(32).toString('base64url');
-    rec.pendingChallenge = { challenge, type: 'create', sessionId, expiresAt: Date.now() + 300_000 };
+    rec.pendingChallenge = { challenge, type: 'create', expiresAt: Date.now() + 300_000 };
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     const host = resolveExpectedRpId(req);
     return NextResponse.json({
@@ -543,7 +530,7 @@ async function postMfa(req: NextRequest) {
     const clientDataJSON = typeof body.clientDataJSON === 'string' ? body.clientDataJSON : '';
     const attestationObject = String(body.attestationObject || '');
     const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : 'Passkey';
-    if (!rec.pendingChallenge || rec.pendingChallenge.type !== 'create' || rec.pendingChallenge.sessionId !== sessionId || rec.pendingChallenge.expiresAt < Date.now()) {
+    if (!rec.pendingChallenge || rec.pendingChallenge.type !== 'create' || rec.pendingChallenge.expiresAt < Date.now()) {
       return NextResponse.json({ ok: false, error: 'Passkey challenge expired.' }, { status: 400 });
     }
     const regCheck = await verifyPasskeyRegistration({
@@ -603,7 +590,7 @@ async function postMfa(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'No passkeys registered.' }, { status: 400 });
     }
     const challenge = crypto.randomBytes(32).toString('base64url');
-    rec.pendingChallenge = { challenge, type: 'get', sessionId, expiresAt: Date.now() + 300_000 };
+    rec.pendingChallenge = { challenge, type: 'get', expiresAt: Date.now() + 300_000 };
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
     return NextResponse.json({
       ok: true,
@@ -632,7 +619,7 @@ async function postMfa(req: NextRequest) {
     const limit = await enforceRateLimit({ key: `mfa-send:acct:${hashKey(`${session.orgId}:${session.userId}`)}`, limit: 1, windowSec: 30, bucket: 'auth' });
     if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Please wait before requesting another code.' }, { status: 429 });
 
-    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    const code = String(crypto.randomInt(100000, 999999));
     const { url, secret } = getMfaControlPlane();
     if (!secret) {
       return NextResponse.json(
@@ -643,7 +630,6 @@ async function postMfa(req: NextRequest) {
 
     const sendRes = await fetch(`${url}/api/mail/v1/mfa`, {
       method: 'POST',
-      signal: AbortSignal.timeout(8000),
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${secret}`,
@@ -658,8 +644,7 @@ async function postMfa(req: NextRequest) {
       }),
     }).catch(() => null);
 
-    const receipt = await sendRes?.json().catch(() => null);
-    if (!sendRes?.ok || receipt?.sent !== true) {
+    if (!sendRes || !sendRes.ok) {
       return NextResponse.json(
         { ok: false, error: 'Could not deliver verification code. Please try again shortly.' },
         { status: 502 }
@@ -670,7 +655,6 @@ async function postMfa(req: NextRequest) {
     rec.pendingEmail = targetEmail;
     rec.secondaryOtpHash = codeHash(session.userId, code);
     rec.secondaryOtpExpiresAt = Date.now() + 600_000;
-    rec.secondaryOtpSessionId = sessionId;
     await saveMfaRecord(session.orgId, session.email, session.userId, rec);
 
     return NextResponse.json({
@@ -682,7 +666,7 @@ async function postMfa(req: NextRequest) {
   if (action === 'secondary_email_verify') {
     const code = typeof body.code === 'string' ? body.code.trim() : '';
 
-    if (rec.secondaryOtpSessionId !== sessionId || !rec.secondaryOtpHash || !rec.secondaryOtpExpiresAt || rec.secondaryOtpExpiresAt < Date.now() || !matchesCode(rec.secondaryOtpHash, session.userId, code)) {
+    if (!rec.secondaryOtpHash || !rec.secondaryOtpExpiresAt || rec.secondaryOtpExpiresAt < Date.now() || !matchesCode(rec.secondaryOtpHash, session.userId, code)) {
       return NextResponse.json(
         {
           ok: false,
@@ -695,7 +679,6 @@ async function postMfa(req: NextRequest) {
     rec.pendingEmail = undefined;
     rec.secondaryEmailVerified = true;
     rec.secondaryOtpHash = undefined;
-    rec.secondaryOtpSessionId = undefined;
     await saveVerification();
     if (enrollingEmail) return upgradeSessionIfPending(NextResponse.json({ ok: true }), session, rec, req.headers.get('user-agent'));
     const stepUpToken = createStepUpToken(session, 'secondary_email');
@@ -725,7 +708,7 @@ async function postMfa(req: NextRequest) {
         );
       }
     } else if (method === 'passkey') {
-      if (!rec.pendingChallenge || rec.pendingChallenge.type !== 'get' || rec.pendingChallenge.sessionId !== sessionId || rec.pendingChallenge.expiresAt < Date.now()) {
+      if (!rec.pendingChallenge || rec.pendingChallenge.type !== 'get' || rec.pendingChallenge.expiresAt < Date.now()) {
         return NextResponse.json({ ok: false, error: 'Passkey challenge expired.' }, { status: 400 });
       }
       const credentialId = typeof body.credentialId === 'string' ? body.credentialId : '';
@@ -749,7 +732,7 @@ async function postMfa(req: NextRequest) {
     } else if (method === 'secondary_email') {
       const code = String(body.code || '').trim();
 
-      if ((rec.pendingEmail && rec.pendingEmail !== rec.secondaryEmail) || !rec.secondaryEmailVerified || rec.secondaryOtpSessionId !== sessionId || !rec.secondaryOtpHash || !rec.secondaryOtpExpiresAt || rec.secondaryOtpExpiresAt < Date.now() || !matchesCode(rec.secondaryOtpHash, session.userId, code)) {
+      if ((rec.pendingEmail && rec.pendingEmail !== rec.secondaryEmail) || !rec.secondaryEmailVerified || !rec.secondaryOtpHash || !rec.secondaryOtpExpiresAt || rec.secondaryOtpExpiresAt < Date.now() || !matchesCode(rec.secondaryOtpHash, session.userId, code)) {
         return NextResponse.json(
           {
             ok: false,
@@ -759,7 +742,6 @@ async function postMfa(req: NextRequest) {
         );
       }
       rec.secondaryOtpHash = undefined;
-      rec.secondaryOtpSessionId = undefined;
     } else if ((method as string) === 'backup_code') {
       const normalized = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 

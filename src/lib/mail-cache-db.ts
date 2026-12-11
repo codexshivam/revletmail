@@ -1,7 +1,5 @@
 'use client';
 
-import type { MailSessionEndReason } from '@/lib/mail-address-access';
-
 /**
  * Account- and tenant-scoped IndexedDB cache for RevletMail messages,
  * plus legacy localStorage cleanup and cross-tab auth invalidation.
@@ -250,7 +248,7 @@ export async function clearAllPrivateClientStorage(): Promise<void> {
   await clearing;
 }
 
-export type AuthClearReason = 'logout' | 'account_switch' | MailSessionEndReason;
+export type AuthClearReason = 'logout' | 'revoked' | 'account_switch';
 
 export function broadcastAuthClear(reason: AuthClearReason): void {
   if (typeof window === 'undefined') return;
@@ -303,8 +301,4 @@ export function subscribeAuthClear(onClear: (reason: AuthClearReason) => void): 
     }
     window.removeEventListener('storage', onStorage);
   };
-}
-
-export function snippetCacheKey(user: { orgId: string; userId: string } | null | undefined): string | null {
-  return user?.orgId && user.userId ? `revlet_user_snippets:${JSON.stringify([user.orgId, user.userId])}` : null;
 }
