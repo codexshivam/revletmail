@@ -1,3 +1,4 @@
+import { senderAddresses } from '@/lib/mail-address-access';
 import type { MailUserSession } from '@/lib/session';
 import sanitizeHtml from 'sanitize-html';
 import { NextRequest, NextResponse } from 'next/server';
@@ -330,6 +331,7 @@ export async function PUT(req: NextRequest) {
   const { session } = auth;
   const writer = crypto.randomUUID();
   let locked = false;
+  let editedIdentity: string | undefined;
   let restoreFilters: (() => Promise<void>) | undefined;
 
   try {
@@ -387,49 +389,15 @@ export async function PUT(req: NextRequest) {
       const { email, name, htmlSignature } = body.identityOverride;
       if (typeof email === 'string' && email.trim()) {
         const normEmail = email.trim().toLowerCase();
-        const allowedIdentities = [
-          session.email,
-          ...(Array.isArray(session.aliases) ? session.aliases : []),
-        ].map((e) => e.trim().toLowerCase());
-        if (!allowedIdentities.includes(normEmail))
+        const allowedIdentities = senderAddresses(session.email, session.aliases, session.sharedMailboxes);
+        if (!allowedIdentities.has(normEmail))
           return NextResponse.json({ ok: false, error: 'Unknown sending identity.' }, { status: 403 });
         state.identityOverrides[normEmail] = {
           name: typeof name === 'string' ? name.trim() : '',
           htmlSignature: typeof htmlSignature === 'string' ? sanitizeHtml(htmlSignature, { allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img'], allowedSchemesByTag: { img: ['https'] }, allowProtocolRelative: false }) : '',
         };
 
-        try {
-          const idRes = await jmapRequest(session, [
-            ['Identity/get', { accountId: undefined }, 'i0'],
-          ]);
-          for (const [mName, payload] of idRes.methodResponses) {
-            if (mName === 'Identity/get' && Array.isArray(payload.list)) {
-              const matching = payload.list.find(
-                (i: { id: string; email?: string }) =>
-                  (i.email || '').toLowerCase() === normEmail
-              );
-              if (matching?.id) {
-                await jmapRequest(session, [
-                  [
-                    'Identity/set',
-                    {
-                      accountId: undefined,
-                      update: {
-                        [matching.id]: {
-                          name: state.identityOverrides[normEmail].name,
-                          htmlSignature: state.identityOverrides[normEmail].htmlSignature,
-                        },
-                      },
-                    },
-                    'i1',
-                  ],
-                ]);
-              }
-            }
-          }
-        } catch {
-          // Non-fatal
-        }
+        editedIdentity = normEmail;
       }
     }
 
@@ -510,7 +478,7 @@ export async function PUT(req: NextRequest) {
     }
 
     try {
-      await savePersistedUserState(session.orgId, session.email, state, writer);
+      await savePersistedUserState(session.orgId, session.email, state, writer, editedIdentity);
     } catch (error) {
       const outcome = await resolveSettingsWrite(session.orgId, session.email, writer);
       if (outcome === 'unknown') {
@@ -522,6 +490,27 @@ export async function PUT(req: NextRequest) {
     }
     locked = false;
     restoreFilters = undefined;
+    if (editedIdentity) {
+      const override = state.identityOverrides[editedIdentity];
+      try {
+        const accountId = await resolveStalwartAccountIdForSession(session);
+        const identities = await jmapRequest(session, [['Identity/get', { accountId, ids: null }, 'identity']]);
+        const result = identities.methodResponses.find(([method, , tag]) =>
+          method === 'Identity/get' && tag === 'identity')?.[1];
+        const matching = result?.accountId === accountId && Array.isArray(result.list) &&
+          result.list.find((identity: { id?: string; email?: string }) =>
+            identity?.email?.toLowerCase() === editedIdentity);
+        if (matching?.id && typeof result.state === 'string') {
+          await jmapRequest(session, [['Identity/set', {
+            accountId,
+            ifInState: result.state,
+            update: { [matching.id]: { name: override.name, htmlSignature: override.htmlSignature } },
+          }, 'identityUpdate']]);
+        }
+      } catch {
+        // Revlet's committed settings remain authoritative for webmail.
+      }
+    }
 
     return NextResponse.json({
       ok: true,

@@ -1,5 +1,7 @@
 "use client";
 
+import { snippetCacheKey } from '@/lib/mail-cache-db';
+import { sharedMailboxAddresses } from '@/lib/mail-address-access';
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
@@ -17,10 +19,13 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { offerUndoSend } from '@/lib/undo-send';
 import { useToast } from '@/hooks/use-toast';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 import {
@@ -95,6 +100,8 @@ export function FloatingComposeModal() {
     updateComposeState,
     sortedJmapIdentities,
     orgMailboxes,
+    accountDomains,
+    directoryRecipients,
     orgEmailAliases,
     orgGroupAliases,
     sharedMailboxes,
@@ -147,6 +154,18 @@ export function FloatingComposeModal() {
   const scheduledSubmissionIdRef = useRef<string | null>(null);
   const composeOpenRef = useRef(composeState.isOpen);
   composeOpenRef.current = composeState.isOpen;
+  const composeIdRef = useRef(composeState.composeId);
+  composeIdRef.current = composeState.composeId;
+  const mailboxKey = currentUser ? JSON.stringify([currentUser.orgId, currentUser.userId]) : '';
+  const accountScopeRef = useRef({ key: mailboxKey, cancelPending: new Set<() => void>() });
+  useEffect(() => {
+    const scope = { key: mailboxKey, cancelPending: new Set<() => void>() };
+    accountScopeRef.current = scope;
+    return () => {
+      scope.key = '';
+      for (const cancel of scope.cancelPending) cancel();
+    };
+  }, [mailboxKey]);
   const [showDirectorySuggestions, setShowDirectorySuggestions] = useState<'to' | 'cc' | 'bcc' | null>(null);
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(0);
   const [isSending, setIsSending] = useState(false);
@@ -181,8 +200,7 @@ export function FloatingComposeModal() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composeState.isOpen, composeState.composeId]);
 
-  const snippetAccountKey = (currentUser?.userId || currentUser?.email || '').trim().toLowerCase();
-  const snippetStorageKey = snippetAccountKey ? `revlet_user_snippets:${snippetAccountKey}` : null;
+  const snippetStorageKey = snippetCacheKey(currentUser);
 
   useEffect(() => {
     try {
@@ -209,13 +227,18 @@ export function FloatingComposeModal() {
       setUserSnippets([]);
     };
 
+    const controller = new AbortController();
     const loadSnippets = async () => {
       loadFromLocal();
       try {
-        const res = await fetch('/api/mail/settings', { cache: 'no-store' });
+        const res = await fetch('/api/mail/settings', { cache: 'no-store', signal: controller.signal });
+        if (res.status === 401 || res.status === 403) {
+          if (!controller.signal.aborted) setUserSnippets([]);
+          return;
+        }
         if (!res.ok) return;
         const data = await res.json().catch(() => null);
-        if (data?.ok && Array.isArray(data.snippets)) {
+        if (!controller.signal.aborted && data?.ok && Array.isArray(data.snippets)) {
           setUserSnippets(data.snippets);
           try {
             localStorage.setItem(snippetStorageKey, JSON.stringify(data.snippets));
@@ -226,12 +249,13 @@ export function FloatingComposeModal() {
 
     void loadSnippets();
     window.addEventListener('revlet_snippets_updated', loadFromLocal);
-    return () => window.removeEventListener('revlet_snippets_updated', loadFromLocal);
+    return () => {
+      controller.abort();
+      window.removeEventListener('revlet_snippets_updated', loadFromLocal);
+    };
   }, [snippetStorageKey]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const undoTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isSavingDraftRef = useRef(false);
   const lastSavedSigRef = useRef<string>('');
@@ -356,11 +380,15 @@ export function FloatingComposeModal() {
 
   const triggerSaveDraft = useCallback(
     async (isManual = false, closing = false): Promise<boolean | null> => {
-      if (draftSaveAbortedRef.current) return true;
+      const composeId = composeIdRef.current;
+      const scope = accountScopeRef.current;
+      const canSave = () => Boolean(scope.key) && scope === accountScopeRef.current && composeOpenRef.current &&
+        composeId === composeIdRef.current && !draftSaveAbortedRef.current;
+      if (!canSave()) return false;
       // If an autosave is already running, wait for it to finish before checking whether newer edits exist.
       if (isSavingDraftRef.current && inFlightDraftPromiseRef.current) {
         await inFlightDraftPromiseRef.current.catch(() => null);
-        if (draftSaveAbortedRef.current) return true;
+        if (!canSave()) return false;
       }
 
       const cur = latestDraftRef.current;
@@ -426,11 +454,11 @@ export function FloatingComposeModal() {
           });
 
           if (res.ok && res.draftId) {
-            lastSavedSigRef.current = currentSig;
-            latestDraftRef.current.draftId = res.draftId;
             // If the user already clicked Send while this save was in-flight,
             // don't re-populate composeState; return the new draftId so handleSend destroys it.
-            if (!draftSaveAbortedRef.current) {
+            if (canSave()) {
+              lastSavedSigRef.current = currentSig;
+              latestDraftRef.current.draftId = res.draftId;
               updateComposeState({ draftId: res.draftId });
               setDraftStatus('saved');
               setLastSavedAt(new Date());
@@ -440,7 +468,7 @@ export function FloatingComposeModal() {
             }
             return res.draftId;
           } else {
-            if (!draftSaveAbortedRef.current) {
+            if (canSave()) {
               setDraftStatus('error');
               if (isManual) {
                 toast({
@@ -529,8 +557,12 @@ export function FloatingComposeModal() {
 
     orgMailboxes.forEach((m) => pushUnique(`${m.display_name} (${m.department_group})`, m.primary_email, 'MAILBOX'));
     orgEmailAliases.forEach((a) => pushUnique(a.display_name, a.alias_email, 'ALIAS'));
-    orgGroupAliases.forEach((g) => pushUnique(`${g.name} (${g.memberCount ?? g.member_emails.length} members)`, g.group_email, 'GROUP'));
-    (sharedMailboxes || []).forEach((sm) => pushUnique(sm.displayName || sm.email, sm.email, 'MAILBOX'));
+    orgGroupAliases.forEach(group => [group.group_email, ...(group.aliases ?? [])].forEach(address => pushUnique(group.name, address, 'GROUP')));
+    directoryRecipients.forEach(entry => {
+      pushUnique(entry.name, entry.email, 'MAILBOX');
+      entry.aliases.forEach(address => pushUnique(entry.name, address, 'ALIAS'));
+    });
+    sharedMailboxes.forEach(box => sharedMailboxAddresses(box).forEach(address => pushUnique(box.displayName, address, 'MAILBOX')));
     (activeMailboxEmails || []).slice(0, 150).forEach((em) => {
       if (em.from?.email) pushUnique(em.from.name || em.from.email, em.from.email, 'CONTACT');
       (em.to || []).forEach((t) => pushUnique(t.name || t.email, t.email, 'CONTACT'));
@@ -538,7 +570,7 @@ export function FloatingComposeModal() {
     });
 
     return items;
-  }, [orgMailboxes, orgEmailAliases, orgGroupAliases, sharedMailboxes, activeMailboxEmails]);
+  }, [orgMailboxes, orgEmailAliases, orgGroupAliases, sharedMailboxes, directoryRecipients, activeMailboxEmails]);
 
   const contactLabelByEmail = useMemo(() => {
     const map = new Map<string, string>();
@@ -657,6 +689,7 @@ export function FloatingComposeModal() {
   };
 
   const handleCloseModal = async () => {
+    if (isSubmittingRef.current) return;
     if (uploadsInFlightRef.current > 0) {
       toast({ title: 'Wait for your files to finish uploading before closing.' });
       return;
@@ -703,6 +736,9 @@ export function FloatingComposeModal() {
   };
 
   const handleDiscardDraft = async () => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    draftSaveAbortedRef.current = true;
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
@@ -711,8 +747,10 @@ export function FloatingComposeModal() {
     }
     const targetDraftId = latestDraftRef.current.draftId || composeState.draftId;
     if (targetDraftId) {
-      const res = await discardDraft(targetDraftId);
+      const res = await discardDraft(targetDraftId).catch(() => null);
       if (!res?.ok) {
+        isSubmittingRef.current = false;
+        draftSaveAbortedRef.current = false;
         toast({
           title: 'Could not discard draft',
           description: 'Your message is still open.',
@@ -1057,12 +1095,22 @@ export function FloatingComposeModal() {
     return true;
   };
 
+  const senderUnavailable = Boolean(composeState.fromIdentityId && composeState.fromIdentityId !== selectedIdentity.id);
+  const ensureSenderAvailable = () => {
+    if (!senderUnavailable) return true;
+    toast({ title: 'Choose an available sender', variant: 'destructive' });
+    return false;
+  };
+
   const handleScheduleSend = async (presetLabel: string, scheduleDate: Date, confirmed = false) => {
     if (isSubmittingRef.current) return;
-    if (!ensureAttachmentsReady()) return;
+    if (!ensureSenderAvailable() || !ensureAttachmentsReady()) return;
 
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'schedule', label: presetLabel, date: scheduleDate }, confirmed)) return;
+
+    const scope = accountScopeRef.current;
+    if (!mailboxKey || scope.key !== mailboxKey) return;
 
     if (!scheduledSubmissionIdRef.current) {
       scheduledSubmissionIdRef.current = crypto.randomUUID();
@@ -1082,6 +1130,8 @@ export function FloatingComposeModal() {
         toast({ title: 'Could not save draft', variant: 'destructive' });
         return;
       }
+      if (scope.key !== mailboxKey || scope !== accountScopeRef.current) return;
+      draftSaveAbortedRef.current = true;
       const res = await fetch('/api/mail/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1113,6 +1163,7 @@ export function FloatingComposeModal() {
         }),
       });
       const data = await res.json().catch(() => ({}));
+      if (scope.key !== mailboxKey || scope !== accountScopeRef.current) return;
       if (!res.ok || !data.ok) {
         toast({
           title: 'Could not schedule send',
@@ -1146,25 +1197,29 @@ export function FloatingComposeModal() {
         variant: 'destructive',
       });
     } finally {
+      if (composeOpenRef.current) draftSaveAbortedRef.current = false;
       isSubmittingRef.current = false;
       setIsSending(false);
     }
   };
 
   const handleSend = async (confirmed = false) => {
+    if (!navigator.onLine) {
+      toast({ title: 'You’re offline', description: 'Reconnect to send your message.', variant: 'destructive' });
+      return;
+    }
     if (isSubmittingRef.current) return;
-    if (!ensureAttachmentsReady()) return;
+    if (!ensureSenderAvailable() || !ensureAttachmentsReady()) return;
 
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'send' }, confirmed)) return;
 
+    const scope = accountScopeRef.current;
+    if (!mailboxKey || scope.key !== mailboxKey) return;
+    const isCurrentAccount = () => scope === accountScopeRef.current && scope.key === mailboxKey;
     const stableSubmissionId = composeState.retrySubmissionId || crypto.randomUUID();
 
     isSubmittingRef.current = true;
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
 
     // Immediately cancel any pending auto-save debounce and suppress new draft saves
     draftSaveAbortedRef.current = true;
@@ -1193,7 +1248,7 @@ export function FloatingComposeModal() {
     const stashedAutoMatchedAlias = composeState.autoMatchedAlias || null;
 
     const restoreStashedCompose = (retrySubmissionId?: string) => {
-      if (composeOpenRef.current) return false;
+      if (!isCurrentAccount() || composeOpenRef.current) return false;
       composeOpenRef.current = true;
       draftSaveAbortedRef.current = false;
       updateComposeState({
@@ -1229,8 +1284,9 @@ export function FloatingComposeModal() {
     isSubmittingRef.current = false;
 
     let dispatchInProgress = false;
+    const undoSeconds = userSettings?.undoSendSeconds ?? 5;
     const dispatchMessage = async () => {
-      if (dispatchInProgress) return;
+      if (dispatchInProgress || !isCurrentAccount()) return;
       dispatchInProgress = true;
       setIsSending(true);
       try {
@@ -1243,6 +1299,7 @@ export function FloatingComposeModal() {
             // Non-blocking
           }
         }
+        if (!isCurrentAccount()) return;
         const finalDraftId = resolvedInFlightDraftId || stashedDraftId || undefined;
 
         const result = await sendOutboundEmail({
@@ -1258,19 +1315,20 @@ export function FloatingComposeModal() {
           references: stashedReferences,
           threadId: stashedThreadId,
           attachments: stashedAttachments,
-          draftId: finalDraftId,
+          draftId: finalDraftId ?? null,
           submissionId: stableSubmissionId,
         });
 
+        if (!isCurrentAccount()) return;
         if (!result.ok) {
           stashedDraftId = finalDraftId ?? null;
-          const restored = restoreStashedCompose(stableSubmissionId);
+          const restored = restoreStashedCompose(result.submissionUnconfirmed ? stableSubmissionId : undefined);
           toast({
             title: 'Message could not be sent',
             description: result.smtpMessage
               ? `${result.smtpMessage}${restored ? ' Your message is open to edit or retry.' : ''}`
               : restored
-              ? 'Your message is open. Send again to check or retry delivery.'
+              ? 'Your message is open. Review the error before trying again.'
               : 'Your current draft is still open.',
             action: restored ? undefined : <Button onClick={() => void dispatchMessage()}>Retry earlier send</Button>,
             variant: 'destructive',
@@ -1287,19 +1345,12 @@ export function FloatingComposeModal() {
               description: failedList || 'See Sent for details.',
               variant: 'destructive',
             });
-          } else if (result.deliveryState === 'queued') {
-            toast({
-              title: 'Sent for delivery',
-              mailMotion: 'send',
-            });
-          } else {
-            toast({
-              title: 'Message sent',
-              mailMotion: 'send',
-            });
+          } else if (!undoSeconds) {
+            toast({ title: 'Message Sent', mailMotion: 'send' });
           }
         }
       } catch {
+        if (!isCurrentAccount()) return;
         const restored = restoreStashedCompose(stableSubmissionId);
         toast({ title: 'Could not confirm send', description: 'Check Sent before trying again.', variant: 'destructive',
           action: restored ? undefined : <Button onClick={() => void dispatchMessage()}>Retry earlier send</Button> });
@@ -1309,61 +1360,27 @@ export function FloatingComposeModal() {
       }
     };
 
-    // User-configured cancellable Undo Send queue window (default 5s)
-    const undoSeconds = userSettings?.undoSendSeconds ?? 5;
-    const undoDelayMs = undoSeconds * 1000;
-
-    if (undoDelayMs === 0) {
-      void dispatchMessage();
-      return;
-    }
-
-    let undoAvailable = true;
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!undoAvailable) return;
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('beforeunload', handleBeforeUnload);
-    }
-    const timer = setTimeout(() => {
-      if (!undoAvailable) return;
-      undoAvailable = false;
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('beforeunload', handleBeforeUnload);
+    const offerCancelledMessage = async () => {
+      if (!isCurrentAccount()) return;
+      stashedDraftId = await pendingDraftSave?.catch(() => null) || stashedDraftId;
+      if (!isCurrentAccount()) return;
+      if (restoreStashedCompose()) {
+        toast({ title: 'Send cancelled' });
+        return;
       }
-      undoTimeoutRef.current = null;
-      pendingSend.dismiss();
-      void dispatchMessage();
-    }, undoDelayMs);
+      toast({
+        title: 'Send cancelled',
+        description: 'Save or close the current message before reopening the cancelled message.',
+        action: <Button onClick={() => void offerCancelledMessage()}>Reopen message</Button>,
+        duration: 60_000,
+      });
+    };
 
-    undoTimeoutRef.current = timer;
-
-    const pendingSend = toast({
-      title: 'Send pending',
-      description: `Sending in ${undoSeconds} s`,
-      duration: undoDelayMs + 1000,
-      action: (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-control px-2 text-xs text-primary-foreground/80 font-semibold hover:bg-primary/90 hover:text-primary-foreground"
-          onClick={() => {
-            if (!undoAvailable) return;
-            undoAvailable = false;
-            if (typeof window !== 'undefined') {
-              window.removeEventListener('beforeunload', handleBeforeUnload);
-            }
-            clearTimeout(timer);
-            undoTimeoutRef.current = null;
-            restoreStashedCompose();
-            toast({ title: 'Send cancelled' });
-          }}
-        >
-          Undo
-        </Button>
-      ),
+    offerUndoSend({
+      seconds: undoSeconds,
+      pending: scope.cancelPending,
+      send: () => void dispatchMessage(),
+      undo: () => void offerCancelledMessage(),
     });
   };
 
@@ -2340,7 +2357,7 @@ export function FloatingComposeModal() {
             <div className="flex flex-1 min-w-0 items-center gap-2 sm:gap-2 overflow-hidden">
               <span className="hidden sm:inline text-xs font-medium text-muted-foreground shrink-0">From:</span>
               <Select
-                value={selectedIdentity.id}
+                value={senderUnavailable ? '' : selectedIdentity.id}
                 onValueChange={(val) =>
                   updateComposeState({ fromIdentityId: val, autoMatchedAlias: null })
                 }
@@ -2353,30 +2370,24 @@ export function FloatingComposeModal() {
                     <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold uppercase text-primary-foreground">
                       {(selectedIdentity.name || selectedIdentity.email || 'U').charAt(0)}
                     </span>
-                    <span className="truncate">{selectedIdentity.email}</span>
+                    <span className="truncate">{senderUnavailable ? 'Choose sender' : selectedIdentity.email}</span>
                   </div>
                 </SelectTrigger>
                 <SelectContent>
-                  {sortedJmapIdentities.map((idItem) => (
-                    <SelectItem
-                      key={idItem.id}
-                      value={idItem.id}
-                      className="text-xs group cursor-pointer focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
-                    >
-                      <div className="flex items-center gap-2 sm:gap-2 min-w-0 max-w-full">
-                        <span className="min-w-0 truncate font-medium text-foreground group-data-[highlighted]:!text-primary-foreground group-focus:!text-primary-foreground">
-                          {idItem.name}
-                        </span>
-                        <span className="min-w-0 truncate text-muted-foreground group-data-[highlighted]:!text-white/80 group-focus:!text-white/80">
-                          &lt;{idItem.email}&gt;
-                        </span>
-                        {idItem.isPrimary && (
-                          <span className="hidden sm:inline-flex shrink-0 text-xs font-medium px-1.5 py-0.5 rounded bg-primary text-primary-foreground group-data-[highlighted]:!bg-white/20 group-data-[highlighted]:!text-primary-foreground group-focus:!bg-white/20 group-focus:!text-primary-foreground">
-                            Primary
-                          </span>
-                        )}
-                      </div>
-                    </SelectItem>
+                  {[
+                    { label: 'Primary', identities: sortedJmapIdentities.filter(identity => identity.isPrimary) },
+                    { label: 'Aliases', identities: sortedJmapIdentities.filter(identity => !identity.isPrimary && !identity.id.startsWith('shared-')) },
+                    { label: 'Shared Inboxes', identities: sortedJmapIdentities.filter(identity => identity.id.startsWith('shared-')) },
+                  ].filter(group => group.identities.length).map(group => (
+                    <SelectGroup key={group.label}>
+                      <SelectLabel>{group.label}</SelectLabel>
+                      {group.identities.map(identity => (
+                        <SelectItem key={identity.id} value={identity.id}>
+                          <span className="font-medium">{identity.name}</span>
+                          <span className={cn('ml-2', accountDomains.length > 1 && 'font-mono')}>{identity.email}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
                   ))}
                 </SelectContent>
               </Select>

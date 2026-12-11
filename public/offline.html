@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'" />
   <meta name="theme-color" content="#09090b" />
   <title>No network connection — RevletMail</title>
   <style>
@@ -123,10 +124,6 @@
       <a href="" class="btn">Try again</a>
     </section>
   </main>
-  <script>
-    window.addEventListener('online', function () {
-      window.location.reload();
-    });
-  </script>
+  <script src="/offline-reconnect.js" defer></script>
 </body>
 </html>

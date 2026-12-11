@@ -1,3 +1,4 @@
+import { normalizeAddresses } from '@/lib/mail-address-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireLiveMailSession } from '@/lib/live-mail-session';
 
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const dirRes = await fetch(
-      `${controlPlaneUrl}/api/mail/v1/directory?${new URLSearchParams({ domain: orgDomain, orgId: session.orgId, viewerId: session.userId })}`,
+      `${controlPlaneUrl}/api/mail/v1/directory?${new URLSearchParams({ orgId: session.orgId, viewerId: session.userId })}`,
       {
         headers: { Authorization: `Bearer ${internalSecret}` },
         cache: 'no-store',
@@ -40,10 +41,15 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json({
       ok: true,
+      accountDomains: normalizeAddresses(dirData.organization?.accountDomains ?? session.accountDomains ?? [orgDomain]),
+      sharedMailboxes: Array.isArray(dirData.sharedMailboxes) ? dirData.sharedMailboxes.map((box: any) => ({
+        id: box.id, displayName: box.displayName, email: box.email, aliases: normalizeAddresses(box.aliases),
+      })) : [],
       groups: Array.isArray(dirData.groups) ? dirData.groups.map((group: any) => ({
         id: group.id,
         name: group.name,
         groupEmail: group.groupEmail,
+        aliases: normalizeAddresses(group.aliases),
         memberCount: Number.isSafeInteger(group.memberCount) && group.memberCount >= 0 ? group.memberCount : 0,
         isMember: group.isMember === true,
       })) : [],
@@ -52,10 +58,11 @@ export async function GET(req: NextRequest) {
             id: m.id,
             displayName: m.displayName,
             primaryEmail: m.primaryEmail,
+            aliases: normalizeAddresses(m.aliases),
             orgUnitPath: m.orgUnitPath,
           }))
         : [],
-    });
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch {
     return NextResponse.json({ ok: false, error: 'Directory lookup failed.' }, { status: 503 });
   }

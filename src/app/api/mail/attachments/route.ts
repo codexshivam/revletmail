@@ -115,9 +115,18 @@ async function readStreamPrefix(body: ReadableStream<Uint8Array>, length: number
   const chunks: Uint8Array[] = [];
   const prefix = new Uint8Array(length);
   let written = 0;
+  let sourceDone = false;
   while (written < length) {
-    const next = await reader.read();
-    if (next.done) break;
+    const next = await reader.read().catch(error => {
+      sourceDone = true;
+      reader.releaseLock();
+      throw error;
+    });
+    if (next.done) {
+      sourceDone = true;
+      reader.releaseLock();
+      break;
+    }
     chunks.push(next.value);
     const head = next.value.subarray(0, length - written);
     prefix.set(head, written);
@@ -129,11 +138,22 @@ async function readStreamPrefix(body: ReadableStream<Uint8Array>, length: number
         controller.enqueue(chunks.shift()!);
         return;
       }
-      const next = await reader.read();
-      if (next.done) controller.close();
-      else controller.enqueue(next.value);
+      if (!sourceDone) {
+        const next = await reader.read();
+        if (!next.done) {
+          controller.enqueue(next.value);
+          return;
+        }
+        sourceDone = true;
+        reader.releaseLock();
+      }
+      controller.close();
     },
-    cancel(reason) { return reader.cancel(reason); },
+    async cancel(reason) {
+      if (sourceDone) return;
+      sourceDone = true;
+      try { await reader.cancel(reason); } finally { reader.releaseLock(); }
+    },
   });
   return { prefix: prefix.subarray(0, written), body: stream };
 }
@@ -189,9 +209,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Dangerous file type detected. Upload rejected.' }, { status: 415 });
     }
 
+    const accountId = await resolveStalwartAccountIdForSession(session);
+    const { authHeader } = getStalwartConfig();
+    const jmap = await getJmapSessionMetadata().catch(() => null);
+    const uploadUrl = buildJmapBlobUrl(jmap?.uploadUrl, `/jmap/upload/${encodeURIComponent(accountId)}/`, { accountId });
+
     // Server-side magic-byte validation: inspect leading bytes of the upload stream.
     const { prefix, body: prefixedBody } = await readStreamPrefix(fileBody!, 512);
     if (isDangerousFileType(prefix)) {
+      await prefixedBody.cancel().catch(() => {});
       return NextResponse.json({ ok: false, error: 'Dangerous file type detected. Upload rejected.' }, { status: 415 });
     }
     const detectedMime = detectMimeFromMagicBytes(prefix);
@@ -201,6 +227,7 @@ export async function POST(req: NextRequest) {
       detectedMime === type ||
       (detectedMime === 'application/zip' && isZipContainerCompatible(type));
     if (!mimeMatches) {
+      await prefixedBody.cancel().catch(() => {});
       return NextResponse.json(
         { ok: false, error: `File content (${detectedMime}) does not match declared type (${type}).` },
         { status: 400 },
@@ -209,10 +236,6 @@ export async function POST(req: NextRequest) {
     // Use detected MIME when client did not declare a specific type.
     if (type === 'application/octet-stream' && detectedMime) type = detectedMime;
 
-    const accountId = await resolveStalwartAccountIdForSession(session);
-    const { authHeader } = getStalwartConfig();
-    const jmap = await getJmapSessionMetadata().catch(() => null);
-    const uploadUrl = buildJmapBlobUrl(jmap?.uploadUrl, `/jmap/upload/${encodeURIComponent(accountId)}/`, { accountId });
     let bytes = 0;
     const boundedBody = prefixedBody.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
@@ -233,7 +256,8 @@ export async function POST(req: NextRequest) {
     }
 
     const data = await res.json();
-    if (typeof data?.blobId !== 'string' || typeof data?.size !== 'number' ||
+    if (data?.accountId !== accountId || typeof data.blobId !== 'string' ||
+        !/^[a-zA-Z0-9._:-]{1,256}$/.test(data.blobId) || data.blobId === '.' || data.blobId === '..' ||
         data.size !== declaredBytes || bytes !== declaredBytes) {
       return NextResponse.json({ ok: false, error: 'The mail server did not confirm the attachment size.' }, { status: 502 });
     }
@@ -314,7 +338,7 @@ export async function GET(req: NextRequest) {
         'Content-Security-Policy': allowInline && preview.type === 'application/pdf'
           ? "default-src 'none'; frame-ancestors 'self'"
           : "default-src 'none'; sandbox",
-        'Cache-Control': blobId ? 'private, max-age=86400, immutable' : 'private, no-store',
+        'Cache-Control': 'private, no-store',
       },
     });
   } catch (err: any) {

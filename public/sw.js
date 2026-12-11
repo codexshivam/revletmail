@@ -1,7 +1,8 @@
 // RevletMail PWA Service Worker
-const CACHE_NAME = 'revletmail-static-v5';
+const CACHE_NAME = 'revletmail-static-v6';
 const STATIC_ASSETS = [
   '/offline.html',
+  '/offline-reconnect.js',
   '/brand/revletmail-mark.svg',
   '/favicon.ico',
   '/favicon.svg',
@@ -54,7 +55,7 @@ self.addEventListener('fetch', (event) => {
     }
     event.respondWith(
       fetch(event.request).catch(async () => {
-        const cached = await caches.match('/offline.html');
+        const cached = await caches.match('/offline.html', { cacheName: CACHE_NAME });
         return cached || Response.error();
       })
     );
@@ -71,7 +72,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    caches.match(event.request, { cacheName: CACHE_NAME }).then((cached) => cached || fetch(event.request))
   );
 });
 

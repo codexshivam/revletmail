@@ -18,10 +18,17 @@ export function Toaster() {
 
   return (
     <ToastProvider duration={5000}>
-      {toasts.map(function ({ id, title, description, action, mailMotion, ...props }) {
+      {toasts.map(function ({ id, title, description, action, mailMotion, undoWindow, ...props }) {
         const Icon = mailMotion ? mailIcons[mailMotion] : null
         return (
-          <Toast key={id} {...props}>
+          <Toast
+            key={id}
+            {...props}
+            onOpenChange={undoWindow ? undefined : props.onOpenChange}
+            onSwipeStart={undoWindow ? event => event.preventDefault() : props.onSwipeStart}
+            onSwipeMove={undoWindow ? event => event.preventDefault() : props.onSwipeMove}
+            onSwipeEnd={undoWindow ? event => event.preventDefault() : props.onSwipeEnd}
+          >
             {Icon && (
               <span aria-hidden="true" data-mail-motion={mailMotion}
                 className="mail-action-feedback grid size-8 shrink-0 place-items-center rounded-md bg-primary-foreground/10 text-primary-foreground">
@@ -35,7 +42,7 @@ export function Toaster() {
               )}
             </div>
             {action && <div className="shrink-0">{action}</div>}
-            <ToastClose />
+            {!undoWindow && <ToastClose />}
           </Toast>
         )
       })}

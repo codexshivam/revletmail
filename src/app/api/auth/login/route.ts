@@ -158,18 +158,18 @@ export async function POST(req: NextRequest) {
     const enrolledMethods: string[] = Array.isArray(data.mfa?.methods) ? data.mfa.methods : [];
     const enforceMfa = Boolean(data.organization?.enforceMfa);
     const trustedCookie = req.cookies.get('revletmail_mfa_trusted')?.value;
-    const trustedSession = trustedCookie ? verifySessionToken(trustedCookie, 'trusted-device') : null;
+    const trustedSession = trustedCookie ? verifySessionToken(trustedCookie, 'trusted-device', computeUaHash(req.headers.get('user-agent'))) : null;
     // Bind remembered-device trust strictly to the immutable mailbox userId (never email alone)
     const validDevice = Boolean(
       trustedSession &&
         trustedSession.mfaVerified &&
-        (trustedSession.iat ?? 0) > data.mailbox.sessionsRevokedAt &&
+        (trustedSession.iat ?? 0) > (data.mailbox.sessionsRevokedAt ?? 0) &&
         trustedSession.userId === data.mailbox.id &&
         trustedSession.orgId === data.organization.id
     );
     const isTrustedDevice = validDevice && trustedSession && (await mailSecurityState({
       action: 'check', orgId: trustedSession.orgId, userId: trustedSession.userId, jti: trustedSession.jti, iat: trustedSession.iat,
-    })).active === true;
+    }).catch(() => null))?.active === true;
     const mfaSetupRequired = enforceMfa && !mfaEnabled;
     const mfaPending = mfaSetupRequired || (mfaEnabled && !isTrustedDevice);
     const authState = mfaSetupRequired
@@ -186,6 +186,7 @@ export async function POST(req: NextRequest) {
       stalwartAccountId: typeof data.mailbox.stalwartAccountId === 'string' ? data.mailbox.stalwartAccountId : undefined,
       mfaPending,
       mfaVerified: !mfaPending,
+      factorVerified: Boolean(isTrustedDevice && mfaEnabled),
       uaHash: computeUaHash(req.headers.get('user-agent')),
     };
 

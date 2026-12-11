@@ -57,23 +57,24 @@ async function runDispatch(req: NextRequest) {
       cache: 'no-store',
     });
     const dueData = await dueRes.json().catch(() => ({}));
-    if (!dueRes.ok || !dueData.ok) {
+    if (!dueRes.ok || dueData.ok !== true || !Array.isArray(dueData.jobs)) {
       await snoozeRun;
       return NextResponse.json(
-        { ok: false, error: dueData.error || 'Could not claim due scheduled jobs.' },
+        { ok: false, error: 'Could not claim due scheduled jobs.' },
         { status: 502 }
       );
     }
 
-    const jobs: any[] = Array.isArray(dueData.jobs) ? dueData.jobs : [];
+    const jobs: any[] = dueData.jobs;
     let sentCount = 0;
     let failedCount = 0;
     let retriedCount = 0;
 
     const outcomes = await Promise.allSettled(jobs.map(async (job) => {
+      if (!job?.id || !job.orgId || !job.actorUid || !job.claimId) throw new Error('Invalid scheduled job claim.');
       const result = await submitOutboundMail({
         orgId: String(job.orgId || ''),
-        actorUid: String(job.actorUid || job.ownerEmail || ''),
+        actorUid: String(job.actorUid || ''),
         ownerEmail: String(job.ownerEmail || ''),
         fromEmail: String(job.fromEmail || job.ownerEmail || ''),
         fromName: String(job.fromName || ''),
@@ -93,7 +94,8 @@ async function runDispatch(req: NextRequest) {
         return null;
       });
 
-      const uncertain = !result || (result.status === 409 && result.retryable);
+      const uncertain = !result || (result.status === 409 && result.retryable) ||
+        (job.deliveryState === 'unknown' && !result.ok && result.deliveryState !== 'failed');
       const nextStatus = result?.ok ? 'sent'
         : (uncertain || result?.retryable) && Number(job.attempts || 1) < 5 ? 'scheduled'
         : 'failed';
@@ -111,11 +113,13 @@ async function runDispatch(req: NextRequest) {
           claimId: job.claimId,
           status: nextStatus,
           error: result?.error,
-          deliveryState: uncertain ? 'unknown' : result?.deliveryState,
+          deliveryState: uncertain ? 'unknown'
+            : result?.deliveryState ?? (nextStatus === 'failed' ? 'not_submitted' : undefined),
         }),
         signal: AbortSignal.timeout(5000),
       });
-      if (!saved.ok) throw new Error('Could not record the scheduled send outcome.');
+      const receipt = await saved.json().catch(() => null);
+      if (!saved.ok || receipt?.ok !== true) throw new Error('Could not record the scheduled send outcome.');
 
       if (nextStatus === 'sent') sentCount++;
       else if (nextStatus === 'scheduled') retriedCount++;
@@ -132,10 +136,11 @@ async function runDispatch(req: NextRequest) {
       failedCount,
       retriedCount,
     }, { status: snoozesChecked && transitionFailures === 0 ? 200 : 502 });
-  } catch (err: any) {
+  } catch (error) {
+    console.error('[scheduled dispatch]', error);
     await snoozeRun;
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Scheduled dispatch failed.' },
+      { ok: false, error: 'Scheduled dispatch failed.' },
       { status: 500 }
     );
   }

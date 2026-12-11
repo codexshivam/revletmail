@@ -1,3 +1,5 @@
+import { clearSessionCookies } from '@/lib/session-cookies';
+import { mailSessionEndReason, normalizeAddresses } from '@/lib/mail-address-access';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   verifySessionToken,
@@ -5,7 +7,6 @@ import {
   computeUaHash,
   getSessionCookieValue,
   SESSION_COOKIE_NAME,
-  LEGACY_SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
 import { enforceRateLimit, hashKey, isUpstashConfigured } from '@/lib/cache/upstash';
@@ -20,9 +21,12 @@ import { checkRateLimit } from '@/lib/rate-limit';
 export async function GET(req: NextRequest) {
   const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
   const ipHash = hashKey(clientIp);
-  const ipLimit = isUpstashConfigured
-    ? await enforceRateLimit({ key: `auth:me:ip:${ipHash}`, limit: 60, windowSec: 60, bucket: 'auth' })
-    : await checkRateLimit(`auth:me:ip:${ipHash}`, 60, 60_000);
+  const ipLimit = await (isUpstashConfigured
+    ? enforceRateLimit({ key: `auth:me:ip:${ipHash}`, limit: 60, windowSec: 60, bucket: 'auth' })
+    : checkRateLimit(`auth:me:ip:${ipHash}`, 60, 60_000)).catch(() => null);
+  if (!ipLimit) {
+    return NextResponse.json({ ok: false, user: null, error: 'Session verification unavailable.' }, { status: 503 });
+  }
   if (!ipLimit.allowed) {
     return NextResponse.json(
       { ok: false, user: null, error: 'Too many session checks.' },
@@ -35,11 +39,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, user: null }, { status: 401 });
   }
 
-  const session = verifySessionToken(token);
+  const session = verifySessionToken(token, 'session', computeUaHash(req.headers.get('user-agent')));
   if (!session) {
     const res = NextResponse.json({ ok: false, user: null }, { status: 401 });
-    res.cookies.delete(SESSION_COOKIE_NAME);
-    res.cookies.delete(LEGACY_SESSION_COOKIE_NAME);
+    clearSessionCookies(res);
     return res;
   }
 
@@ -58,12 +61,13 @@ export async function GET(req: NextRequest) {
   ).replace(/\/$/, '');
   const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
 
-  if (!internalSecret || !session.orgId || !session.userId) return NextResponse.json({ ok: false, user: null }, { status: 503 });
+  if (!internalSecret || !session.orgId || !session.userId || !session.jti) return NextResponse.json({ ok: false, user: null }, { status: 503 });
   let verifyData: any;
   if (internalSecret && session.orgId && (session.userId || session.email)) {
     try {
       const qs = new URLSearchParams({
         orgId: session.orgId,
+        jti: session.jti,
         ...(session.userId ? { userId: session.userId } : {}),
         ...(session.email ? { email: session.email.toLowerCase() } : {}),
       });
@@ -77,11 +81,12 @@ export async function GET(req: NextRequest) {
       );
 
       if (verifyRes.status === 403 || verifyRes.status === 404) {
+        const rejection = await verifyRes.json().catch(() => null);
         const revokedRes = NextResponse.json(
-          { ok: false, user: null, error: 'Mailbox is no longer active.' },
+          { ok: false, user: null, reason: mailSessionEndReason(rejection?.status), error: 'Mailbox is no longer active.' },
           { status: 401 }
         );
-        revokedRes.cookies.delete(SESSION_COOKIE_NAME);
+        clearSessionCookies(revokedRes);
         return revokedRes;
       }
 
@@ -95,31 +100,37 @@ export async function GET(req: NextRequest) {
       verifyData = await verifyRes.json();
       const liveMb = verifyData?.mailbox;
       const liveOrg = verifyData?.organization;
-      if (!verifyData?.ok || !verifyData?.active || !liveMb) {
+      if (verifyData?.active === false) {
         const revokedRes = NextResponse.json(
-          { ok: false, user: null, error: 'Mailbox is no longer active.' },
+          { ok: false, user: null, reason: mailSessionEndReason(verifyData.status), error: 'Mailbox is no longer active.' },
           { status: 401 }
         );
-        revokedRes.cookies.delete(SESSION_COOKIE_NAME);
+        clearSessionCookies(revokedRes);
         return revokedRes;
+      }
+
+      if (verifyData?.ok !== true || verifyData.active !== true || liveOrg?.id !== session.orgId ||
+          liveMb?.id !== session.userId || typeof liveMb.primaryEmail !== 'string' || !liveMb.primaryEmail ||
+          typeof liveMb.role !== 'string') {
+        return NextResponse.json({ ok: false, user: null, error: 'Session verification unavailable.' }, { status: 503 });
       }
 
       // Check control-plane session revocation timestamp
       if (
         typeof liveMb.sessionsRevokedAt === 'number' &&
-        typeof session.iat === 'number' &&
-        session.iat <= liveMb.sessionsRevokedAt
+        liveMb.sessionsRevokedAt > 0 &&
+        (typeof session.iat !== 'number' || session.iat <= liveMb.sessionsRevokedAt)
       ) {
         const revokedRes = NextResponse.json(
-          { ok: false, user: null, error: 'Session has been revoked.' },
+          { ok: false, user: null, reason: 'revoked', error: 'Session has been revoked.' },
           { status: 401 }
         );
-        revokedRes.cookies.delete(SESSION_COOKIE_NAME);
+        clearSessionCookies(revokedRes);
         return revokedRes;
       }
 
       // Check org-enforced MFA
-      if (liveOrg?.enforceMfa && !session.mfaVerified) {
+      if (liveOrg?.enforceMfa && !session.factorVerified) {
         return NextResponse.json(
           { ok: false, user: null, mfaPending: true, error: 'MFA verification required.' },
           { status: 403 }
@@ -161,6 +172,7 @@ export async function GET(req: NextRequest) {
     firstName: verifyData?.mailbox?.firstName || '',
     lastName: verifyData?.mailbox?.lastName || '',
     orgDomain: verifyData?.organization?.domain || '',
+    accountDomains: normalizeAddresses(verifyData?.organization?.accountDomains ?? [verifyData?.organization?.domain]),
     orgName: verifyData?.organization?.name || '',
     aliases: Array.isArray(verifyData?.mailbox?.aliases) ? verifyData.mailbox.aliases : [],
     sharedMailboxes: Array.isArray(verifyData?.mailbox?.sharedMailboxes) ? verifyData.mailbox.sharedMailboxes : [],
@@ -175,7 +187,13 @@ export async function GET(req: NextRequest) {
   const res = NextResponse.json({
     ok: true,
     user: fullUser,
-  });
+    organization: {
+      id: updatedSession.orgId,
+      name: fullUser.orgName,
+      domain: fullUser.orgDomain,
+      accountDomains: fullUser.accountDomains,
+    },
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 
   if (tokenNeedsRefresh) {
     updatedSession.uaHash = computeUaHash(req.headers.get('user-agent'));

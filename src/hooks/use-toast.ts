@@ -16,6 +16,7 @@ type ToasterToast = ToastProps & {
   title?: React.ReactNode
   description?: React.ReactNode
   action?: ToastActionElement
+  undoWindow?: boolean
   mailMotion?: "archive" | "trash" | "send" | "schedule" | "star"
 }
 
@@ -80,7 +81,10 @@ export const reducer = (state: State, action: Action): State => {
     case "ADD_TOAST":
       return {
         ...state,
-        toasts: [action.toast, ...state.toasts].slice(0, TOAST_LIMIT),
+        toasts: [
+          ...[action.toast, ...state.toasts].filter(item => item.undoWindow && item.open),
+          ...[action.toast, ...state.toasts].filter(item => !item.undoWindow).slice(0, TOAST_LIMIT),
+        ],
       }
 
     case "UPDATE_TOAST":

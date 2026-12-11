@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeAddresses, sharedMailboxAddresses, sharedMailboxGrantIndex } from '@/lib/mail-address-access';
 import { useMailDensity } from '@/hooks/use-mail-density';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { extractSearchHighlightTerms, stripQuotes, tokenizeSearchQuery } from '@/lib/mail-search-parser';
@@ -11,7 +12,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { Pagination } from '@/components/ui/pagination';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useSecurityRequest } from './use-security-request';
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
@@ -36,6 +37,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
+import { offerUndoSend } from '@/lib/undo-send';
 import { useToast } from '@/hooks/use-toast';
 import { localMailDay } from '@/lib/mail-day';
 import {
@@ -156,15 +158,12 @@ export function JmapWebmailClient({
     currentUser,
     logout,
     activeOrg,
-    orgDomains,
     activeMailbox,
     activeMailboxAliases,
     activeMailboxGroups,
     sharedMailboxes,
     sortedJmapIdentities,
     activeMailboxEmails,
-    isUnifiedInbox,
-    setIsUnifiedInbox,
     batchSnoozeEmails,
     unsnoozeEmails,
     toggleEmailStar,
@@ -254,7 +253,12 @@ export function JmapWebmailClient({
     canRetry: boolean;
     hasDraft: boolean;
   }
-  const [scheduledItems, setScheduledItems] = useState<ScheduledMailItem[]>([]);
+  const scheduledAccountKey = currentUser ? JSON.stringify([currentUser.orgId, currentUser.userId, currentUser.email]) : '';
+  const [scheduledResult, setScheduledResult] = useState<{ key: string; items: ScheduledMailItem[] }>();
+  const [scheduledLoadFailure, setScheduledLoadFailure] = useState('');
+  const scheduledItems = scheduledResult?.key === scheduledAccountKey ? scheduledResult.items : [];
+  const scheduledLoadFailed = scheduledLoadFailure !== '' && scheduledLoadFailure === scheduledAccountKey;
+  const scheduledLoadSequence = useRef(0);
   const [selectedScheduledId, setSelectedScheduledId] = useState<string | null>(null);
   const [scheduledDialog, setScheduledDialog] = useState<{ item: ScheduledMailItem; mode: 'time' | 'cancel' } | null>(null);
   const [scheduledTimeInput, setScheduledTimeInput] = useState('');
@@ -263,21 +267,25 @@ export function JmapWebmailClient({
 
   const loadScheduledItems = useCallback(async (signal?: AbortSignal) => {
     if (!currentUser || currentUser.mfaPending) return;
+    const request = ++scheduledLoadSequence.current;
+    const timeout = AbortSignal.timeout(10_000);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
-      const res = await fetch('/api/mail/scheduled', { cache: 'no-store', signal });
+      const res = await fetch('/api/mail/scheduled', { cache: 'no-store', signal: requestSignal });
       const data = await res.json();
-      if (res.ok && data?.ok && Array.isArray(data.scheduled)) {
-        setScheduledItems(data.scheduled);
-      }
+      if (!res.ok || data?.ok !== true || !Array.isArray(data.scheduled)) throw new Error('Schedule unavailable');
+      if (request !== scheduledLoadSequence.current || signal?.aborted) return;
+      setScheduledResult({ key: scheduledAccountKey, items: data.scheduled });
+      setScheduledLoadFailure('');
     } catch {
-      // Non-fatal
+      if (request === scheduledLoadSequence.current && !signal?.aborted) setScheduledLoadFailure(scheduledAccountKey);
     }
-  }, [currentUser]);
+  }, [currentUser, scheduledAccountKey]);
 
   const hasScheduledItems = scheduledItems.length > 0;
   useEffect(() => {
     if (!currentUser || currentUser.mfaPending) {
-      setScheduledItems([]);
+      setScheduledResult(undefined);
       return;
     }
     const controller = new AbortController();
@@ -295,11 +303,13 @@ export function JmapWebmailClient({
     const onScheduledChanged = () => sync(true);
     const onVisibility = () => sync(false);
     window.addEventListener('revlet-scheduled-changed', onScheduledChanged);
+    window.addEventListener('online', onScheduledChanged);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       controller.abort();
       if (timer) window.clearInterval(timer);
       window.removeEventListener('revlet-scheduled-changed', onScheduledChanged);
+      window.removeEventListener('online', onScheduledChanged);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [currentUser, loadScheduledItems, activeFolder, hasScheduledItems]);
@@ -311,17 +321,17 @@ export function JmapWebmailClient({
   }, [activeFolder]);
 
   useEffect(() => {
-    const reconnect = () => void refreshMailbox();
+    const reconnect = () => void refreshMailbox().catch(() => {});
     window.addEventListener('online', reconnect);
     return () => window.removeEventListener('online', reconnect);
   }, [refreshMailbox]);
 
   const searchTerm = searchQuery.trim();
-  const sharedAddress = sharedMailboxes.find(mailbox => mailbox.accessLevel !== 'SEND_AS' &&
-    mailbox.email.toLowerCase() === selectedAliasFilter?.toLowerCase())?.email.toLowerCase();
+  const selectedGrant = selectedAliasFilter ? sharedMailboxGrantIndex(sharedMailboxes).get(selectedAliasFilter.toLowerCase()) : undefined;
+  const sharedAddress = selectedGrant?.accessLevel !== 'SEND_AS' ? selectedGrant?.email.toLowerCase() : undefined;
   const deliveryAddress = !sharedAddress && selectedAliasFilter && (
     activeMailboxAliases.some(alias => alias.alias_email.toLowerCase() === selectedAliasFilter.toLowerCase()) ||
-    activeMailboxGroups.some(group => group.group_email.toLowerCase() === selectedAliasFilter.toLowerCase())
+    activeMailboxGroups.some(group => normalizeAddresses([group.group_email, ...(group.aliases ?? [])]).includes(selectedAliasFilter.toLowerCase()))
   ) ? selectedAliasFilter.toLowerCase() : undefined;
   const viewedAddress = sharedAddress || deliveryAddress;
   const searchKey = viewedAddress ? JSON.stringify([viewedAddress, searchTerm]) : searchTerm;
@@ -499,6 +509,16 @@ export function JmapWebmailClient({
 
   // Quick reply & thread expansion state (drafts scoped by thread key)
   const [quickReplyDrafts, setQuickReplyDrafts] = useState<Record<string, string>>({});
+  const quickSendScope = useRef({ pending: new Set<() => void>(), active: true });
+  useEffect(() => {
+    const scope = { pending: new Set<() => void>(), active: true };
+    quickSendScope.current = scope;
+    setIsSendingQuickReply(false);
+    return () => {
+      scope.active = false;
+      for (const cancel of scope.pending) cancel();
+    };
+  }, [activeOrg?.id, activeMailbox?.id, currentUser?.userId]);
   const [isSendingQuickReply, setIsSendingQuickReply] = useState(false);
   const [expandedThreadIds, setExpandedThreadIds] = useState<Set<string>>(new Set());
   const [showRecipientsDetails, setShowRecipientsDetails] = useState(false);
@@ -886,17 +906,17 @@ export function JmapWebmailClient({
   }, [activeMailboxAliases, currentUser?.email, activeMailbox?.primary_email]);
 
   const groupEmailSet = useMemo(() => {
-    return new Set(activeMailboxGroups.map((g) => normalizeAddress(g.group_email)).filter(Boolean));
+    return new Set(activeMailboxGroups.flatMap(g => normalizeAddresses([g.group_email, ...(g.aliases ?? [])])));
   }, [activeMailboxGroups, currentUser?.email, activeMailbox?.primary_email]);
 
   const sharedMailboxEmailSet = useMemo(() => {
-    return new Set((sharedMailboxes || []).map((sm) => normalizeAddress(sm.email)).filter(Boolean));
+    return new Set(sharedMailboxes.flatMap(sharedMailboxAddresses));
   }, [sharedMailboxes, currentUser?.email, activeMailbox?.primary_email]);
 
   const selectedSharedMailbox = useMemo(() => {
     if (!selectedAliasFilter) return null;
     const norm = selectedAliasFilter.toLowerCase();
-    return (sharedMailboxes || []).find((sm) => normalizeAddress(sm.email) === norm) || null;
+    return sharedMailboxGrantIndex(sharedMailboxes).get(norm) ?? null;
   }, [sharedMailboxes, selectedAliasFilter]);
 
   const isReadOnlySharedView = selectedSharedMailbox?.accessLevel === 'READ_ONLY';
@@ -977,16 +997,10 @@ export function JmapWebmailClient({
 
       // Alias / Group View Filter
       if (selectedAliasFilter) {
-        const targetLower = selectedAliasFilter.toLowerCase();
-        const deliveredMatch = (email.deliveredTo || '').trim().toLowerCase() === targetLower;
-        const toMatch = (email.to || []).some(
-          (t) => (t.email || '').trim().toLowerCase() === targetLower
-        );
-        const ccMatch = (email.cc || []).some(
-          (c) => (c.email || '').trim().toLowerCase() === targetLower
-        );
-        const fromMatch = (email.from?.email || '').trim().toLowerCase() === targetLower;
-        if (!deliveredMatch && !toMatch && !ccMatch && !fromMatch) return false;
+        const targets = selectedSharedMailbox ? sharedMailboxAddresses(selectedSharedMailbox) : [selectedAliasFilter.toLowerCase()];
+        const addresses = normalizeAddresses([email.deliveredTo, email.from?.email,
+          ...(email.to ?? []).map(recipient => recipient.email), ...(email.cc ?? []).map(recipient => recipient.email)]);
+        if (!addresses.some(address => targets.includes(address))) return false;
       }
 
       if (!q) return true;
@@ -1127,7 +1141,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, searchKey, viewedAddress, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, searchableTextById, searchKey, viewedAddress, activeFolder, selectedAliasFilter, selectedSharedMailbox, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
 
   // Resolve selected email strictly from explicit selection/route (never auto-select filteredEmails[0])
   // Look up in activeMailboxEmails so thread deep links work even outside the active folder or filter.
@@ -3342,6 +3356,12 @@ export function JmapWebmailClient({
                 </button>
               </div>
             )}
+            {activeFolder === 'sent' && scheduledLoadFailed && !isOffline && (
+              <div role="status" className="flex items-center justify-between gap-3 border-b border-border px-4 py-2 text-sm">
+                <span>Could not refresh scheduled messages.</span>
+                <Button variant="ghost" size="sm" onClick={() => void loadScheduledItems()}>Retry</Button>
+              </div>
+            )}
             {mailSyncError && !isOffline && (
               <p role="status" className="border-b border-border bg-muted px-4 py-3 text-sm text-foreground/90">
                 <span>{mailSyncError.replace(/\s*Try again\.?$/, '')}</span>
@@ -4756,6 +4776,7 @@ export function JmapWebmailClient({
                     <div className="rounded-lg border border-border bg-card p-2.5 space-y-2.5 shadow-xs">
                       <textarea
                         rows={3}
+                        disabled={isSendingQuickReply}
                         value={quickReplyText}
                         onChange={(e) => setQuickReplyText(e.target.value)}
                         placeholder={`Reply to ${latestThreadMessage.from.name || latestThreadMessage.from.email}...`}
@@ -4778,6 +4799,10 @@ export function JmapWebmailClient({
                           disabled={isSendingQuickReply || !quickReplyText.trim()}
                           onClick={async () => {
                             if (isSendingQuickReply || !quickReplyText.trim() || !matchedReplyIdentity) return;
+                            if (!navigator.onLine) {
+                              toast({ title: 'You’re offline', description: 'Reconnect to send your reply.', variant: 'destructive' });
+                              return;
+                            }
                             setIsSendingQuickReply(true);
                             try {
                               const parentMsgId = latestThreadMessage.headers?.messageId?.trim();
@@ -4831,78 +4856,57 @@ export function JmapWebmailClient({
                                 threadId: latestThreadMessage.threadId || null,
                               };
 
+                              const undoSeconds = userSettings?.undoSendSeconds ?? 5;
+                              const scope = quickSendScope.current;
+                              const submissionId = crypto.randomUUID();
+                              const restoreReply = () => {
+                                if (stashedThreadKey) {
+                                  setQuickReplyDrafts(prev => ({ ...prev, [stashedThreadKey]: prev[stashedThreadKey] || stashedBody }));
+                                }
+                              };
                               const dispatchQuickReply = async () => {
+                                if (!scope.active) return;
                                 setIsSendingQuickReply(true);
                                 try {
-                                  const res = await sendOutboundEmail(replyPayload);
+                                  const res = await sendOutboundEmail({ ...replyPayload, submissionId });
+                                  if (!scope.active) return;
                                   if (res.ok) {
-                                    toast({ title: res.deliveryState === 'queued' ? 'Reply sent for delivery' : 'Reply sent', mailMotion: 'send' });
-                                  } else {
-                                    if (stashedThreadKey) {
-                                      setQuickReplyDrafts((prev) => ({ ...prev, [stashedThreadKey]: prev[stashedThreadKey] || stashedBody }));
+                                    if (res.deliveryState === 'partial') {
+                                      toast({ title: 'Some recipients did not get this reply', description: 'See Sent for details.', variant: 'destructive' });
+                                    } else if (!undoSeconds) {
+                                      toast({ title: 'Message Sent', mailMotion: 'send' });
                                     }
+                                  } else if (res.submissionUnconfirmed) {
                                     toast({
-                                      title: "Could not send reply",
-                                      description: res.smtpMessage?.includes('awaiting confirmation') ? 'Check Sent before trying again.' : undefined,
-                                      variant: "destructive",
+                                      title: 'Could not confirm send', description: 'Check Sent before trying again.',
+                                      variant: 'destructive',
+                                      action: <Button onClick={() => void dispatchQuickReply()}>Check send</Button>,
                                     });
+                                  } else {
+                                    restoreReply();
+                                    toast({ title: 'Could not send reply', description: res.smtpMessage, variant: 'destructive' });
                                   }
+                                } catch {
+                                  if (scope.active) toast({
+                                    title: 'Could not confirm send', description: 'Check Sent before trying again.',
+                                    variant: 'destructive',
+                                    action: <Button onClick={() => void dispatchQuickReply()}>Check send</Button>,
+                                  });
                                 } finally {
-                                  setIsSendingQuickReply(false);
+                                  if (scope.active) setIsSendingQuickReply(false);
                                 }
                               };
 
                               setQuickReplyText("");
-                              const undoSeconds = userSettings?.undoSendSeconds ?? 5;
-                              if (undoSeconds === 0) {
-                                await dispatchQuickReply();
-                                return;
-                              }
-
-                              let undoAvailable = true;
-                              const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-                                if (!undoAvailable) return;
-                                e.preventDefault();
-                                e.returnValue = '';
-                              };
-                              if (typeof window !== 'undefined') {
-                                window.addEventListener('beforeunload', handleBeforeUnload);
-                              }
-                              const timer = setTimeout(() => {
-                                if (!undoAvailable) return;
-                                undoAvailable = false;
-                                if (typeof window !== 'undefined') {
-                                  window.removeEventListener('beforeunload', handleBeforeUnload);
-                                }
-                                pendingQuickSend.dismiss();
-                                void dispatchQuickReply();
-                              }, undoSeconds * 1000);
-
-                              const pendingQuickSend = toast({
-                                title: 'Send pending',
-                                description: `Sending reply in ${undoSeconds} s`,
-                                duration: undoSeconds * 1000 + 1000,
-                                action: (
-                                  <button
-                                    type="button"
-                                    className="px-2 py-1 text-xs font-semibold text-primary-foreground/80 hover:text-primary-foreground"
-                                    onClick={() => {
-                                      if (!undoAvailable) return;
-                                      undoAvailable = false;
-                                      clearTimeout(timer);
-                                      if (typeof window !== 'undefined') {
-                                        window.removeEventListener('beforeunload', handleBeforeUnload);
-                                      }
-                                      pendingQuickSend.dismiss();
-                                      if (stashedThreadKey) {
-                                        setQuickReplyDrafts((prev) => ({ ...prev, [stashedThreadKey]: stashedBody }));
-                                      }
-                                      toast({ title: 'Reply cancelled — text restored' });
-                                    }}
-                                  >
-                                    Undo
-                                  </button>
-                                ),
+                              offerUndoSend({
+                                seconds: undoSeconds,
+                                pending: scope.pending,
+                                send: () => void dispatchQuickReply(),
+                                undo: () => {
+                                  setIsSendingQuickReply(false);
+                                  restoreReply();
+                                  toast({ title: 'Send cancelled' });
+                                },
                               });
                             } catch {
                               setIsSendingQuickReply(false);
@@ -5015,7 +5019,7 @@ export function JmapWebmailClient({
                     setSelectedScheduledId(null);
                     toast({ title: item.hasDraft ? 'Moved back to Drafts' : 'Scheduled send cancelled' });
                     window.dispatchEvent(new Event('revlet-scheduled-changed'));
-                    void Promise.all([loadScheduledItems(), refreshMailbox()]);
+                    void Promise.all([loadScheduledItems(), refreshMailbox()]).catch(() => {});
                   } finally {
                     setScheduledBusy(false);
                   }
@@ -5069,6 +5073,7 @@ export function JmapWebmailClient({
       {/* Google Mail-Style Comprehensive Settings Modal */}
       {isSettingsModalOpen && (
         <GmailSettingsModal
+          key={JSON.stringify([currentUser?.orgId, currentUser?.userId])}
           isOpen={isSettingsModalOpen}
           initialTab={settingsInitialTab}
           onClose={() => {
@@ -5147,7 +5152,7 @@ export function JmapWebmailClient({
               <div className="flex items-center justify-between gap-3 py-2 border-b border-border">
                 <span className="text-muted-foreground font-medium shrink-0">Domain</span>
                 <span className="font-mono font-medium text-foreground truncate text-right">
-                  {currentUser?.email?.split('@')[1] || orgDomains?.[0]?.domain_name || 'revlet.me'}
+                  {currentUser?.email?.split('@')[1] || currentUser?.orgDomain || 'revlet.me'}
                 </span>
               </div>
 
