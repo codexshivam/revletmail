@@ -37,8 +37,8 @@ export default function Authorize() {
       <h1 className="text-2xl font-semibold">Connect to RevletMail</h1>
       {!request && !error && <p>Checking permissions…</p>}
       {request && <>
-        <p className="break-all"><strong>{request.name}</strong> requests one hour of access to {request.email}.</p>
-        <p className="text-muted-foreground">The app name is unverified. Continue only if you trust this destination.</p>
+        <p className="break-all"><strong>{request.name}</strong> requests access to {request.email} for up to 30 days. It can renew access hourly until you revoke it in Settings → API &amp; MCP.</p>
+        <p className="text-muted-foreground">The app can receive mailbox data allowed by these permissions. Its own data policy applies. The app name is unverified. Continue only if you trust this destination.</p>
         <code className="block break-all rounded-lg bg-muted p-3">{request.destination}</code>
         <ul className="list-inside list-disc space-y-2">{request.scopes.map(s => <li key={s}>{labels[s]}</li>)}</ul>
         {request.scopes.includes('mail:send') && <label className="flex gap-2">

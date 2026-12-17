@@ -32,15 +32,6 @@ const prompts = {
 };
 const resources = ['revletmail://folders', 'revletmail://shared-inboxes', 'revletmail://quota'];
 
-export function operation(body: { method?: unknown; params?: { name?: string; uri?: string } }) {
-  const { method, params } = body;
-  if (method === 'tools/call' && typeof params?.name === 'string' && Object.hasOwn(toolScopes, params.name)) return params.name;
-  if (method === 'prompts/get' && typeof params?.name === 'string' && Object.hasOwn(prompts, params.name)) return params.name;
-  if (method === 'resources/read' && params?.uri && resources.includes(params.uri)) return params.uri;
-  return typeof method === 'string' && ['initialize', 'notifications/initialized', 'ping', 'tools/list',
-    'tools/call', 'prompts/list', 'prompts/get', 'resources/list', 'resources/read'].includes(method) ? method : 'other';
-}
-
 export function createServer(p: Principal) {
   const server = new McpServer({ name: 'revletmail', version: '0.1.0' }, { instructions: untrusted });
   const shared = () => ({ inboxes: p.sharedMailboxes });

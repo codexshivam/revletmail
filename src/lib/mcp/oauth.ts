@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { cache, isUpstashConfigured } from '@/lib/cache/upstash';
-import { AccessError, digest, limit, origin, owner, issue, control } from './access';
+import { AccessError, digest, limit, origin, owner, control } from './access';
 import { defaults, scopes } from './scopes';
 
 const opaque = () => randomBytes(32).toString('base64url');
@@ -53,7 +53,7 @@ export async function register(data: unknown) {
   const client = registration.parse(data);
   const client_id = opaque();
   await cache.set('mcp:client:' + client_id, client, { ex: 365 * 86400 });
-  return { ...client, client_id, grant_types: ['authorization_code'], response_types: ['code'] };
+  return { ...client, client_id, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] };
 }
 
 export async function consent(query: URLSearchParams, identity: ReturnType<typeof owner>, decision?: { accept: boolean; allowSend: boolean }) {
@@ -80,13 +80,29 @@ export async function consent(query: URLSearchParams, identity: ReturnType<typeo
 }
 
 export async function exchange(query: URLSearchParams) {
-  const input = exchangeSchema.parse(parameters(query));
+  const values = parameters(query);
+  const access_token = 'rv_mcp_' + opaque();
+  const refresh_token = 'rv_mcr_' + opaque();
+  const hash = digest(access_token);
+  const refreshHash = digest(refresh_token);
+  const result = { access_token, refresh_token, token_type: 'Bearer' };
+  if (values.grant_type === 'refresh_token') {
+    const input = z.strictObject({
+      grant_type: z.literal('refresh_token'), client_id: key,
+      resource: z.literal(resource()).optional(), refresh_token: z.string().regex(/^rv_mcr_[\w-]{43}$/),
+    }).parse(values);
+    const renewed = await control('mcp', { action: 'refresh', hash, previous: digest(input.refresh_token),
+      oauth: { clientId: input.client_id, resource: resource(), refreshHash } });
+    return { ...result, expires_in: renewed.expiresIn, scope: renewed.scopes.join(' ') };
+  }
+  const input = exchangeSchema.parse(values);
   const grant = await cache.getdel<Grant>('mcp:code:' + digest(input.code));
   if (!grant || grant.client_id !== input.client_id || grant.redirect_uri !== input.redirect_uri ||
       grant.resource !== input.resource || grant.code_challenge !== createHash('sha256').update(input.code_verifier).digest('base64url')) {
     throw new AccessError(400);
   }
-  const result = await issue(grant.identity, { name: 'OAuth · ' + grant.name, scopes: grant.scope,
-    days: 'oauth', allowSend: grant.scope.includes('mail:send') });
-  return { access_token: result.token, token_type: 'Bearer', expires_in: 3600, scope: grant.scope.join(' ') };
+  await control('mcp', { action: 'create', ...grant.identity, hash, name: 'OAuth · ' + grant.name,
+    scopes: grant.scope, days: 'oauth', allowSend: grant.scope.includes('mail:send'),
+    oauth: { clientId: grant.client_id, resource: grant.resource, refreshHash } });
+  return { ...result, expires_in: 3600, scope: grant.scope.join(' ') };
 }

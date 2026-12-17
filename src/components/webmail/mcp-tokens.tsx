@@ -8,7 +8,7 @@ import { defaults, labels, scopes, type Scope } from '@/lib/mcp/scopes';
 import { useSecurityRequest } from './use-security-request';
 
 const path = '/api/mail/settings/mcp-tokens';
-type Token = { id: string; name: string; scopes: Scope[]; expiresAt: number | null; lastUsedAt: number | null };
+type Token = { id: string; name: string; scopes: Scope[]; expiresAt: number | null };
 type State = { policy: 'allow' | 'draft-only' | 'disabled'; tokens: Token[] };
 
 export function McpTokens() {
@@ -117,7 +117,7 @@ export function McpTokens() {
         <div className="min-w-0 space-y-1 break-words">
           <p className="font-medium">{t.name}</p>
           <p className="font-mono text-xs text-muted-foreground">{t.scopes.join(' · ')}</p>
-          <p className="text-xs text-muted-foreground">{t.lastUsedAt ? 'Last used ' + new Date(t.lastUsedAt).toLocaleString() : 'Never used'} · {t.expiresAt ? 'Expires ' + new Date(t.expiresAt).toLocaleString() : 'No expiry'}</p>
+          <p className="text-xs text-muted-foreground">{t.expiresAt ? 'Expires ' + new Date(t.expiresAt).toLocaleString() : 'No expiry'}</p>
         </div>
         <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={'Revoke ' + t.name} onClick={() => change(t.id)}>Revoke</Button>
       </div>)}

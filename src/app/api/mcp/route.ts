@@ -1,6 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { AccessError, authorize, boundedBytes, digest, limit, origin } from '@/lib/mcp/access';
-import { createServer, operation } from '@/lib/mcp/server';
+import { createServer } from '@/lib/mcp/server';
 
 export const runtime = 'nodejs';
 
@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     await limit('token:' + hash);
     const body = JSON.parse((await boundedBytes(req.body, 128 * 1024)).toString());
     if (!body || typeof body.method !== 'string' || Array.isArray(body)) return error(400);
-    const principal = await authorize(hash, operation(body));
+    const principal = await authorize(hash);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     const server = createServer(principal);
     await server.connect(transport);

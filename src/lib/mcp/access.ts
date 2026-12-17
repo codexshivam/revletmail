@@ -60,15 +60,15 @@ export function owner(session: MailUserSession) {
 }
 
 export async function issue(identity: ReturnType<typeof owner>, grant: {
-  name: string; scopes: Scope[]; allowSend: boolean; days: 30 | 90 | 365 | 'oauth' | null;
+  name: string; scopes: Scope[]; allowSend: boolean; days: 30 | 90 | 365 | null;
 }) {
   const token = 'rv_mcp_' + randomBytes(32).toString('base64url');
   const result = await control('mcp', { ...identity, ...grant, action: 'create', hash: digest(token) });
   return { token, id: result.id, expiresAt: result.expiresAt };
 }
 
-export async function authorize(hash: string, operation: string): Promise<Principal> {
-  const grant = await control('mcp', { action: 'verify', hash, operation });
+export async function authorize(hash: string): Promise<Principal> {
+  const grant = await control('mcp', { action: 'verify', hash });
   const { orgId, userId, email, scopes, quota, expiresAt } = grant;
   const live = await control('session?' + new URLSearchParams({ orgId, userId, email }));
   const box = live.mailbox;
@@ -76,6 +76,6 @@ export async function authorize(hash: string, operation: string): Promise<Princi
       box.primaryEmail !== email || !Array.isArray(box.sharedMailboxes) || !Array.isArray(box.sharedMailboxAddresses)) {
     throw new AccessError(403);
   }
-  return { hash, orgId, userId, email, scopes, quota, expiresAt, stalwartAccountId: box.stalwartAccountId || undefined,
+  return { hash: grant.grantHash || hash, orgId, userId, email, scopes, quota, expiresAt, stalwartAccountId: box.stalwartAccountId || undefined,
     sharedMailboxes: box.sharedMailboxes, sharedMailboxAddresses: box.sharedMailboxAddresses };
 }

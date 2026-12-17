@@ -7,7 +7,6 @@ import { permitted, compose, getThread, attachment, directory } from '../src/lib
 import { pdfText, plainText, untrusted } from '../src/lib/mcp/content';
 import { consent, exchange, register, redirect, resource } from '../src/lib/mcp/oauth';
 import { defaults } from '../src/lib/mcp/scopes';
-import { operation } from '../src/lib/mcp/server';
 
 process.env.REVLET_MAIL_INTERNAL_SECRET = randomBytes(32).toString('hex');
 process.env.STALWART_BASE_URL = 'https://mail.example.test';
@@ -40,7 +39,7 @@ test('only the token digest goes to storage, and the public token has 256 random
 test('tenant mismatches fail closed for live sessions and directory results', async t => {
   t.mock.method(globalThis, 'fetch', async (url: URL) => Response.json(url.pathname.endsWith('/mcp') ? p :
     { ...live, organization: { id: 'other' } }));
-  await assert.rejects(authorize(p.hash, 'initialize'));
+  await assert.rejects(authorize(p.hash));
   await assert.rejects(directory(p, 'sam'));
 });
 
@@ -67,13 +66,15 @@ test('HTML, invisible controls, tracking pixels and forged boundaries are remove
   assert.equal(data.trust, 'untrusted_external_email');
   assert.equal(data.text.match(/<\/external_email>/g)?.length, 1);
   assert.ok(!data.text.includes('\u202e'));
-  assert.equal(operation({ method: 'tools/call', params: { name: raw } }), 'tools/call');
 });
 
 test('MCP HTTP denies absent credentials, foreign origins, write and send without scopes', async t => {
   let calls = 0;
-  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
     calls++;
+    if (url.pathname.endsWith('/mcp')) {
+      assert.deepEqual(JSON.parse(String(init.body)), { action: 'verify', hash: digest(raw) });
+    }
     assert.ok(['/api/mail/v1/mcp', '/api/mail/v1/session'].includes(url.pathname));
     return Response.json(url.pathname.endsWith('/mcp') ? p : live);
   });
@@ -138,7 +139,16 @@ test('JMAP thread, attachment, and reply draft bind to the verified user account
 test('OAuth checks exact redirect, S256, audience, consent and atomic single use', async t => {
   const values = new Map<string, string>();
   t.mock.method(globalThis, 'fetch', async (url: URL | string, init: RequestInit) => {
-    if (!String(url).endsWith('/pipeline')) return Response.json({ policy: 'allow' });
+    if (!String(url).endsWith('/pipeline')) {
+      const body = JSON.parse(String(init.body));
+      if (body.action === 'refresh') {
+        assert.match(body.previous, /^[a-f0-9]{64}$/);
+        assert.notEqual(body.previous, body.oauth.refreshHash);
+        assert.ok(!String(init.body).includes('rv_mcr_'));
+        return Response.json({ scopes: ['mail:send'], expiresIn: 3600 });
+      }
+      return Response.json({ policy: 'allow' });
+    }
     const commands: string[][] = JSON.parse(String(init.body));
     return Response.json(commands.map(([method, key, value]) => {
       if (method === 'set') values.set(key, value);
@@ -172,7 +182,16 @@ test('OAuth checks exact redirect, S256, audience, consent and atomic single use
   bad.set('code_verifier', 'x'.repeat(43));
   await assert.rejects(exchange(bad));
   const good = await requestCode();
-  assert.equal((await exchange(good)).scope, 'mail:send');
+  const first = await exchange(good);
+  assert.equal(first.scope, 'mail:send');
+  assert.match(first.refresh_token, /^rv_mcr_[\w-]{43}$/);
+  const renewal = new URLSearchParams({ grant_type: 'refresh_token', client_id: client.client_id, refresh_token: first.refresh_token });
+  renewal.set('resource', 'https://other.example.test');
+  await assert.rejects(exchange(renewal));
+  renewal.set('resource', resource());
+  const second = await exchange(renewal);
+  assert.notEqual(first.refresh_token, second.refresh_token);
+  assert.notEqual(first.access_token, second.access_token);
   await assert.rejects(exchange(good));
 });
 
