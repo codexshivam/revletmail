@@ -57,7 +57,6 @@ export const metadata: Metadata = {
   ],
   authors: [
     { name: ORG_NAME, url: MARKETING_URL },
-    { name: 'Shivam Yadav', url: `${MARKETING_URL}/about/` },
   ],
   creator: ORG_NAME,
   publisher: ORG_NAME,
