@@ -1,0 +1,230 @@
+import { NextResponse } from 'next/server';
+import { resolveAuthoritativeAttachments, verifyLiveSenderAuthorization } from '@/lib/mail-submission';
+import type { MailUserSession } from '@/lib/session';
+import { getMailSubjectError } from '@/lib/mail-subject';
+import { mailboxRole } from '@/lib/mail-folder-actions';
+import { fetchOrgGovernancePolicy } from '@/lib/governance-engine';
+import {
+  callStalwartJmap as callStalwartJmapRaw,
+  resolveStalwartAccountIdForSession,
+} from '@/lib/mail-server-client';
+
+export async function checkDraftLegalHold(session: { orgId: string; email: string; aliases?: string[] }) {
+  const policy = await fetchOrgGovernancePolicy(session.orgId, { fresh: true });
+  if (!policy) {
+    return NextResponse.json({ ok: false, error: 'Retention policy unavailable.' }, { status: 503 });
+  }
+  const addresses = new Set(
+    [session.email, ...(Array.isArray(session.aliases) ? session.aliases : [])].map((e) => e.toLowerCase())
+  );
+  if (
+    policy.legalHolds.some(
+      (hold) =>
+        hold.status.toLowerCase() === 'active' &&
+        (hold.holdAllMailboxes ||
+          !hold.custodianEmails?.length ||
+          hold.custodianEmails.some((email) => email === '*' || addresses.has(email.toLowerCase())))
+    )
+  ) {
+    return NextResponse.json({ ok: false, error: 'This mailbox is under legal hold.' }, { status: 403 });
+  }
+  return null;
+}
+
+async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
+  const data = await callStalwartJmapRaw(methodCalls);
+  return data.methodResponses || [];
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function extractEmail(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const match =
+    raw.match(/<([^>]+)>/) ||
+    raw.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+  if (match) return match[1].trim().toLowerCase();
+  return raw.replace(/^[<"'\s]+|[>"'\s]+$/g, '').trim().toLowerCase();
+}
+
+/**
+ * POST /api/mail/drafts
+ * Saves or updates a draft email in Stalwart Drafts mailbox.
+ */
+export async function saveMailDraft(session: Pick<MailUserSession, "orgId" | "userId" | "email" | "stalwartAccountId" | "aliases">, body: Record<string, any>) {
+  try {
+    const subject = typeof body.subject === 'string' ? body.subject : '';
+    const subjectError = getMailSubjectError(subject);
+    if (subjectError) {
+      return NextResponse.json({ ok: false, error: subjectError }, { status: 400 });
+    }
+    const accountId = await resolveStalwartAccountIdForSession(session);
+    if (!accountId) {
+      return NextResponse.json({ ok: false, error: 'Mailbox not found on server' }, { status: 404 });
+    }
+
+    const mbRes = await callStalwartJmap([
+      ['Mailbox/get', { accountId, ids: null, properties: ['id', 'role', 'name', 'parentId'] }, 'mb'],
+    ]);
+    const mailboxData = mbRes.find((r: any) => r[0] === 'Mailbox/get' && r[2] === 'mb')?.[1];
+    if (mailboxData?.accountId !== accountId || !Array.isArray(mailboxData.list)) {
+      return NextResponse.json({ ok: false, error: 'Could not verify the Drafts folder. Try again.' }, { status: 503 });
+    }
+
+    const mailboxes = mailboxData.list as Parameters<typeof mailboxRole>[0][];
+    const assigned = mailboxes.filter((mailbox) => mailbox.role === 'drafts');
+    const candidates = assigned.length ? assigned : mailboxes.filter((mailbox) => mailboxRole(mailbox) === 'drafts');
+    const draftsMailboxId = candidates.length === 1 ? candidates[0].id : undefined;
+    if (typeof draftsMailboxId !== 'string' || !draftsMailboxId.trim()) {
+      return NextResponse.json({ ok: false, error: 'No unique Drafts folder is available. Your draft could not be saved.' }, { status: 503 });
+    }
+
+    const rawTo: string[] = Array.isArray(body.to) ? body.to : [];
+    const rawCc: string[] = Array.isArray(body.cc) ? body.cc : [];
+    const rawBcc: string[] = Array.isArray(body.bcc) ? body.bcc : [];
+
+    const toObjs = rawTo
+      .map(extractEmail)
+      .filter((e) => e.includes('@'))
+      .map((e) => ({ name: e.split('@')[0], email: e }));
+    const ccObjs = rawCc
+      .map(extractEmail)
+      .filter((e) => e.includes('@'))
+      .map((e) => ({ name: e.split('@')[0], email: e }));
+    const bccObjs = rawBcc
+      .map(extractEmail)
+      .filter((e) => e.includes('@'))
+      .map((e) => ({ name: e.split('@')[0], email: e }));
+
+    const requestedFrom =
+      typeof body.fromEmail === 'string' && body.fromEmail.trim()
+        ? body.fromEmail.trim().toLowerCase()
+        : session.email.toLowerCase();
+    if (requestedFrom !== session.email.toLowerCase()) {
+      const grant = await verifyLiveSenderAuthorization({
+        orgId: session.orgId, userId: session.userId, ownerEmail: session.email, requestedFromEmail: requestedFrom,
+      });
+      if (!grant.ok) return NextResponse.json({ ok: false, error: grant.error }, { status: grant.status });
+    }
+    const senderEmail = requestedFrom;
+    const senderName = (typeof body.fromName === 'string' && body.fromName.trim()) || session.email.split('@')[0];
+    const bodyText = typeof body.bodyText === 'string' ? body.bodyText : '';
+    const bodyHtml =
+      typeof body.bodyHtml === 'string' && body.bodyHtml.trim()
+        ? body.bodyHtml
+        : `<div style="font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a; white-space: pre-wrap;">${escapeHtml(
+            bodyText
+          )}</div>`;
+
+    const verified = await resolveAuthoritativeAttachments({
+      accountId, ownerEmail: session.email, attachments: Array.isArray(body.attachments) ? body.attachments : [],
+    });
+    if (!verified.ok) return NextResponse.json({ ok: false, error: verified.error }, { status: verified.status });
+    const draftAttachments = verified.attachments.map(({ blobId, type, name, cid, disposition }) => ({
+      blobId, type, name, disposition, ...(cid ? { cid } : {}),
+    }));
+
+    const draftData = {
+      mailboxIds: { [draftsMailboxId]: true },
+      keywords: { $seen: true, $draft: true },
+      from: [{ name: senderName, email: senderEmail }],
+      to: toObjs,
+      ...(ccObjs.length > 0 ? { cc: ccObjs } : {}),
+      ...(bccObjs.length > 0 ? { bcc: bccObjs } : {}),
+      ...(Array.isArray(body.inReplyTo) ? { inReplyTo: body.inReplyTo.filter((value: unknown) => typeof value === 'string' && !/[\r\n]/.test(value)).slice(0, 50) } : {}),
+      ...(Array.isArray(body.references) ? { references: body.references.filter((value: unknown) => typeof value === 'string' && !/[\r\n]/.test(value)).slice(0, 50) } : {}),
+      subject: subject || '(No Subject)',
+      bodyValues: {
+        text: { value: bodyText },
+        html: { value: bodyHtml },
+      },
+      textBody: [{ partId: 'text', type: 'text/plain' }],
+      htmlBody: [{ partId: 'html', type: 'text/html' }],
+      ...(draftAttachments.length > 0 ? { attachments: draftAttachments } : {}),
+    };
+
+    if (body.draftId && typeof body.draftId === 'string' && body.draftId.trim()) {
+      const draftId = body.draftId.trim();
+      // Verify the target ID is an actual draft in the Drafts folder before replacing/destroying it
+      const verifyRes = await callStalwartJmap([
+        ['Email/get', { accountId, ids: [draftId], properties: ['id', 'mailboxIds', 'keywords'] }, 'dCheck'],
+      ]);
+      const existingMsg = verifyRes.find((r: any) => r[2] === 'dCheck')?.[1]?.list?.[0];
+      const isValidDraft = Boolean(
+        existingMsg &&
+          existingMsg.keywords?.['$draft'] === true &&
+          existingMsg.mailboxIds?.[draftsMailboxId] === true
+      );
+      if (existingMsg && !isValidDraft) {
+        return NextResponse.json(
+          { ok: false, error: 'Forbidden: Target message is not a draft.' },
+          { status: 403 }
+        );
+      }
+
+      if (isValidDraft) {
+        const holdErr = await checkDraftLegalHold(session);
+        if (holdErr) return holdErr;
+      }
+
+      // Create the new draft first so the previous version is never lost on failure.
+      const createNewRes = await callStalwartJmap([
+        ['Email/set', { accountId, create: { d1: draftData } }, 'dCreateNew'],
+      ]);
+      const createData = createNewRes.find((r: any) => r[2] === 'dCreateNew')?.[1];
+      const created = createData?.created?.d1;
+      if (!created?.id) {
+        return NextResponse.json(
+          { ok: false, error: createData?.notCreated?.d1?.description || 'Failed to save draft.' },
+          { status: 500 }
+        );
+      }
+
+      if (isValidDraft) {
+        const destroyOldRes = await callStalwartJmap([
+          ['Email/set', { accountId, destroy: [draftId] }, 'dDestroyOld'],
+        ]);
+        const destroyData = destroyOldRes.find((r: any) => r[2] === 'dDestroyOld')?.[1];
+        if (!Array.isArray(destroyData?.destroyed) || !destroyData.destroyed.includes(draftId)) {
+          return NextResponse.json(
+            { ok: false, error: 'Saved new draft, but failed to remove previous draft version.', draftId: created.id },
+            { status: 500 }
+          );
+        }
+      }
+      return NextResponse.json({ ok: true, draftId: created.id });
+    }
+
+    // Create new draft
+    const createRes = await callStalwartJmap([
+      [
+        'Email/set',
+        {
+          accountId,
+          create: {
+            d1: draftData,
+          },
+        },
+        'dNew',
+      ],
+    ]);
+
+    const created = createRes.find((r: any) => r[2] === 'dNew')?.[1]?.created?.d1;
+    if (!created?.id) {
+      const desc = createRes.find((r: any) => r[2] === 'dNew')?.[1]?.notCreated?.d1?.description || 'Failed to save draft';
+      return NextResponse.json({ ok: false, error: desc }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, draftId: created.id });
+  } catch (err: any) {
+    console.error('[POST /api/mail/drafts] Error:', err);
+    return NextResponse.json({ ok: false, error: 'Failed to save draft' }, { status: 500 });
+  }
+}

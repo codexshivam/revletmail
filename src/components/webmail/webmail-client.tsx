@@ -236,7 +236,15 @@ export function JmapWebmailClient({
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security' | 'data-privacy' | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security' | 'data-privacy' | 'mcp' | undefined>(undefined);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('settings') !== 'mcp') return;
+    setSettingsInitialTab('mcp');
+    setIsSettingsModalOpen(true);
+    url.searchParams.delete('settings');
+    window.history.replaceState(window.history.state, '', url);
+  }, []);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isSignOutConfirmOpen, setIsSignOutConfirmOpen] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
@@ -1426,8 +1434,8 @@ export function JmapWebmailClient({
 
     const handleOpenSettingsTab = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
-      if (!isSettingsModalOpen && detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'app-passwords', 'signin-security', 'data-privacy'].includes(detail)) {
-        setSettingsInitialTab(detail as 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security' | 'data-privacy');
+      if (!isSettingsModalOpen && detail && ['general', 'accounts', 'snippets', 'password', 'filters', 'app-passwords', 'signin-security', 'data-privacy', 'mcp'].includes(detail)) {
+        setSettingsInitialTab(detail as 'general' | 'accounts' | 'snippets' | 'password' | 'filters' | 'app-passwords' | 'signin-security' | 'data-privacy' | 'mcp');
       }
       setIsSettingsModalOpen(true);
     };

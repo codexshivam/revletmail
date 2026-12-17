@@ -198,6 +198,8 @@ async function handleRequest(request: NextRequest) {
 
   // 2.5. CSRF Origin check on state-changing browser API requests
   const isRspamdWebhook = pathname === '/api/mail/v1/rspamd-webhook' && request.method === 'POST';
+  // These endpoints use bearer tokens or PKCE and never accept browser cookies as credentials.
+  const protocolEndpoint = ['/api/mcp', '/api/oauth/register', '/api/oauth/token'].includes(pathname);
   const isStateChanging =
     request.method !== 'GET' &&
     request.method !== 'HEAD' &&
@@ -205,6 +207,7 @@ async function handleRequest(request: NextRequest) {
   if (
     isStateChanging &&
     !isRspamdWebhook &&
+    !protocolEndpoint &&
     pathname.startsWith('/api/') &&
     !pathname.startsWith('/api/webhooks') &&
     !pathname.startsWith('/api/cron')
@@ -216,10 +219,10 @@ async function handleRequest(request: NextRequest) {
   const sessionCookie =
     request.cookies.get(SESSION_COOKIE_NAME)?.value ||
     request.cookies.get(LEGACY_SESSION_COOKIE_NAME)?.value;
-  const isPublic = isRspamdWebhook || PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const isPublic = protocolEndpoint || isRspamdWebhook || PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const isProtected =
     !isPublic &&
-    (pathname === '/' ||
+    (pathname === '/oauth/authorize' || pathname === '/' ||
       pathname === '/mail' ||
       pathname.startsWith('/mail/') ||
       pathname.startsWith('/api/'));

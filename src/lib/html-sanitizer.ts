@@ -3,7 +3,7 @@
  * Used for email export/print previews and signature previews to prevent XSS.
  */
 
-const FORBIDDEN_SUBTREE_TAGS = new Set([
+export const FORBIDDEN_SUBTREE_TAGS = new Set([
   'script',
   'style',
   'svg',

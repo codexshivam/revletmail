@@ -3,6 +3,7 @@
 import { useMailDensity } from '@/hooks/use-mail-density';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { McpTokens } from './mcp-tokens';
 import { DevicePasswords } from './device-passwords';
 import { useSecurityRequest } from './use-security-request';
 import React, { useState, useEffect, useRef } from 'react';
@@ -69,6 +70,7 @@ interface GmailSettingsModalProps {
 }
 
 type ConsolidatedSettingsTab =
+  | 'mcp'
   | 'general'
   | 'accounts'
   | 'filters'
@@ -81,6 +83,7 @@ type SettingsTab = ConsolidatedSettingsTab | LegacySettingsTab;
 
 function normalizeSettingsTab(tab?: string | null): ConsolidatedSettingsTab {
   switch (tab) {
+    case 'mcp': return 'mcp';
     case 'general':
     case 'experience':
       return 'general';
@@ -876,6 +879,12 @@ export function GmailSettingsModal({
       icon: Server,
     },
     {
+      id: 'mcp',
+      label: 'API & MCP',
+      description: 'Connect assistants and manage personal access tokens',
+      icon: Link2,
+    },
+    {
       id: 'signin-security',
       label: 'Signin Security',
       description: 'Passkeys, 2-Step Verification and account activity',
@@ -986,6 +995,7 @@ export function GmailSettingsModal({
             <div ref={panelRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background">
               <section aria-label={activeSectionMeta.label} className="w-full space-y-6 px-4 py-5 text-sm text-foreground sm:px-6">
           {/* APPEARANCE TAB */}
+          {activeTab === 'mcp' && <McpTokens />}
           {activeTab === 'appearance' && (
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">

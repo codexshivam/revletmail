@@ -67,3 +67,62 @@ export function buildSearchableEmailText(email: JmapEmail): string {
     .join(' ');
   return `${email.subject} ${participants} ${body} ${attachNames}`.toLowerCase();
 }
+
+export function parseMailSearch(query: string, mailboxNames: Map<string, Record<string, unknown>>, self: string) {
+  const conditions: Record<string, unknown>[] = [];
+  const filenames: string[] = [];
+  const text: string[] = [];
+  let scope = '';
+  const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+  const invalid = (error: string) => ({ error });
+  for (const token of tokens) {
+    const parsed = /^(-?)(from|to|cc|bcc|subject|filename|size|has|is|before|after|in):(?:"([^"]*)"|([^"]+))$/i.exec(token);
+    if (!parsed) {
+      if (/^-?(?:in|filename):/i.test(token)) return invalid('Enter a folder or attachment filename.');
+      if (token.startsWith('-') && token.length > 1) {
+        conditions.push({ operator: 'NOT', conditions: [{ text: token.slice(1).replace(/^"|"$/g, '') }] });
+      } else text.push(token);
+      continue;
+    }
+    const [, negated, rawKey, quoted, bare] = parsed;
+    const key = rawKey.toLowerCase();
+    const value = (quoted ?? bare).trim();
+    const lower = value.toLowerCase();
+    let condition: Record<string, unknown> | undefined;
+    if (!value) return invalid(`Enter a value for ${key}.`);
+    if (key === 'in') {
+      if (negated || scope) return invalid('Choose one positive folder filter.');
+      if (!['all', 'anywhere', 'starred'].includes(lower) && !mailboxNames.has(lower)) return invalid('Unknown search folder.');
+      scope = lower;
+      if (lower === 'starred') condition = { hasKeyword: '$flagged' };
+      else if (mailboxNames.has(lower)) condition = mailboxNames.get(lower);
+    } else if (key === 'filename') {
+      if (negated) return invalid('Excluded attachment filenames are not supported.');
+      filenames.push(lower);
+      condition = { hasAttachment: true };
+    } else if (['from', 'to', 'cc', 'bcc', 'subject'].includes(key)) {
+      condition = { [key]: key !== 'subject' && lower === 'me' ? self : value };
+    } else if (key === 'has' && lower === 'attachment') condition = { hasAttachment: true };
+    else if (key === 'is') {
+      if (lower === 'unread') condition = { notKeyword: '$seen' };
+      else if (lower === 'read') condition = { hasKeyword: '$seen' };
+      else if (lower === 'starred' || lower === 'flagged') condition = { hasKeyword: '$flagged' };
+      else return invalid('Unknown message status.');
+    } else if (key === 'before' || key === 'after') {
+      const date = new Date(value);
+      if (!Number.isFinite(date.getTime())) return invalid('Enter a valid search date.');
+      if (key === 'before' && /^\d{4}-\d{2}-\d{2}$/.test(value)) date.setUTCHours(23, 59, 59, 999);
+      condition = { [key]: date.toISOString() };
+    } else if (key === 'size') {
+      const size = /^([<>]?)(\d{1,9})([bkmg]?)$/i.exec(value);
+      if (!size) return invalid('Enter a valid message size.');
+      const bytes = Number(size[2]) * 1024 ** 'bkmg'.indexOf(size[3].toLowerCase() || 'b');
+      condition = size[1] === '<' ? { maxSize: Math.max(0, bytes - 1) } : { minSize: bytes + Number(size[1] === '>') };
+      if (size[1] === '<' && bytes === 0) condition = { minSize: 1, maxSize: 0 };
+    } else return invalid(`Unsupported ${key} filter.`);
+
+    if (condition) conditions.push(negated ? { operator: 'NOT', conditions: [condition] } : condition);
+  }
+  if (text.length) conditions.push({ text: text.join(' ') });
+  return { scope, filenames, conditions };
+}

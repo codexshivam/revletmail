@@ -2,6 +2,14 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  serverExternalPackages: ['pdfjs-dist'],
+  // PDF.js loads its worker and native bindings dynamically, outside Next's static import graph.
+  outputFileTracingIncludes: {
+    '/api/mcp': [
+      './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+      './node_modules/@napi-rs/canvas*/**/*',
+    ],
+  },
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
   compiler: {
