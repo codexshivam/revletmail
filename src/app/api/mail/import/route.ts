@@ -19,6 +19,7 @@ function splitMbox(text: string): string[] {
     }
   }
   if (current.length > 0) {
+    if (messages.length >= 500) return [];
     messages.push(current.join('\r\n'));
   }
   return messages.filter((m) => m.trim().length > 0);
