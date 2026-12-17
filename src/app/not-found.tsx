@@ -4,14 +4,9 @@ import { Mail, LifeBuoy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AuthFrame } from '@/components/layout/auth-frame';
 
-export const metadata: Metadata = {
-  title: 'Page Not Found',
-  description: 'The requested page does not exist or has been relocated.',
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+import { buildPageMetadata, PAGE_SEO } from '@/lib/seo';
+
+export const metadata: Metadata = buildPageMetadata(PAGE_SEO.notFound);
 
 export default function NotFound() {
   return (
