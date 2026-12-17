@@ -4,7 +4,7 @@ import { SITE_URL, PAGE_SEO } from '@/lib/seo';
 // Only public, indexable routes belong in sitemap.xml.
 // Authenticated inbox routes are intentionally excluded.
 export default function sitemap(): MetadataRoute.Sitemap {
-  const lastModified = new Date('2026-12-07T00:00:00.000Z');
+  const lastModified = new Date('2026-12-17T00:00:00.000Z');
 
   return [
     {
