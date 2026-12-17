@@ -17,7 +17,6 @@ import {
   AtSign,
   Users,
   RefreshCw,
-  Keyboard,
   Settings,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -47,7 +46,6 @@ export interface MailSidebarProps {
   setIsGroupsExpanded: (expanded: boolean) => void;
   isReadOnlySharedView: boolean;
   isRefreshing: boolean;
-  keyboardShortcutsEnabled: boolean;
   normalizeAddress: (raw: string) => string;
   onCloseMobileDrawer: () => void;
   onCompose: (aliasFilter?: string) => void;
@@ -55,7 +53,6 @@ export interface MailSidebarProps {
   onSelectAliasOrGroup: (address: string) => void;
   onDropOnFolder: (folder: JmapFolderRole, message: JmapEmail) => Promise<void>;
   onManualRefresh: () => void;
-  onOpenShortcuts: () => void;
   onOpenSettings: () => void;
 }
 
@@ -90,7 +87,6 @@ export const MailSidebar = React.memo(function MailSidebar({
   setIsGroupsExpanded,
   isReadOnlySharedView,
   isRefreshing,
-  keyboardShortcutsEnabled,
   normalizeAddress,
   onCloseMobileDrawer,
   onCompose,
@@ -98,15 +94,10 @@ export const MailSidebar = React.memo(function MailSidebar({
   onSelectAliasOrGroup,
   onDropOnFolder,
   onManualRefresh,
-  onOpenShortcuts,
   onOpenSettings,
 }: MailSidebarProps) {
   const [showSharedMailboxes, setShowSharedMailboxes] = React.useState(false);
   const visibleSharedMailboxes = sharedMailboxes.filter(mailbox => mailbox.accessLevel !== 'SEND_AS');
-  const selectedSharedMailbox = visibleSharedMailboxes.some(mailbox => normalizeAddress(mailbox.email) === selectedAliasFilter?.toLowerCase());
-  React.useEffect(() => {
-    if (selectedSharedMailbox) setShowSharedMailboxes(true);
-  }, [selectedSharedMailbox]);
   const sharedExpanded = showSharedMailboxes;
   const itemHeight = isMobileDrawer ? 'min-h-control-lg' : 'h-control';
   const folderItem =
@@ -430,23 +421,6 @@ export const MailSidebar = React.memo(function MailSidebar({
               aria-hidden="true"
             />
             <span>Refresh mail</span>
-          </button>
-        )}
-        {!isMobileDrawer && keyboardShortcutsEnabled && (
-          <button
-            type="button"
-            onClick={onOpenShortcuts}
-            className={cn(folderItem, itemHeight, folderIdle, 'justify-start gap-3')}
-            title="Keyboard shortcuts cheat sheet"
-          >
-            <Keyboard
-              className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
-              aria-hidden="true"
-            />
-            <span>Shortcuts</span>
-            <kbd className="ml-auto rounded border border-border bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
-              ?
-            </kbd>
           </button>
         )}
         <button

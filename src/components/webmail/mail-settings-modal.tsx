@@ -943,7 +943,7 @@ export function GmailSettingsModal({
         <Tabs value={activeTab} onValueChange={(next) => switchTab(next as SettingsTab)} activationMode="manual" className="flex min-h-0 flex-1 flex-col">
           <TabsList aria-label="Settings sections" className="hidden lg:flex shrink-0 flex-wrap gap-2 rounded-none border-b border-border bg-card px-6">
             {settingsSections.map(({ id, label, icon: Icon }) => (
-              <TabsTrigger key={id} value={id} className="justify-start gap-2">
+              <TabsTrigger key={id} value={id} className="relative justify-start gap-2 data-[state=active]:bg-muted data-[state=active]:shadow-none data-[state=active]:after:absolute data-[state=active]:after:inset-x-3 data-[state=active]:after:bottom-0 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-foreground">
                 <Icon className="size-4 shrink-0" aria-hidden="true" />
                 {label}
                 {dirtyByTab[id] && (
@@ -962,7 +962,7 @@ export function GmailSettingsModal({
               {settingsSections.map(section => (
                 <button key={section.id} type="button" aria-current={activeTab === section.id ? 'true' : undefined}
                   onClick={() => switchTab(section.id)}
-                  className="group flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                  className="group flex min-h-14 w-full items-center gap-3 border-l-2 border-l-transparent aria-[current=true]:border-l-foreground aria-[current=true]:bg-muted px-4 py-3 text-left text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                   <section.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium leading-snug">{section.label}</span>

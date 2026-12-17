@@ -1,5 +1,7 @@
 "use client";
 
+import { UndoSendLabel } from './undo-send-label';
+
 import { useMailDensity } from '@/hooks/use-mail-density';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { extractSearchHighlightTerms, stripQuotes, tokenizeSearchQuery } from '@/lib/mail-search-parser';
@@ -470,8 +472,8 @@ export function JmapWebmailClient({
   const [settingsVersion, setSettingsVersion] = useState(0);
 
   // Collapsible sidebar sections
-  const [isAliasesExpanded, setIsAliasesExpanded] = useState(true);
-  const [isGroupsExpanded, setIsGroupsExpanded] = useState(true);
+  const [isAliasesExpanded, setIsAliasesExpanded] = useState(false);
+  const [isGroupsExpanded, setIsGroupsExpanded] = useState(false);
 
   // Gmail-style advanced search filter popover
   const [isSearchFilterOpen, setIsSearchFilterOpen] = useState(false);
@@ -2343,7 +2345,6 @@ export function JmapWebmailClient({
     setIsGroupsExpanded,
     isReadOnlySharedView,
     isRefreshing,
-    keyboardShortcutsEnabled: userSettings?.keyboardShortcuts !== false,
     normalizeAddress,
     onCloseMobileDrawer: () => setIsMobileDrawerOpen(false),
     onCompose: (aliasFilter?: string) => openComposeNew(aliasFilter),
@@ -2371,7 +2372,6 @@ export function JmapWebmailClient({
       }
     },
     onManualRefresh: () => void handleManualRefresh(),
-    onOpenShortcuts: () => setIsShortcutsHelpOpen(true),
     onOpenSettings: () => {
       setSettingsInitialTab(undefined);
       setIsSettingsModalOpen(true);
@@ -4831,12 +4831,16 @@ export function JmapWebmailClient({
                                 threadId: latestThreadMessage.threadId || null,
                               };
 
-                              const dispatchQuickReply = async () => {
+                              const dispatchQuickReply = async (announced = false) => {
                                 setIsSendingQuickReply(true);
                                 try {
                                   const res = await sendOutboundEmail(replyPayload);
                                   if (res.ok) {
-                                    toast({ title: res.deliveryState === 'queued' ? 'Reply sent for delivery' : 'Reply sent', mailMotion: 'send' });
+                                    if (res.deliveryState === 'partial') {
+                                      toast({ title: 'Some Recipients Did Not Get This Message', variant: 'destructive' });
+                                    } else if (!announced) {
+                                      toast({ title: 'Message Sent', mailMotion: 'send' });
+                                    }
                                   } else {
                                     if (stashedThreadKey) {
                                       setQuickReplyDrafts((prev) => ({ ...prev, [stashedThreadKey]: prev[stashedThreadKey] || stashedBody }));
@@ -4847,6 +4851,11 @@ export function JmapWebmailClient({
                                       variant: "destructive",
                                     });
                                   }
+                                } catch {
+                                  if (stashedThreadKey) {
+                                    setQuickReplyDrafts(prev => ({ ...prev, [stashedThreadKey]: prev[stashedThreadKey] || stashedBody }));
+                                  }
+                                  toast({ title: 'Could Not Confirm Send', description: 'Check Sent before trying again.', variant: 'destructive' });
                                 } finally {
                                   setIsSendingQuickReply(false);
                                 }
@@ -4859,6 +4868,7 @@ export function JmapWebmailClient({
                                 return;
                               }
 
+                              const deadline = Date.now() + undoSeconds * 1000;
                               let undoAvailable = true;
                               const handleBeforeUnload = (e: BeforeUnloadEvent) => {
                                 if (!undoAvailable) return;
@@ -4875,12 +4885,11 @@ export function JmapWebmailClient({
                                   window.removeEventListener('beforeunload', handleBeforeUnload);
                                 }
                                 pendingQuickSend.dismiss();
-                                void dispatchQuickReply();
+                                void dispatchQuickReply(true);
                               }, undoSeconds * 1000);
 
                               const pendingQuickSend = toast({
-                                title: 'Send pending',
-                                description: `Sending reply in ${undoSeconds} s`,
+                                title: 'Message Sent',
                                 duration: undoSeconds * 1000 + 1000,
                                 action: (
                                   <button
@@ -4900,7 +4909,7 @@ export function JmapWebmailClient({
                                       toast({ title: 'Reply cancelled — text restored' });
                                     }}
                                   >
-                                    Undo
+                                    <UndoSendLabel deadline={deadline} />
                                   </button>
                                 ),
                               });

@@ -13,6 +13,13 @@ import {
 
 const mailIcons = { archive: Archive, trash: Trash2, send: Send, schedule: CalendarClock, star: Star }
 
+// Preserve addresses, URLs and identifiers embedded in notification titles.
+function formatTitle(title: string) {
+  return title.replace(/\S+/gu, word =>
+    /[@/:_]|[.][a-z]/i.test(word) ? word : word.replace(/^([“‘"'(]*)([a-z])/, (_, prefix, letter) => prefix + letter.toUpperCase())
+  )
+}
+
 export function Toaster() {
   const { toasts } = useToast()
 
@@ -29,7 +36,7 @@ export function Toaster() {
               </span>
             )}
             <div className="min-w-0 flex-1 space-y-0.5">
-              {title && <ToastTitle>{title}</ToastTitle>}
+              {title && <ToastTitle>{typeof title === "string" ? formatTitle(title) : title}</ToastTitle>}
               {description && (
                 <ToastDescription>{description}</ToastDescription>
               )}

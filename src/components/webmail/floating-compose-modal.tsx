@@ -1,5 +1,7 @@
 "use client";
 
+import { UndoSendLabel } from './undo-send-label';
+
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useRevletMail } from '@/context/revlet-mail-context';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
@@ -1229,7 +1231,7 @@ export function FloatingComposeModal() {
     isSubmittingRef.current = false;
 
     let dispatchInProgress = false;
-    const dispatchMessage = async () => {
+    const dispatchMessage = async (announced = false) => {
       if (dispatchInProgress) return;
       dispatchInProgress = true;
       setIsSending(true);
@@ -1287,16 +1289,8 @@ export function FloatingComposeModal() {
               description: failedList || 'See Sent for details.',
               variant: 'destructive',
             });
-          } else if (result.deliveryState === 'queued') {
-            toast({
-              title: 'Sent for delivery',
-              mailMotion: 'send',
-            });
-          } else {
-            toast({
-              title: 'Message sent',
-              mailMotion: 'send',
-            });
+          } else if (!announced) {
+            toast({ title: 'Message Sent', mailMotion: 'send' });
           }
         }
       } catch {
@@ -1318,6 +1312,7 @@ export function FloatingComposeModal() {
       return;
     }
 
+    const deadline = Date.now() + undoSeconds * 1000;
     let undoAvailable = true;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (!undoAvailable) return;
@@ -1335,14 +1330,13 @@ export function FloatingComposeModal() {
       }
       undoTimeoutRef.current = null;
       pendingSend.dismiss();
-      void dispatchMessage();
+      void dispatchMessage(true);
     }, undoDelayMs);
 
     undoTimeoutRef.current = timer;
 
     const pendingSend = toast({
-      title: 'Send pending',
-      description: `Sending in ${undoSeconds} s`,
+      title: 'Message Sent',
       duration: undoDelayMs + 1000,
       action: (
         <Button
@@ -1357,11 +1351,12 @@ export function FloatingComposeModal() {
             }
             clearTimeout(timer);
             undoTimeoutRef.current = null;
+            pendingSend.dismiss();
             restoreStashedCompose();
             toast({ title: 'Send cancelled' });
           }}
         >
-          Undo
+          <UndoSendLabel deadline={deadline} />
         </Button>
       ),
     });
