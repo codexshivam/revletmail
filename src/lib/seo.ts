@@ -5,22 +5,22 @@ export const CONSOLE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
 export const SITE_NAME = 'RevletMail';
 export const ORG_NAME = 'Revlet Platform';
-export const SITE_TITLE = 'RevletMail | Custom Domain Business Email';
+export const SITE_TITLE = 'RevletMail | Custom Domain Business Email & Webmail';
 export const SITE_DESCRIPTION =
-  'Revlet Mail is fast, ad-free business webmail on your custom domain with shared team mailboxes, aliases, smart filters, and passkey security.';
+  'RevletMail is fast, ad-free business webmail on your custom domain with shared team mailboxes, aliases, smart filters, and passkey security.';
 
 /**
  * Benefit-led search and social copy for RevletMail (mail.revlet.me).
- * Titles stay concise (~<60 chars) and descriptions (~<160 chars) so they
+ * Titles stay concise (50–60 chars) and descriptions (~120–155 chars) so they
  * display cleanly in Google SERPs and link previews while tying to Revlet.
  */
 export const PAGE_SEO = {
   login: {
     path: '/login',
-    title: 'Sign In | RevletMail',
+    title: 'Sign In to RevletMail | Custom Domain Business Email',
     description:
-      'Sign in to Revlet Mail for fast, ad-free custom domain business email with shared team inboxes, passkeys, and 2-Step Verification.',
-    ogTitle: 'Sign in to Revlet Mail',
+      'Sign in to RevletMail for fast, ad-free custom domain business email with shared team inboxes, passkeys, and 2-Step Verification.',
+    ogTitle: 'Sign in to RevletMail',
     ogDescription:
       'Fast, ad-free custom domain business webmail — powered by Revlet Platform.',
     ogEyebrow: 'RevletMail Sign In',
