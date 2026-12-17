@@ -18,7 +18,7 @@
 
 ## Fast, Secure Custom-Domain Webmail Powered by JMAP, Stalwart & Amazon SES
 
-**RevletMail** (**Revlet Mail**, [`https://mail.revlet.me/login`](https://mail.revlet.me/login)) is the dedicated, multi-tenant **Enterprise Webmail & Communications Client** for **Revlet Platform** ([`https://revlet.me/`](https://revlet.me/)) and **Revlet Console** ([`https://app.revlet.me/`](https://app.revlet.me/login)). Built on **RFC 8620 / RFC 8621 JMAP**, **Stalwart Mail Server**, and **Amazon SES v2**, RevletMail gives organizations a fast, ad-free, keyboard-first webmail experience—free to start at **$0/mo** for up to **1,000 mailboxes**, **25 aliases per user**, and **unlimited incoming mail**—with native **Delegated Shared Mailboxes**, **Outbound DLP & Mail Flow Governance**, and **2-Step Verification**.
+**RevletMail** (**Revlet Mail**, [`https://mail.revlet.me/login`](https://mail.revlet.me/login)) is the dedicated, multi-tenant **Enterprise Webmail & Communications Client** for **Revlet Platform** ([`https://revlet.me/`](https://revlet.me/)) and **Revlet Admin Center** ([`https://app.revlet.me/`](https://app.revlet.me/login)). Built on **RFC 8620 / RFC 8621 JMAP**, **Stalwart Mail Server**, and **Amazon SES v2**, RevletMail gives organizations a fast, ad-free, keyboard-first webmail experience—free to start at **$0/mo** for up to **1,000 mailboxes**, **25 aliases per user**, and **unlimited incoming mail**—with native **Delegated Shared Mailboxes**, **Outbound DLP & Mail Flow Governance**, and **2-Step Verification**.
 
 Instead of forcing teams to configure legacy IMAP/SMTP desktop clients or share mailbox passwords for team addresses like `support@yourdomain.com`, Revlet Mail synchronizes directly with the Revlet Control Plane in real time:
 
