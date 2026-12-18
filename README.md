@@ -7,7 +7,7 @@
 <p>
   <a href="https://mail.revlet.me/login"><strong>Webmail Sign In</strong></a> &middot;
   <a href="https://revlet.me/mail/"><strong>Product Overview</strong></a> &middot;
-  <a href="https://revlet.me/mail/setup/"><strong>5-Step Setup Guide</strong></a> &middot;
+  <a href="https://revlet.me/docs/domain-setup/"><strong>Domain setup guide</strong></a> &middot;
   <a href="https://app.revlet.me/signup"><strong>Create Free Mailbox</strong></a> &middot;
   <a href="https://revlet.me/contact/"><strong>Help &amp; Support</strong></a>
 </p>
@@ -172,7 +172,7 @@ Revlet Mail is engineered with **Defense-in-Depth** across authentication, messa
 ## Getting Started (Self-Hosting & Local Development)
 
 ### Prerequisites
-* **Node.js**: `v20.x` or later (LTS recommended)
+* **Node.js** `24.x` (see `package.json`)
 * **npm**: `v10.x` or later
 * **Revlet Control Plane**: Running instance of `app.revlet.me` (`http://localhost:9002` in local development)
 * **Mail Stack**: Stalwart Mail Server endpoint (JMAP + SMTP) and Amazon SES v2 outbound relay
@@ -286,6 +286,7 @@ npm run start
 | `/api/auth/password` | POST | Mailbox password change with MFA step-up & session rotation |
 | `/api/auth/app-passwords` | GET/POST/DELETE | Device app-password management for IMAP/POP3/SMTP |
 | `/api/mail/emails` | GET/PATCH/POST | JMAP email query, folder/star/read mutations, & outbound submission |
+| `/api/mcp` | POST | Streamable HTTP for scoped mail tools, resources and prompts. The default Draft-Only policy blocks sending and mailbox changes. |
 | `/api/mail/events` | GET | SSE stream for real-time mailbox updates |
 | `/api/mail/scheduled` | GET/POST/PATCH/DELETE | Scheduled Send queue management |
 | `/api/mail/settings` | GET/PUT | User preferences, signatures, templates (snippets), & Sieve rules |
@@ -333,17 +334,15 @@ revletmail/
 1. Fork the repository
 2. Create a feature branch: `git checkout -b feat/your-feature`
 3. Make changes with tests
-4. Run quality checks: `npm run typecheck && npm run lint && npm run test`
-4. Submit a Pull Request with a clear description
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
+4. Run `npm run typecheck && npm run lint`. With `tsx` installed, run `node --import tsx --test tests/*.test.ts tests/*.test.mjs`.
+5. Submit a pull request describing the change and your test results.
 
 ---
 
 ## Official Ecosystem & Channels
 
-* **RevletMail (`Revlet Mail`):** [`https://mail.revlet.me/login`](https://mail.revlet.me/login) · [Product Overview](https://revlet.me/mail/) · [5-Step Setup Guide](https://revlet.me/mail/setup/)
-* **Revlet Platform:** [`https://revlet.me/`](https://revlet.me/) ([DNS Management](https://revlet.me/dns/) · [Security Whitepaper](https://revlet.me/security/whitepaper/) · [About](https://revlet.me/about/))
+* **RevletMail (`Revlet Mail`):** [`https://mail.revlet.me/login`](https://mail.revlet.me/login) · [Product Overview](https://revlet.me/mail/) · [Domain setup guide](https://revlet.me/docs/domain-setup/)
+* **Revlet Platform:** [`https://revlet.me/`](https://revlet.me/) ([Domain setup](https://revlet.me/docs/domain-setup/) · [Security Whitepaper](https://revlet.me/security-whitepaper/) · [About](https://revlet.me/company/))
 * **Revlet Console:** [`https://app.revlet.me/login`](https://app.revlet.me/login) · [`https://app.revlet.me/signup`](https://app.revlet.me/signup)
 * **Repositories:** [`codexshivam/revletmail`](https://github.com/codexshivam/revletmail) · [`codexshivam/revlet`](https://github.com/codexshivam/revlet) · [`codexshivam/revlet-website`](https://github.com/codexshivam/revlet-website)
 * **Social & Contact:** [`hello@revlet.me`](mailto:hello@revlet.me) · [X (`@revletme`)](https://x.com/revletme) · [Instagram (`@revlet.me`)](https://www.instagram.com/revlet.me) · [LinkedIn](https://www.linkedin.com/company/revlet) · [Facebook](https://www.facebook.com/revletplatform)
