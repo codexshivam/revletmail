@@ -72,7 +72,7 @@ export function McpTokens() {
   return <div className="space-y-5">
     <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
       <h2 className="flex items-center gap-2 text-base font-semibold"><KeyRound className="size-4" /> API &amp; MCP</h2>
-      <p className="text-muted-foreground">Connect an assistant to this mailbox. Use OAuth at <code className="break-all text-xs">https://mail.revlet.me/api/mcp</code> or create a personal token.</p>
+      <p className="text-muted-foreground">Connect an assistant to this mailbox. Use OAuth at <code className="break-all text-xs">https://mail.revlet.me/api/mcp</code> or create a personal token. <a href="https://revlet.me/docs/mail-mcp/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">Read setup guide</a>.</p>
       {!data && (status ? <Button variant="outline" onClick={() => load()}>Retry</Button> : <p>Checking access…</p>)}
       {data?.policy === 'disabled' && <p>Your administrator has disabled MCP access. You can still revoke tokens below.</p>}
       {data?.policy === 'draft-only' && <p>Draft-Only is active. Your organization blocks sending, scheduling and mailbox changes.</p>}
