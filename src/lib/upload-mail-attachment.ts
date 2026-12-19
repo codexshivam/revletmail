@@ -28,7 +28,7 @@ export async function uploadMailAttachment(
         resolve(request.response.attachment);
       } else {
         reject(new Error(request.response?.error || (request.status === 413
-          ? 'This file exceeds the upload limit.'
+          ? 'This file exceeds the 15 MB per-file upload limit.'
           : 'The mail server did not accept the file.')));
       }
     };
