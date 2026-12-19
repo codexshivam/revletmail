@@ -11,7 +11,7 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       {/* Top Header */}
       <header className="w-full bg-card border-b border-border px-4 sm:px-8 lg:px-12 h-workspace-header flex items-center justify-between shrink-0">
         <a
-          href="https://revlet.me/mail/"
+          href="https://revlet.me/"
           aria-label="RevletMail by Revlet Platform"
           className="flex items-center gap-2 hover:opacity-85 transition-opacity"
         >
@@ -33,7 +33,7 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       <footer className="w-full bg-card border-t border-border px-4 sm:px-8 lg:px-12 py-4 flex items-center justify-center text-xs text-muted-foreground shrink-0">
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <a
-            href="https://revlet.me/security/whitepaper/"
+            href="https://revlet.me/security-whitepaper/"
             className="hover:text-foreground transition-colors"
           >
             Security Whitepaper
