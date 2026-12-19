@@ -1,22 +1,29 @@
 # RevletMail (mail.revlet.me) — Complete Webmail Overview
 
-> `RevletMail` (`https://mail.revlet.me`) — Custom-Domain Business Webmail by Revlet Platform (`https://revlet.me`)
+> `RevletMail` (`https://mail.revlet.me`, also known as `Revlet Mail`) — Custom-Domain Business Webmail by Revlet Platform (`https://revlet.me/`)
+
+Last Updated: 2026-12-19
 
 ## Overview
-RevletMail is the dedicated business webmail application of the Revlet Platform cloud infrastructure. Designed for clarity, speed, and zero inbox advertising, RevletMail pairs custom `@yourcompany.com` email with team collaboration and built-in security.
+RevletMail is the dedicated business webmail application of the Revlet Platform, powered by Amazon Web Services. Designed for clarity, speed, and zero inbox advertising, RevletMail pairs custom `@yourcompany.com` email with Shared Inboxes, Group Mails, Draft-Only Mail MCP, Implicit-TLS external clients, and built-in compliance under flat workspace pricing.
+
+## Plans & Limits (Flat Per Organization, Unlimited Users)
+- **Standard**: `$4.99/mo` (`$49.90/yr`, save 17%) USD worldwide including Nepal; `₹400/mo` (`₹4,000/yr`) INR in India only. Includes unlimited users, unlimited Shared Inboxes & Group Mails, up to 25 aliases/user, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, Draft-Only Mail MCP, and Implicit-TLS IMAP/POP3/SMTP.
+- **Pro**: `$44.99/mo` (`$449.90/yr`, save 17%) USD worldwide including Nepal; `₹3,500/mo` (`₹35,000/yr`) INR in India only. Includes everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
 
 ## Core Capabilities
-- **Standard Open Access Plan ($0/mo)**: Supports up to 1,000 mailboxes per organization, 25 email aliases per mailbox, unlimited incoming emails, and 1,000 monthly outbound emails per organization.
-- **Shared Team Mailboxes (`/mail`)**: Authorized teammates can read and reply from `hello@`, `support@`, or `billing@` with individual sign-ins and automatic sent-copy replication.
-- **Focus, Retention & External Clients**: Full-text search, conversation threading, custom filter rules, snooze, scheduled send, undo send, tracker-pixel blocking, IMAP/POP3 with device app passwords, and automatic 14-day Spam & Trash purge.
-- **Security (`/login`)**: Hardware passkey sign-in, TOTP authenticator 2-Step Verification, and step-up checks for sensitive inbox settings.
+- **Shared Inboxes (`/mail`)**: Authorized teammates reply from `hello@`, `support@`, or `billing@` with individual passkey sign-ins, thread ownership, internal notes, and live collision guard.
+- **External Clients (`mx.revlet.me`)**: IMAP 993, POP3 995, and SMTP 465 over Implicit TLS using revocable MFA device keys (plaintext ports 110, 143, and 587 are disabled).
+- **Mail MCP (`https://mail.revlet.me/api/mcp`)**: Streamable HTTP Model Context Protocol endpoint defaulting to Draft-Only. `Allow All` requires explicit send/write scope. Permanent deletion is never exposed.
+- **Security (`/login`)**: Hardware WebAuthn passkeys, TOTP authenticator 2-Step Verification, and step-up checks for sensitive inbox settings.
 
 ## Knowledge Graph & Ecosystem
-- **Parent Brand**: Revlet Platform (`https://revlet.me/`)
-- **Founder**: Shivam Yadav (`https://revlet.me/about/`)
-- **Admin Console**: `https://app.revlet.me/login`
+- **Parent Brand**: Revlet (`Revlet Platform`, `https://revlet.me/`)
+- **Founder**: Shivam Yadav (`https://revlet.me/company/`)
+- **Founded**: December 2026
+- **Admin Center**: `https://app.revlet.me/login`
 - **Webmail Login**: `https://mail.revlet.me/login`
-- **Setup & Shared Mailboxes**: `https://revlet.me/mail/setup/` · `https://revlet.me/shared-mailboxes/`
-- **Security & Legal**: `https://revlet.me/security/whitepaper/` · `https://revlet.me/privacy/` · `https://revlet.me/terms/`
-- **Social Channels**: Instagram (`https://www.instagram.com/revlet.me`), Facebook (`https://www.facebook.com/revletplatform`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revlet`), GitHub (`https://github.com/codexshivam/revletmail`)
-- **Support**: `https://revlet.me/contact/` (`hello@revlet.me`)
+- **Docs & Features**: `https://revlet.me/docs/domain-setup/` · `https://revlet.me/shared-inbox/` · `https://revlet.me/group-inbox/` · `https://revlet.me/mail-mcp/` · `https://revlet.me/compliance/`
+- **Security & Legal**: `https://revlet.me/security-whitepaper/` · `https://revlet.me/privacy/` · `https://revlet.me/terms/`
+- **Social Channels**: Facebook (`https://www.facebook.com/revletplatform`), Instagram (`https://www.instagram.com/revlet.me`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revletme`)
+- **Support**: `https://revlet.me/support/` (`hello@revlet.me`)
