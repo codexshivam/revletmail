@@ -816,6 +816,9 @@ export function FloatingComposeModal() {
     setIsUploadingAttachment(uploadsInFlightRef.current > 0);
   };
 
+  const MAX_SINGLE_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+  const MAX_COMBINED_ATTACHMENT_BYTES = 18 * 1024 * 1024;
+
   const uploadSingleAttachment = async (rawFile: File, existingUploadId?: string, reduce = true) => {
     const generation = beginUpload();
     const uploadId = existingUploadId || crypto.randomUUID();
@@ -832,6 +835,31 @@ export function FloatingComposeModal() {
         if (optimized.wasCompressed && optimized.file.size < rawFile.size) file = optimized.file;
       }
       if (generation !== uploadGenerationRef.current || controller.signal.aborted) return false;
+
+      if (file.size > MAX_SINGLE_ATTACHMENT_BYTES) {
+        setPendingUploads((prev) => prev.filter((u) => u.id !== uploadId));
+        toast({
+          variant: 'destructive',
+          title: 'File exceeds 15 MB limit',
+          description: `${file.name} (${formatBytesCompact(file.size)}) is larger than the 15 MB per-file attachment limit.`,
+        });
+        return false;
+      }
+
+      const existingBytes = latestDraftRef.current.attachments.reduce(
+        (sum, att) => sum + (typeof att.size === 'number' ? att.size : 0),
+        0
+      );
+      if (existingBytes + file.size > MAX_COMBINED_ATTACHMENT_BYTES) {
+        setPendingUploads((prev) => prev.filter((u) => u.id !== uploadId));
+        toast({
+          variant: 'destructive',
+          title: 'Total attachment limit reached',
+          description: `Adding ${file.name} (${formatBytesCompact(file.size)}) exceeds the 18 MB total attachment limit per message.`,
+        });
+        return false;
+      }
+
       const attachment = await uploadMailAttachment(file, controller.signal, (percent) => {
         setPendingUploads((prev) => prev.map((item) => item.id === uploadId ? { ...item, percent } : item));
       });
@@ -850,6 +878,11 @@ export function FloatingComposeModal() {
       if (generation !== uploadGenerationRef.current || controller.signal.aborted) return false;
       const message = sanitizeUserError(error, 'Could not attach file. Try again.');
       setPendingUploads((prev) => prev.map((u) => u.id === uploadId ? { ...u, status: 'failed', error: message } : u));
+      toast({
+        variant: 'destructive',
+        title: `Could not attach ${rawFile.name}`,
+        description: message,
+      });
       return false;
     } finally {
       uploadControllersRef.current.delete(uploadId);
