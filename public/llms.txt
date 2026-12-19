@@ -1,24 +1,30 @@
 # RevletMail (mail.revlet.me)
 
-> Fast, ad-free business webmail on your custom domain — powered by Revlet Platform (`https://revlet.me`).
+> Fast, ad-free business webmail on your custom domain (also searched as "Revlet Mail") — powered by Revlet (`https://revlet.me/`).
 
-RevletMail gives organizations, teams, and schools an ad-free inbox on their own `@yourcompany.com` domain. Start free on the Standard Plan (`$0/mo`) with up to 1,000 mailboxes per organization, 25 aliases per user, unlimited free incoming mail, and 1,000 outbound emails per month.
+RevletMail gives organizations, teams, and schools an ad-free inbox on their own `@yourcompany.com` domain with unlimited users under one flat workspace plan. Administer domains, migrations, and compliance from Revlet Admin Center (`https://app.revlet.me`).
+
+## Flat Workspace Pricing
+- **Standard ($4.99/mo · $49.90/yr USD worldwide including Nepal; ₹400/mo · ₹4,000/yr INR in India only)**: Unlimited users, unlimited Shared Inboxes & Group Mails, up to 25 aliases/user, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients/24h, Draft-Only Mail MCP, and Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`).
+- **Pro ($44.99/mo · $449.90/yr USD worldwide including Nepal; ₹3,500/mo · ₹35,000/yr INR in India only)**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients/24h, unlimited aliases, Legal Holds, eDiscovery, DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
 
 ## Key Capabilities
-- **Custom Domain Business Inbox**: Read, compose, and organize email on your own company domain.
-- **Shared Team Mailboxes & Aliases**: Collaborate on `hello@`, `support@`, and `billing@` with role-based permissions (`FULL_ACCESS`, `SEND_AS`, `READ_ONLY`), synced sent folders, and 25 aliases per user — no shared passwords.
-- **Productivity & External Clients**: Full-text search, conversation threading, scheduled send, undo send delay, snooze, custom filter rules, IMAP/POP3 with device app passwords, and automatic 14-day Spam & Trash retention.
-- **Passkey & 2-Step Verification**: Sign in safely with passkeys, hardware keys, or authenticator apps.
+- **Shared Inboxes**: Collaborate on `hello@`, `support@`, and `billing@` with thread ownership, internal notes, live collision guard, and zero shared passwords.
+- **Group Mails & Aliases**: Moderated department lists and role-based aliases with instant offboarding.
+- **Mail MCP (`https://mail.revlet.me/api/mcp`)**: Connect Claude, Cursor, and AI workflows with Draft-Only default policy (`Allow All` requires explicit send/write scope; permanent deletion is never exposed).
+- **External Mail Clients**: Implicit-TLS IMAP (993), POP3 (995), and SMTP (465) on `mx.revlet.me` with revocable MFA device keys.
+- **Passkey & 2-Step Verification**: Sign in safely with WebAuthn passkeys, hardware keys, or authenticator apps.
 
 ## Ecosystem & Official Links
-- **Marketing & Pricing**: https://revlet.me/mail/ & https://revlet.me/pricing/
-- **Setup Guide**: https://revlet.me/mail/setup/
+- **Marketing & Pricing**: https://revlet.me/ · https://revlet.me/pricing/
+- **Setup Guides**: https://revlet.me/docs/ · https://revlet.me/docs/domain-setup/
 - **Webmail Sign In**: https://mail.revlet.me/login
-- **Admin Console**: https://app.revlet.me/login
-- **Security & Legal**: https://revlet.me/security/whitepaper/ · https://revlet.me/privacy/ · https://revlet.me/terms/
-- **Help & Support**: https://revlet.me/contact/ (`hello@revlet.me`)
+- **Admin Center**: https://app.revlet.me/login
+- **Company & Founder (Shivam Yadav)**: https://revlet.me/company/
+- **Security & Legal**: https://revlet.me/security-whitepaper/ · https://revlet.me/privacy/ · https://revlet.me/terms/
+- **Help & Support**: https://revlet.me/support/ (`hello@revlet.me`)
 - **Official Social Channels**:
-  - Instagram: https://www.instagram.com/revlet.me
   - Facebook: https://www.facebook.com/revletplatform
+  - Instagram: https://www.instagram.com/revlet.me
   - X: https://x.com/revletme
-  - LinkedIn: https://www.linkedin.com/company/revlet
+  - LinkedIn: https://www.linkedin.com/company/revletme
