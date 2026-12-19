@@ -15,6 +15,7 @@ import {
   isUpstashConfigured,
 } from '@/lib/cache/upstash';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { verifyFirebaseAppCheckToken } from '@/lib/firebase-app-check';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 
 export async function POST(req: NextRequest) {
@@ -65,16 +66,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const turnstileCheck = await verifyTurnstileToken({
-      token: body.turnstileToken,
-      expectedAction: 'mail-login',
-      clientIp: clientIp,
-    });
-    if (!turnstileCheck.ok) {
-      return NextResponse.json(
-        { ok: false, error: turnstileCheck.error || 'Security verification failed.' },
-        { status: 403 }
-      );
+    const appCheckHeader = req.headers.get('x-firebase-appcheck');
+    if (appCheckHeader) {
+      const appCheckResult = await verifyFirebaseAppCheckToken(appCheckHeader);
+      if (!appCheckResult.ok) {
+        return NextResponse.json(
+          { ok: false, error: appCheckResult.error || 'Security verification failed.' },
+          { status: 403 }
+        );
+      }
+    } else {
+      const turnstileCheck = await verifyTurnstileToken({
+        token: body.turnstileToken,
+        expectedAction: 'mail-login',
+        clientIp: clientIp,
+      });
+      if (!turnstileCheck.ok) {
+        return NextResponse.json(
+          { ok: false, error: turnstileCheck.error || 'Security verification failed.' },
+          { status: 403 }
+        );
+      }
     }
 
     const emailHash = hashKey(email);
