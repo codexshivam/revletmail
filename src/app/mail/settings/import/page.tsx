@@ -58,7 +58,14 @@ export default function SelfServiceMailImportPage() {
             Upload Archive File (up to 25 MB)
           </CardTitle>
           <CardDescription className="text-xs">
-            For organization-wide migrations from Google Workspace, Microsoft 365, or IMAP, use the Revlet Admin Console (`app.revlet.me/migrations`).
+            For organization-wide migrations from Google Workspace, Microsoft 365, or IMAP, use{" "}
+            <a href="https://app.revlet.me/migrations" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">
+              Revlet Admin Center Migrations
+            </a>{" "}
+            or read the{" "}
+            <a href="https://revlet.me/docs/zero-downtime-migration/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">
+              Zero-Downtime Migration guide
+            </a>.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
