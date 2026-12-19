@@ -7,6 +7,7 @@ import { themeBootstrapScript } from '@/components/theme/theme-preference';
 import { RevletMailTelemetryProvider } from '@/lib/firebase-telemetry';
 import { RuntimeScriptGuard } from '@/components/security/runtime-script-guard';
 import { RouteVitalsMonitor } from '@/components/webmail/route-vitals-monitor';
+import { MobileAppInstallPopup } from '@/components/webmail/mobile-app-install-popup';
 import { Toaster } from '@/components/ui/toaster';
 import { JsonLd } from '@/components/seo/json-ld';
 import {
@@ -307,6 +308,7 @@ export default async function RootLayout({
           <div id="main-content" tabIndex={-1} className="focus:outline-none">
             {children}
           </div>
+          <MobileAppInstallPopup />
           <Toaster />
         </ThemeProvider>
         <script nonce={cspNonce} src="/sw-register.js" defer />
