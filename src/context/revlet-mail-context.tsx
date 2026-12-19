@@ -396,6 +396,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   >(new Map());
 
   const syncRequestRef = React.useRef<{ generation: number; pending: boolean; promise: Promise<void> } | null>(null);
+  const folderReadyRef = React.useRef<Promise<void> | null>(null);
   const folderAbortRef = React.useRef<AbortController | null>(null);
   const searchAbortRef = React.useRef<AbortController | null>(null);
   const lastSearchParamsRef = React.useRef<{ query: string; sharedMailbox?: string; deliveryAddress?: string } | null>(null);
@@ -559,7 +560,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       const collapseThreads = userSettingsRef.current.conversationView !== false;
       const pageSize = normalizeMailPageSize(userSettingsRef.current.pageSize);
       const cachedPage = folderPageCursorRef.current.get(folder);
-      if (!options?.force && loadedFoldersRef.current.has(folder) && cachedPage?.collapseThreads === collapseThreads && cachedPage.pageSize === pageSize) {
+      if (!folderChanged && !options?.force && loadedFoldersRef.current.has(folder) && cachedPage?.collapseThreads === collapseThreads && cachedPage.pageSize === pageSize) {
         setEmailTotal(cachedPage.total);
         setHasMoreEmails(cachedPage.hasMore);
         setIsEmailsLoading(false);
@@ -593,12 +594,14 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       }
       const abortController = new AbortController();
       folderAbortRef.current = abortController;
+      let finishLoad!: () => void;
+      folderReadyRef.current = new Promise<void>(resolve => { finishLoad = resolve; });
       if (!options?.force || !cachedPage) setIsEmailsLoading(true);
       setMailSyncError(null);
       try {
         const qs = new URLSearchParams({
           folder,
-          limit: String(options?.force && cachedPage?.collapseThreads === collapseThreads && cachedPage.pageSize === pageSize
+          limit: String((folderChanged || options?.force) && cachedPage?.collapseThreads === collapseThreads && cachedPage.pageSize === pageSize
             ? Math.min(250, Math.max(pageSize, cachedPage.nextPosition))
             : pageSize),
           mode: 'summary',
@@ -725,7 +728,9 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         }
         return null;
       } finally {
+        finishLoad();
         if (folderAbortRef.current === abortController) {
+          folderReadyRef.current = null;
           folderAbortRef.current = null;
           if (!abortController.signal.aborted) setIsEmailsLoading(false);
         }
@@ -753,9 +758,17 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     const request = { generation, pending: false, promise: Promise.resolve() };
     const isCurrent = () => authGenerationRef.current === generation;
     const reconcile = async () => {
+      // A connection event can arrive before the first query has a checkpoint.
+      // Wait for the newest folder request, including any replacement after navigation.
+      while (isCurrent() && folderReadyRef.current) await folderReadyRef.current;
+      if (!isCurrent()) return;
       const sinceState = jmapStateRef.current;
       const reload = async () => {
         if (!isCurrent()) return;
+        if (folderReadyRef.current) {
+          request.pending = true;
+          return;
+        }
         const folder = activeFolderRef.current;
         loadedFoldersRef.current.clear();
         for (const key of folderPageCursorRef.current.keys()) {
@@ -1296,7 +1309,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
             return [...aliases, ...other];
           });
 
-          if (previousAccount === nextAccountKey) void loadDeferredDirectory(user);
+          if (previousAccount === nextAccountKey && hasInitializedEmailsRef.current) void loadDeferredDirectory(user);
         }
       }
     } catch (err) {
@@ -1663,7 +1676,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
       window.removeEventListener('offline', handleVisibilityOrOnline);
       window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [fetchMailbox, currentUser, loadDeferredDirectory, syncEmailDeltas, syncAuthAndDirectory]);
+  }, [fetchMailbox, currentUser, loadDeferredDirectory, syncEmailDeltas, syncAuthAndDirectory, serverSearchEmails]);
 
   // Initial O(1) authentication check from /api/auth/me (emails hydrate immediately after verified auth)
   useEffect(() => {

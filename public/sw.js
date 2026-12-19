@@ -1,5 +1,5 @@
 // RevletMail PWA Service Worker
-const CACHE_NAME = 'revletmail-static-v5';
+const CACHE_NAME = 'revletmail-static-v6';
 const STATIC_ASSETS = [
   '/offline.html',
   '/brand/revletmail-mark.svg',
