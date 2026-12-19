@@ -3,7 +3,7 @@
   "scope": "/",
   "name": "RevletMail",
   "short_name": "RevletMail",
-  "description": "Custom domain-based email service from Revlet Platform on mail.revlet.me — ad-free, fast, and passkey-secured.",
+  "description": "Custom-domain business email and webmail (RevletMail) from Revlet Platform on mail.revlet.me — ad-free, fast, and passkey-secured.",
   "start_url": "/mail/inbox",
   "display": "standalone",
   "background_color": "#F8FAFC",
