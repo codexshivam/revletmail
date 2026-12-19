@@ -152,7 +152,8 @@ export async function POST(req: NextRequest) {
     const nameHeader = req.headers.get('x-revlet-file-name');
     const contentLength = req.headers.get('content-length');
     if (contentLength && Number(contentLength) > MAX_ATTACHMENT_BYTES + (nameHeader ? 0 : 64 * 1024)) {
-      return NextResponse.json({ ok: false, error: 'Attachment exceeds the per-file limit.' }, { status: 413 });
+      const limitMb = Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024));
+      return NextResponse.json({ ok: false, error: `Attachment exceeds the ${limitMb} MB per-file limit.` }, { status: 413 });
     }
 
     let fileBody: ReadableStream<Uint8Array> | undefined;
@@ -182,7 +183,8 @@ export async function POST(req: NextRequest) {
       fileBody = file.stream();
     }
     if (declaredBytes > MAX_ATTACHMENT_BYTES) {
-      return NextResponse.json({ ok: false, error: 'Attachment exceeds the per-file limit.' }, { status: 413 });
+      const limitMb = Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024));
+      return NextResponse.json({ ok: false, error: `Attachment exceeds the ${limitMb} MB per-file limit.` }, { status: 413 });
     }
     if (!/^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/i.test(type)) type = 'application/octet-stream';
     if (DANGEROUS_DECLARED_TYPES.has(type.toLowerCase())) {
