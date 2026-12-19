@@ -913,7 +913,7 @@ export function GmailSettingsModal({
     { label: 'Privacy Policy', detail: 'How RevletMail collects and processes data', href: 'https://revlet.me/privacy/' },
     { label: 'Terms of Service', detail: 'Service terms for using RevletMail', href: 'https://revlet.me/terms/' },
     { label: 'Cookie Policy', detail: 'Essential storage and optional telemetry', href: 'https://revlet.me/cookies/' },
-    { label: 'Security Whitepaper', detail: 'Cryptographic architecture, JMAP isolation, and compliance controls', href: 'https://revlet.me/security/whitepaper/' },
+    { label: 'Security Whitepaper', detail: 'Cryptographic architecture, JMAP isolation, and compliance controls', href: 'https://revlet.me/security-whitepaper/' },
   ];
 
   useEffect(() => {
@@ -1922,7 +1922,7 @@ export function GmailSettingsModal({
                       </p>
                     </div>
                     <a
-                      href="https://revlet.me/docs/mailconfiguration#pop"
+                      href="https://revlet.me/docs/imap-smtp-configuration/"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4"
@@ -1998,7 +1998,7 @@ export function GmailSettingsModal({
                     <div className="pt-1 text-xs text-muted-foreground">
                       <span>3. Configure your email client (e.g. Outlook, Apple Mail, Thunderbird) — </span>
                       <a
-                        href="https://revlet.me/docs/mailconfiguration#pop"
+                        href="https://revlet.me/docs/imap-smtp-configuration/"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline underline-offset-4"
@@ -2020,7 +2020,7 @@ export function GmailSettingsModal({
                       </p>
                     </div>
                     <a
-                      href="https://revlet.me/docs/mailconfiguration#imap"
+                      href="https://revlet.me/docs/imap-smtp-configuration/"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4"
@@ -2176,7 +2176,7 @@ export function GmailSettingsModal({
                     <div className="pt-1 text-xs text-muted-foreground">
                       <span>Configure your email client (e.g. Outlook, Thunderbird, iPhone) — </span>
                       <a
-                        href="https://revlet.me/docs/mailconfiguration#imap"
+                        href="https://revlet.me/docs/imap-smtp-configuration/"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline underline-offset-4"
