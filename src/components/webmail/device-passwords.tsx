@@ -82,7 +82,7 @@ export function DevicePasswords({ email }: { email: string }) {
         </a>
       )}
       <a
-        href="https://revlet.me/docs/mailconfiguration#app-passwords"
+        href="https://revlet.me/docs/imap-smtp-configuration/#device-keys"
         target="_blank"
         rel="noopener noreferrer"
         className="font-medium text-foreground/90 underline underline-offset-4 hover:text-foreground"
