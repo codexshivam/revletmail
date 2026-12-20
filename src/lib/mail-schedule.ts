@@ -156,9 +156,9 @@ export async function scheduleMail(session: Pick<MailUserSession, "orgId" | "use
     });
 
     const persistData = await persistRes.json().catch(() => ({}));
-    if (!persistRes.ok || !persistData.ok) {
+    if (!persistRes.ok || persistData?.ok !== true || typeof persistData.scheduled?.id !== 'string' || !persistData.scheduled.id.trim()) {
       return NextResponse.json(
-        { ok: false, error: persistData.error || 'Could not persist scheduled email.' },
+        { ok: false, error: persistData?.error || 'Could not confirm scheduling. Check Scheduled before trying again.' },
         { status: persistRes.status >= 400 ? persistRes.status : 502 }
       );
     }

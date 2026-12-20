@@ -226,6 +226,7 @@ test('outbound calls respect sender grants, quarantine, quota and scheduled cred
     if (path === 'outbound-policy') return Response.json({ allowed, quarantined: !allowed, bodyText: 'test', bodyHtml: '' });
     if (path === 'quota') return Response.json({ ok: false, smtpCode: 451 }, { status: 429 });
     if (path === 'scheduled') {
+      assert.equal(payload.submissionId, 'retry-42');
       queuedHash = payload.mcpTokenHash;
       return Response.json({ ok: true, scheduled: { id: 'job' } });
     }
@@ -243,7 +244,7 @@ test('outbound calls respect sender grants, quarantine, quota and scheduled cred
   allowed = true;
   await assert.rejects(compose(principal, 'send', message), /limit/);
   assert.ok(paths.includes('quota'));
-  const scheduled = { ...message, sendAt: new Date(Date.now() + 86400000).toISOString() };
+  const scheduled = { ...message, submissionId: 'retry-42', sendAt: new Date(Date.now() + 86400000).toISOString() };
   await assert.rejects(compose({ ...principal, expiresAt: Date.now() + 60_000 }, 'schedule', scheduled), /expires/);
   await compose(principal, 'schedule', scheduled);
   assert.equal(queuedHash, p.hash);
