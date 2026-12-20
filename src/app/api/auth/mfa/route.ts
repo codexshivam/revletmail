@@ -17,7 +17,8 @@ import {
   SESSION_COOKIE_NAME,
   STEPUP_COOKIE_NAME,
 } from '@/lib/session';
-import { emitSiemAuditEvent } from '@/lib/governance-engine';
+import { after } from 'next/server';
+import { sendSecurityEvent, emitSiemAuditEvent } from '@/lib/governance-engine';
 import {
   resolveExpectedRpId,
   StoredPasskey,
@@ -164,6 +165,13 @@ function upgradeSessionIfPending(
     uaHash: computeUaHash(userAgent),
   };
   const nextToken = createSessionToken(upgraded);
+  const device = upgraded.uaHash;
+  if (session.mfaPending && device) {
+    after(async()=>{
+      try { await sendSecurityEvent(upgraded,{kind:'login',device}); }
+      catch { console.warn('Could not record verified mail sign-in'); }
+    });
+  }
   const secure = process.env.NODE_ENV === 'production';
   res.cookies.set({
     name: SESSION_COOKIE_NAME,

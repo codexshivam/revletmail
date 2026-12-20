@@ -7,7 +7,8 @@ import {
   SESSION_COOKIE_MAX_AGE,
   MailUserSession,
 } from '@/lib/session';
-import { emitSiemAuditEvent } from '@/lib/governance-engine';
+import { after } from 'next/server';
+import { sendSecurityEvent, emitSiemAuditEvent } from '@/lib/governance-engine';
 import { mailSecurityState } from '@/lib/mail-security-state';
 import {
   enforceRateLimit,
@@ -190,6 +191,13 @@ export async function POST(req: NextRequest) {
     };
 
     const token = createSessionToken(sessionPayload);
+  const device = sessionPayload.uaHash;
+  if (!mfaPending && device) {
+    after(async()=>{
+      try { await sendSecurityEvent(sessionPayload,{kind:'login',device}); }
+      catch { console.warn('Could not record verified mail sign-in'); }
+    });
+  }
 
     emitSiemAuditEvent({
       orgId: sessionPayload.orgId,

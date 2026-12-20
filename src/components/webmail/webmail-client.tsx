@@ -2074,6 +2074,18 @@ export function JmapWebmailClient({
     playStar(button);
   };
 
+  const reportMessage = async (kind:'spam'|'phishing') => {
+    if (!selectedEmail || isReadOnlySharedView) return;
+    try {
+      const res = await fetch('/api/mail/emails',{method:'PATCH',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({emailId:selectedEmail.id,action:'report_'+kind})});
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw Error();
+      toast({title:data.status==='Open'?'Sent for security review':'Report status · '+data.status});
+    } catch { toast({title:'Could not record report. Try again.',variant:'destructive'}); return; }
+    if (selectedEmail.folder!=='spam') await batchActionEmails([selectedEmail.id],'spam');
+  };
+
   const handleThreadMove = async (targetFolder: 'archive' | 'spam' | 'inbox' | 'trash') => {
     if (isReadOnlySharedView) {
       toast({ title: 'You can only read this mailbox', variant: 'destructive' });
@@ -4085,8 +4097,9 @@ export function JmapWebmailClient({
                             <DropdownMenuItem className="min-h-control-lg" disabled={isReadOnlySharedView} onSelect={() => openSnoozeTime('thread')}>
                               {selectedEmail.folder === 'snoozed' ? 'Change snooze time' : 'Snooze'}
                             </DropdownMenuItem>
-                            <DropdownMenuItem className="min-h-control-lg" onSelect={() => handleThreadMove('spam')}>Report spam</DropdownMenuItem>
+                            <DropdownMenuItem className="min-h-control-lg" onSelect={() => void reportMessage('spam')}>Report spam</DropdownMenuItem>
                           </>}
+                          {!isReadOnlySharedView && selectedEmail.folder !== 'drafts' && <DropdownMenuItem className="min-h-control-lg" onSelect={() => void reportMessage('phishing')}>Report phishing</DropdownMenuItem>}
                           {selectedEmail.folder === 'trash' || selectedEmail.folder === 'spam' ? (
                             <DropdownMenuItem className="min-h-control-lg text-status-error" onSelect={handleThreadDestroy}>Delete forever</DropdownMenuItem>
                           ) : selectedEmail.folder !== 'drafts' ? (

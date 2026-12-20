@@ -2,7 +2,7 @@ import { parseMailSearch } from '@/lib/mail-search-parser';
 import { requireLiveMailSession } from '@/lib/live-mail-session';
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { evaluateOutboundGovernance, emitSiemAuditEvent, fetchOrgGovernancePolicy } from '@/lib/governance-engine';
+import { sendSecurityEvent, evaluateOutboundGovernance, emitSiemAuditEvent, fetchOrgGovernancePolicy } from '@/lib/governance-engine';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
 import {
@@ -710,6 +710,20 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    if (action === 'report_phishing' || action === 'report_spam') {
+      if (emailIds.length !== 1) return NextResponse.json({ok:false},{status:400});
+      const [messageId]=emailIds;
+      const responses = await callStalwartJmap([['Email/get',{accountId,ids:[messageId],properties:['id']},'report']]);
+      const result = responses.find(([name,,tag]:any)=>name==='Email/get' && tag==='report')?.[1];
+      if (result?.accountId !== accountId || result.list?.[0]?.id !== messageId)
+        return NextResponse.json({ok:false,error:'Message unavailable.'},{status:404});
+      try {
+        const status = await sendSecurityEvent(session,{kind:action==='report_phishing'?'phishing':'spam',messageId});
+        return NextResponse.json({ok:true,status});
+      } catch {
+        return NextResponse.json({ok:false,error:'Could not record report. Try again.'},{status:503});
+      }
+    }
     if (action === 'destroy') {
       const policy = await fetchOrgGovernancePolicy(session.orgId, { fresh: true });
       if (!policy) return NextResponse.json({ ok: false, error: 'Retention policy unavailable.' }, { status: 503 });

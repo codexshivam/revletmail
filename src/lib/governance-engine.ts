@@ -190,3 +190,18 @@ export async function evaluateOutboundGovernance(input: {
   } catch {}
   return { allowed: false, policyUnavailable: true, blockReason: 'Mail policy service unavailable. Try again.', bodyText: input.bodyText, bodyHtml: input.bodyHtml };
 }
+
+export async function sendSecurityEvent(session:{orgId:string;userId:string;email:string},
+  details:{kind:'phishing'|'spam';messageId:string}|{kind:'login';device:string}) {
+  const { controlPlaneUrl, internalSecret } = getControlPlaneAuth();
+  if (!internalSecret) throw Error('Security reporting unavailable');
+  const response = await fetch(controlPlaneUrl+'/api/mail/v1/governance',{
+    method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000),
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+internalSecret},
+    body:JSON.stringify({type:'security',orgId:session.orgId,actorUid:session.userId,actorEmail:session.email,...details}),
+  });
+  if (!response.ok) throw Error('Report unavailable');
+  const result=await response.json();
+  if (result.ok!==true || !['Open','Resolved','Dismissed','Recorded'].includes(result.status)) throw Error('No receipt');
+  return result.status as string;
+}
