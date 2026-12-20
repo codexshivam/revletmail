@@ -72,6 +72,7 @@ async function runDispatch(req: NextRequest) {
 
     const outcomes = await Promise.allSettled(jobs.map(async (job) => {
       const result = await submitOutboundMail({
+        channel: 'Scheduled',
         orgId: String(job.orgId || ''),
         actorUid: String(job.actorUid || job.ownerEmail || ''),
         ownerEmail: String(job.ownerEmail || ''),

@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { JmapAttachment } from '@/types/schema';
+import { linkWarning } from '@/lib/link-safety';
 import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 
 interface SandboxedEmailBodyProps {
@@ -283,6 +284,16 @@ export function SandboxedEmailBody({
           } else {
             link.setAttribute('target', '_blank');
             link.setAttribute('rel', 'noopener noreferrer');
+            const warning = linkWarning(href, link.textContent || '');
+            if (warning) {
+              const confirmLink = (event: MouseEvent) => {
+                if (!window.confirm(`Check this destination before continuing. Open ${warning}?`)) {
+                  event.preventDefault();
+                }
+              };
+              link.onclick = confirmLink;
+              link.onauxclick = confirmLink;
+            }
           }
         });
         const imgs = doc.querySelectorAll('img');

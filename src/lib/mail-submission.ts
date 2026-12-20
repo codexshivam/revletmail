@@ -382,6 +382,7 @@ export async function resolveAuthoritativeAttachments(params: {
 }
 
 export async function submitOutboundMail(params: {
+  channel?: 'Webmail' | 'Mobile' | 'MCP' | 'Scheduled';
   orgId: string;
   actorUid: string;
   ownerEmail: string;
@@ -495,7 +496,12 @@ export async function submitOutboundMail(params: {
   const cidRewrittenHtml = rewriteInlineImagesToCid(rawHtmlBase, resolvedAttachments);
 
   // 4. Enforce organization DLP & transport governance using server-verified attachment metadata
+  const stableSubmissionId =
+    (params.submissionId && /^[a-zA-Z0-9_-]{1,128}$/.test(params.submissionId) ? params.submissionId : '') ||
+    `sub-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
+
   const gov = await evaluateOutboundGovernance({
+    channel: params.channel || 'Mail API', traceId: stableSubmissionId,
     orgId: params.orgId,
     actorUid: params.actorUid,
     senderEmail,
@@ -576,10 +582,6 @@ export async function submitOutboundMail(params: {
     return { ok: false, status: 500, error: 'Outbound quota service configuration missing.' };
   }
 
-  const stableSubmissionId =
-    (params.submissionId && /^[a-zA-Z0-9_-]{1,128}$/.test(params.submissionId) ? params.submissionId : '') ||
-    `sub-${Date.now().toString(36)}-${crypto.randomBytes(6).toString('hex')}`;
-
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(params.orgId)) {
     return { ok: false, status: 400, error: 'Invalid organization identifier.' };
   }
@@ -621,6 +623,8 @@ export async function submitOutboundMail(params: {
         actorUid: params.actorUid,
         ownerEmail: params.ownerEmail,
         recipients: allRecipients,
+        channel: params.channel || 'Mail API',
+        visibleRecipients: [...cleanTo, ...cleanCc],
         webmailReservation: true,
       }),
       signal: AbortSignal.timeout(5000),

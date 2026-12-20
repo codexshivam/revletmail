@@ -217,27 +217,18 @@ const siteSchema = {
       inLanguage: 'en',
       isAccessibleForFree: false,
       offers: [
-        {
-          '@type': 'Offer',
-          name: 'Standard Plan',
-          price: '4.99',
-          priceCurrency: 'USD',
-          availability: 'https://schema.org/InStock',
-          url: `${MARKETING_URL}/pricing/`,
-          description:
-            'Unlimited users, 25 aliases per user, unlimited incoming email, unlimited Group Mails and Shared Inboxes, Implicit-TLS IMAP/POP3/SMTP, Draft-Only Mail MCP, and 1,000 monthly outbound sends (hard stop, zero overages). $4.99/mo USD worldwide including Nepal; ₹400/mo INR in India only.',
-        },
-        {
-          '@type': 'Offer',
-          name: 'Pro Plan',
-          price: '44.99',
-          priceCurrency: 'USD',
-          availability: 'https://schema.org/InStock',
-          url: `${MARKETING_URL}/pricing/`,
-          description:
-            'Unlimited users and aliases, 25,000 monthly outbound sends (hard stop, zero overages), Legal Holds, eDiscovery, DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support. $44.99/mo USD worldwide including Nepal; ₹3,500/mo INR in India only.',
-        },
-      ],
+        { name: 'Standard', USD: ['4.99', '49.90'], INR: ['400', '4000'], NPR: ['400', '4000'] },
+        { name: 'Pro', USD: ['44.99', '449.90'], INR: ['3500', '35000'], NPR: ['3500', '35000'] },
+        { name: 'Enterprise', USD: ['149.99', '1499.90'], INR: ['12500', '125000'], NPR: ['12500', '125000'] },
+      ].flatMap(plan => (['USD', 'INR', 'NPR'] as const).flatMap(currency =>
+        plan[currency].map((price, annual) => ({
+          '@type': 'Offer', price, priceCurrency: currency,
+          name: plan.name + (annual ? ' annual' : ' monthly'),
+          ...(currency === 'USD' ? { ineligibleRegion: ['IN', 'NP'] } : { eligibleRegion: currency === 'INR' ? 'IN' : 'NP' }),
+          url: 'https://revlet.me/pricing/',
+          priceSpecification: { '@type': 'UnitPriceSpecification', price, priceCurrency: currency,
+            billingDuration: 1, unitCode: annual ? 'ANN' : 'MON' },
+        })))),
       image: `${SITE_URL}/login/opengraph-image`,
       screenshot: `${SITE_URL}/login/opengraph-image`,
       publisher: { '@id': `${MARKETING_URL}/#organization` },

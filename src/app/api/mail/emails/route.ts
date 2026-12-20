@@ -748,6 +748,7 @@ export async function PATCH(req: NextRequest) {
       if (!recipient || recipient !== message?.from?.[0]?.email?.toLowerCase() || message.keywords?.$mdnsent)
         return NextResponse.json({ ok: false, error: 'No eligible read receipt request.' }, { status: 400 });
       const result = await submitOutboundMail({
+        channel: req.headers.get('user-agent')?.startsWith('RevletMailMobile/') ? 'Mobile' : 'Webmail',
         accountId, orgId: session.orgId, actorUid: session.userId, ownerEmail: session.email,
         fromEmail: session.email, to: [recipient], subject: `Read: ${String(message.subject || '(no subject)').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 494)}`,
         bodyText: 'Your message was displayed.', submissionId: `mdn-${createHash('sha256').update(JSON.stringify([session.userId, id])).digest('hex')}`,
@@ -876,6 +877,7 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await submitOutboundMail({
+        channel: req.headers.get('user-agent')?.startsWith('RevletMailMobile/') ? 'Mobile' : 'Webmail',
       orgId: session.orgId,
       actorUid: session.userId,
       ownerEmail: session.email,

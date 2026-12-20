@@ -5,8 +5,8 @@
 RevletMail gives organizations, teams, and schools an ad-free inbox on their own `@yourcompany.com` domain with unlimited users under one flat workspace plan. Administer domains, migrations, and compliance from Revlet Admin Center (`https://app.revlet.me`).
 
 ## Flat Workspace Pricing
-- **Standard ($4.99/mo · $49.90/yr USD worldwide including Nepal; ₹400/mo · ₹4,000/yr INR in India only)**: Unlimited users, unlimited Shared Inboxes & Group Mails, up to 25 aliases/user, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients/24h, Draft-Only Mail MCP, and Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`).
-- **Pro ($44.99/mo · $449.90/yr USD worldwide including Nepal; ₹3,500/mo · ₹35,000/yr INR in India only)**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients/24h, unlimited aliases, Legal Holds, eDiscovery, DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
+- **Standard ($4.99/mo · $49.90/yr USD globally; ₹400/mo · ₹4,000/yr INR in India only)**: Unlimited users, unlimited Shared Inboxes & Group Mails, up to 25 aliases/user, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients/24h, Draft-Only Mail MCP, and Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`).
+- **Pro ($44.99/mo · $449.90/yr USD globally; ₹3,500/mo · ₹35,000/yr INR in India only)**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients/24h, unlimited aliases, Legal Holds, eDiscovery, DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
 
 ## Key Capabilities
 - **Shared Inboxes**: Collaborate on `hello@`, `support@`, and `billing@` with thread ownership, internal notes, live collision guard, and zero shared passwords.
@@ -28,3 +28,8 @@ RevletMail gives organizations, teams, and schools an ad-free inbox on their own
   - Instagram: https://www.instagram.com/revlet.me
   - X: https://x.com/revletme
   - LinkedIn: https://www.linkedin.com/company/revletme
+
+## Regional rates per organization
+- Standard costs USD 4.99 monthly or 49.90 annually, INR 400 monthly or 4,000 annually in India, and NPR 400 monthly or 4,000 annually in Nepal.
+- Pro costs USD 44.99 monthly or 449.90 annually, INR 3,500 monthly or 35,000 annually in India, and NPR 3,500 monthly or 35,000 annually in Nepal.
+- Enterprise costs USD 149.99 monthly or 1,499.90 annually, INR 12,500 monthly or 125,000 annually in India, and NPR 12,500 monthly or 125,000 annually in Nepal. Contact sales at hello@revlet.me.

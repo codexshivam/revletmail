@@ -361,3 +361,6 @@ References to third-party platforms and technologies (such as Amazon SES, Cloudf
 
 ### No Warranty & Limitation of Liability
 As set forth in Sections 7 and 8 of the [Apache License, Version 2.0](LICENSE), this software is provided on an **"AS IS"** basis without warranties or conditions of any kind, either express or implied, and neither the copyright holders nor contributors shall be liable for any damages arising from its use, to the fullest extent permitted by applicable law.
+## Email Log Search
+
+Admin Center owns delivery search at `/services/email/logs`. Deploy its ingestion and Firestore configuration before this client. The outbound submission helper tags web, mobile, direct MCP and scheduled submissions and sends only To and Cc as visible addresses alongside the protected envelope. Preserve the submission ID on retries. See the Admin Center runbook `docs/email-log-search.md`.

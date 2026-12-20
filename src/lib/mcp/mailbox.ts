@@ -183,7 +183,7 @@ export async function compose(p: Principal, mode: 'draft' | 'send' | 'schedule',
   const { to, cc, bcc, subject, sendAt, submissionId } = input;
   const message = { to, cc, bcc, subject, fromEmail, bodyText, sendAt, submissionId, ...headers };
   if (mode === 'send') {
-    const result = await submitOutboundMail({ ...message, orgId: p.orgId, actorUid: p.userId, ownerEmail: p.email,
+    const result = await submitOutboundMail({ ...message, channel: 'MCP', orgId: p.orgId, actorUid: p.userId, ownerEmail: p.email,
       accountId: await resolveStalwartAccountIdForSession(p) });
     if (result.ok) return { deliveryState: result.deliveryState, submissionId: result.submissionId,
       emailId: result.emailId, failedRecipients: result.failedRecipients?.length || 0 };

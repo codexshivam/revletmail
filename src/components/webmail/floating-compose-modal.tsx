@@ -1092,12 +1092,22 @@ export function FloatingComposeModal() {
     return true;
   };
 
+  const confirmExternal = (addresses: string[]) => {
+    const own = selectedIdentity.email.split('@').pop()?.toLowerCase();
+    const domains = [...new Set(addresses.map(address => address.split('@').pop()?.toLowerCase()))]
+      .filter(domain => domain && domain !== own);
+    return !domains.length || window.confirm(
+      `This message includes recipients outside ${own}. Review the addresses before sending to ${domains.join(', ')}. Continue?`
+    );
+  };
+
   const handleScheduleSend = async (presetLabel: string, scheduleDate: Date, confirmed = false) => {
     if (isSubmittingRef.current) return;
     if (!ensureAttachmentsReady()) return;
 
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'schedule', label: presetLabel, date: scheduleDate }, confirmed)) return;
+    if (!confirmExternal([...finalTo, ...finalCc, ...finalBcc])) return;
 
     if (!scheduledSubmissionIdRef.current) {
       scheduledSubmissionIdRef.current = crypto.randomUUID();
@@ -1192,6 +1202,7 @@ export function FloatingComposeModal() {
 
     const { valid, finalTo, finalCc, finalBcc } = validateComposeRecipients();
     if (!valid || !validateSubjectForDelivery({ type: 'send' }, confirmed)) return;
+    if (!confirmExternal([...finalTo, ...finalCc, ...finalBcc])) return;
 
     const stableSubmissionId = composeState.retrySubmissionId || crypto.randomUUID();
 

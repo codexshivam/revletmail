@@ -157,6 +157,8 @@ export async function getPersistedSiemEvents(orgId: string): Promise<SiemAuditEv
 }
 
 export async function evaluateOutboundGovernance(input: {
+  channel?: string;
+  traceId?: string;
   orgId: string;
   actorUid: string;
   senderEmail: string;
@@ -167,7 +169,7 @@ export async function evaluateOutboundGovernance(input: {
   subject: string;
   bodyText: string;
   bodyHtml: string;
-  attachments?: Array<{ name: string; filenameVerified?: boolean }>;
+  attachments?: Array<{ name: string; type?: string; filenameVerified?: boolean }>;
 }): Promise<{
   allowed: boolean;
   quarantined?: boolean;
@@ -181,7 +183,7 @@ export async function evaluateOutboundGovernance(input: {
     const res = await fetch(controlPlaneUrl + '/api/mail/v1/outbound-policy', {
       method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: { Authorization: 'Bearer ' + internalSecret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...input, attachments: input.attachments?.map(({ name, filenameVerified }) => ({ name, filenameVerified })) }),
+      body: JSON.stringify({ ...input, attachments: input.attachments?.map(({ name, type, filenameVerified }) => ({ name, type, filenameVerified })) }),
     });
     const policy = await res.json();
     if (res.ok && typeof policy.allowed === 'boolean' && typeof policy.bodyText === 'string' && typeof policy.bodyHtml === 'string') return policy;
