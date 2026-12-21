@@ -1,0 +1,168 @@
+From d3a54ae39e57bb3ad733a6f981319039f8aafcde Mon Sep 17 00:00:00 2001
+From: Release Verification <release-verification@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 08:19:57 +0545
+Subject: [PATCH] Exercise interrupted offboarding and reviewed retry on a
+ Firestore emulator
+
+---
+ tests/offboarding-emulator.integration.ts | 124 ++++++++++++++++++++++
+ tests/offboarding-emulator.md             |  16 +++
+ 2 files changed, 140 insertions(+)
+ create mode 100644 tests/offboarding-emulator.integration.ts
+ create mode 100644 tests/offboarding-emulator.md
+
+diff --git a/tests/offboarding-emulator.integration.ts b/tests/offboarding-emulator.integration.ts
+new file mode 100644
+index 0000000..bd7e683
+--- /dev/null
++++ b/tests/offboarding-emulator.integration.ts
+@@ -0,0 +1,124 @@
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { mock } from 'node:test';
++import { fileURLToPath } from 'node:url';
++import { deleteApp, initializeApp } from 'firebase-admin/app';
++import { getFirestore } from 'firebase-admin/firestore';
++
++async function run() {
++  assert.match(process.env.FIRESTORE_EMULATOR_HOST || '', /^127\.0\.0\.1:\d+$/);
++  assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
++  const app = initializeApp({ projectId: 'demo-revlet-release' });
++  const adminDb = getFirestore(app);
++  const orgId = 'alpha-' + randomUUID();
++  const uid = 'departing';
++  const owner = 'owner';
++  const email = 'departing@alpha.test';
++  const alias = 'alias@alpha.test';
++  const retained = 'retained@alpha.test';
++  const domain = 'alpha.test';
++  const org = adminDb.doc('organizations/' + orgId);
++  const mailbox = org.collection('mailUsers').doc(uid);
++  const grants = org.collection('mailSharedMailboxes').doc('shared');
++  const group = org.collection('mailGroups').doc('group');
++  const staffMember = org.collection('members').doc(uid);
++  const team = adminDb.collection('teamMembers').doc(orgId);
++  const device = mailbox.collection('appPasswords').doc('test-device');
++  const provider = new Map([['shared@alpha.test', [email, retained]], ['group@alpha.test', [alias, retained]]]);
++  let lease = false;
++  let failDuringGroupUpdate = true;
++  let sharedAttempts = 0;
++  let groupAttempts = 0;
++  mock.module(fileURLToPath(new URL('../src/firebase/admin.ts', import.meta.url)), { namedExports: { adminDb } });
++  mock.module(fileURLToPath(new URL('../src/lib/cache/upstash.ts', import.meta.url)), { namedExports: { invalidateOrgCache: async () => {} } });
++  mock.module(fileURLToPath(new URL('../src/app/actions/auth-helper.ts', import.meta.url)), { namedExports: {
++    verifyUserOrgAccess: async (token: string, requestedOrg: string) => {
++      if (token !== 'owner-fixture' || requestedOrg !== orgId) throw Error('Fixture caller not authorized');
++      return { uid: owner, orgData: { ownerId: owner }, permissions: ['Org: Admin'] };
++    },
++    hasOrgPermission: (permissions: string[], permission: string) => permissions.includes(permission),
++    assertStepUpMfa: (actor: string, token: string) => {
++      if (actor !== owner || token !== 'step-up-fixture') throw Error('Fixture step-up required');
++    },
++  } });
++  mock.module(fileURLToPath(new URL('../src/lib/mail-app-passwords.ts', import.meta.url)), { namedExports: {
++    updateDevices: async (requestedOrg: string, requestedUid: string, change: unknown) => {
++      assert.equal(requestedOrg, orgId);
++      assert.equal(requestedUid, uid);
++      assert.deepEqual(change, { revoke: 'all' });
++      await device.delete();
++    },
++  } });
++  mock.module(fileURLToPath(new URL('../src/lib/mail-internal.ts', import.meta.url)), { namedExports: {
++    assertActiveMailDomainBinding: async () => domain,
++    reserveMailRoutingChange: async () => {
++      assert.equal(lease, false);
++      lease = true;
++      return async () => { lease = false; };
++    },
++    logMailAuditEvent: async ({ action }: { action: string }) => { await org.collection('mailAuditLogs').add({ action }); },
++    syncStalwartSharedMailboxPrincipal: async ({ email, delegates }: { email: string; delegates: { email: string }[] }) => {
++      assert.equal(lease, true);
++      sharedAttempts++;
++      provider.set(email, delegates.map(d => d.email));
++    },
++  } });
++  mock.module(fileURLToPath(new URL('../src/lib/email/groups.ts', import.meta.url)), { namedExports: {
++    syncStalwartGroupPrincipal: async ({ groupEmail, memberEmails }: { groupEmail: string; memberEmails: string[] }) => {
++      assert.equal(lease, true);
++      groupAttempts++;
++      if (failDuringGroupUpdate) throw Error('Synthetic provider interruption');
++      provider.set(groupEmail, memberEmails);
++    },
++  } });
++  try {
++    await Promise.all([
++      org.set({ ownerId: owner, memberIds: [uid], memberEmails: [email] }),
++      mailbox.set({ status: 'suspended', primaryEmail: email, aliases: [alias], role: 'ADMIN' }),
++      device.set({ active: true }),
++      staffMember.set({ email }),
++      team.set({ email, memberUid: uid, organizationIds: [orgId, 'other-tenant'],
++        orgPermissions: { [orgId]: ['Email: Admin'], 'other-tenant': ['Email: Use'] } }),
++      grants.set({ email: 'shared@alpha.test', delegates: [{ email }, { email: retained }] }),
++      group.set({ name: 'Group', groupEmail: 'group@alpha.test', memberEmails: [alias, retained] }),
++    ]);
++    const { previewOffboarding, finishOffboarding } = await import('../src/app/actions/offboarding');
++    const preview = async () => JSON.stringify(await previewOffboarding('owner-fixture', orgId, uid));
++    const initial = await preview();
++    await assert.rejects(finishOffboarding('owner-fixture', orgId, uid, initial, 'no-step-up'), /step-up required/);
++    await assert.rejects(finishOffboarding('unauthorized-fixture', orgId, uid, initial, 'step-up-fixture'), /not authorized/);
++    await assert.rejects(finishOffboarding('owner-fixture', orgId, uid, initial, 'step-up-fixture'), /provider interruption/);
++    const midway = await mailbox.get();
++    assert.equal(midway.get('offboardingPending'), true);
++    assert.equal(midway.get('status'), 'suspended');
++    assert.equal(midway.get('role'), 'MEMBER');
++    assert.ok(midway.get('sessionsRevokedAt') > 0);
++    assert.equal(lease, false);
++    assert.equal((await staffMember.get()).exists, false);
++    assert.equal((await device.get()).exists, false);
++    assert.deepEqual((await team.get()).get('organizationIds'), ['other-tenant']);
++    assert.deepEqual((await team.get()).get('permissions'), ['Email: Use']);
++    assert.deepEqual(provider.get('shared@alpha.test'), [retained]);
++    assert.deepEqual(provider.get('group@alpha.test'), [alias, retained]);
++    assert.deepEqual((await grants.get()).get('delegates'), [{ email: retained }]);
++    assert.deepEqual((await group.get()).get('memberEmails'), [alias, retained]);
++    await assert.rejects(finishOffboarding('owner-fixture', orgId, uid, initial, 'step-up-fixture'), /Review the updated permissions/);
++    failDuringGroupUpdate = false;
++    await finishOffboarding('owner-fixture', orgId, uid, await preview(), 'step-up-fixture');
++    assert.equal((await mailbox.get()).get('offboardingPending'), false);
++    assert.equal((await mailbox.get()).get('status'), 'suspended');
++    assert.deepEqual(provider.get('group@alpha.test'), [retained]);
++    assert.deepEqual((await group.get()).get('memberEmails'), [retained]);
++    assert.equal(sharedAttempts, 1);
++    assert.equal(groupAttempts, 2);
++    assert.equal(lease, false);
++    const audit = (await org.collection('mailAuditLogs').get()).docs.map(doc => doc.get('action'));
++    assert.equal(audit.filter(action => action === 'OFFBOARD_TEAM_ACCESS_REMOVED').length, 1);
++    assert.equal(audit.filter(action => action === 'MAIL_OFFBOARDING_COMPLETED').length, 1);
++    console.log('Offboarding interruption and reviewed retry passed against real Firestore emulator; provider, auth/step-up, device revocation, domain binding, cache, lease and audit adapter are fixture boundaries.');
++  } finally {
++    await adminDb.terminate();
++    await deleteApp(app);
++  }
++}
++run().catch(error => { console.error(error); process.exitCode = 1; });
+diff --git a/tests/offboarding-emulator.md b/tests/offboarding-emulator.md
+new file mode 100644
+index 0000000..5309f57
+--- /dev/null
++++ b/tests/offboarding-emulator.md
+@@ -0,0 +1,16 @@
++# Offboarding interruption integration check
++
++Run only from the Revlet Admin checkout with locked dependencies and no real credentials. Verified with Node 24.24.0, Java 25 and Firestore emulator 1.23.0. Start a fresh disposable emulator, for example:
++
++    java -jar /path/to/cloud-firestore-emulator-v1.23.0.jar --host 127.0.0.1 --port 18085
++
++From the checkout:
++
++    env -u GOOGLE_APPLICATION_CREDENTIALS FIRESTORE_EMULATOR_HOST=127.0.0.1:18085 \
++      node --experimental-test-module-mocks --import tsx tests/offboarding-emulator.integration.ts
++
++Stop the emulator afterward; the script uses a random organization ID and a demo project. Relevant Admin base: 63eeba7cf3341e26b4156a191a7acf90280301c7. No settings from a production environment are required.
++
++The script invokes the actual preview and finish server actions and uses real Firestore emulator document reads, transaction, write preconditions, and team-access audit write. It injects one group-provider interruption after shared grant removal then requires a fresh reviewed retry. It checks the suspended mailbox, downgraded role and revocation timestamp, preservation of the other tenant's membership and permission, durable per-group/shared updates, unaffected recipients, no repeated shared provider update, and one completed action.
++
++Stubs: caller authorization and MFA adapter, active domain binding, cache invalidation, routing lease adapter, device provider, Stalwart JMAP updates, and generic mail audit adapter. These fixtures do not test live tokens, device credentials, distributed leases, SMTP recipient delivery, holds, scheduled jobs or hosted acceptance.
+-- 
+2.56.1
+
