@@ -1,5 +1,7 @@
 # RevletMail Release 1 implementation status
 
+**21 December, 02:28 UTC** — [Restricted SMTP and routing runner](../../mail-path-runner.md) verified direct delivery, filter rejection, temporary deferral and list revocation. Release remains NO-GO.
+
 **Release 1: NO-GO.** [Current acceptance matrix](revletmail-release-1-verification-matrix.md) and [hosted acceptance runbook](../../hosted-acceptance-runbook.md). This update credits the new evidence at its actual level and keeps prior acceptance rows.
 
 - **Phase 0:** [Pinned cross-zone restore](https://github.com/codexshivam/revletmail/blob/49a7ff20dc1b48fedba323ca32f80d5be1c4a4b0/release-one/aws-cross-zone.md) recovered a fresh synthetic Stalwart snapshot from ap-south-1a to a separate ap-south-1b host with separate storage. Four mailboxes, 20 folders, four messages and three attachments reconciled. The key was ephemeral; the reported 10.72s/19.71s timings end at container launch, not restored service. Real recovery point/time, primary-account-loss and key custody remain open. [Private MFA emulator fixture](https://github.com/codexshivam/revletmail/blob/763b54c8c111890a84e331ead0c45b2679780fc4/release-one/mfa-emulator-acceptance.patch) exercised real Admin handlers for synthetic sign-in, TOTP enrollment, an HttpOnly session, missing step-up denial, cookie clearing and disabled-account rejection; no hosted browser, real Firebase Auth, passkey or recovery acceptance.

@@ -1,5 +1,7 @@
 # Release 1 independent acceptance matrix
 
+**21 December, 02:28 UTC** — [Restricted SMTP and routing runner](../../mail-path-runner.md) verified direct delivery, filter rejection, temporary deferral and list revocation. Release remains NO-GO.
+
 **21 December follow-up.** [Pinned AWS cross-zone evidence](https://github.com/codexshivam/revletmail/blob/49a7ff20dc1b48fedba323ca32f80d5be1c4a4b0/release-one/aws-cross-zone.md) adds a passed separate-host synthetic restore and a connected, anonymous hosted HTTP run. Neither establishes full release acceptance. Payment-provider verification is explicitly deferred by the owner; Enterprise remains Contact sales only.
 
 **Release gate: NO-GO.** This records an independent run on 21 December 2026 against handoffs `837d76b`, `a5ed121`, and `49a7ff2`. "Local" means synthetic offline, browser, or emulator checks; "component" means the installed AWS publisher; neither means hosted release acceptance. A hosted run backed by emulators still does not verify real Firebase Auth, deployed rules or indexes, or the signed-in product. `Open` means the full scenario is not accepted, even if part passed. Package 27 is a separate pilot; do not enable unknown verdicts.

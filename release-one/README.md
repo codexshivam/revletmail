@@ -1,5 +1,7 @@
 # Dot remote instructions
 
+**21 December, 02:28 UTC** — [Restricted SMTP and routing runner](mail-path-runner.md) verified direct delivery, filter rejection, temporary deferral and list revocation. Release remains NO-GO.
+
 Read [the latest recovery and review branch update](remote-update.md) before running the checks.
 
 Use the private codexshivam/revletmail branch release-one-handoff. The six documents are under release-one. Read AGENTS.md and all five files in docs/plans. This page supersedes Mac-only instructions for remote work. Use your own authenticated GitHub session. Never paste credentials. The handoff branch is a reference copy. Develop on separate branches from each product's current main.
