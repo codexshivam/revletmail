@@ -1322,7 +1322,7 @@ export function JmapWebmailClient({
         return;
       }
 
-      // '!' -> Report spam (or Not spam if already in Spam)
+      // '!' -> Move to Spam (or Inbox if already in Spam)
       if (e.key === '!') {
         e.preventDefault();
         if (checkedIds.size > 0) {
@@ -2881,8 +2881,8 @@ export function JmapWebmailClient({
                         type="button"
                         onClick={() => void handleBatch('spam')}
                         className="h-8 w-8 grid place-items-center text-muted-foreground hover:bg-status-pending-surface hover:text-status-pending transition-colors"
-                        aria-label="Report spam"
-                        title="Report spam"
+                        aria-label="Move to Spam"
+                        title="Move to Spam"
                       >
                         <AlertOctagon className="w-3.5 h-3.5" />
                       </button>
@@ -2924,7 +2924,7 @@ export function JmapWebmailClient({
                             <DropdownMenuSubContent className="w-56">{renderSnoozeChoices('selection')}</DropdownMenuSubContent>
                           </DropdownMenuSub>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem className="min-h-10 text-status-error" onSelect={() => void handleBatch('spam')}>Report spam</DropdownMenuItem>
+                          <DropdownMenuItem className="min-h-10 text-status-error" onSelect={() => void handleBatch('spam')}>Move to Spam</DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -3040,8 +3040,8 @@ export function JmapWebmailClient({
                         type="button"
                         onClick={() => handleThreadMove('spam')}
                         className="size-8 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground grid place-items-center transition-colors"
-                        title="Report spam"
-                        aria-label="Report spam"
+                        title="Move to Spam"
+                        aria-label="Move to Spam"
                       >
                         <AlertOctagon className="w-4 h-4" />
                       </button>
@@ -4223,7 +4223,7 @@ export function JmapWebmailClient({
                         }
                         className="px-2 py-1 rounded-md bg-card border border-status-pending/35 text-status-pending hover:bg-status-pending-surface font-semibold transition-colors"
                       >
-                        Report not spam
+                        Move to Inbox
                       </button>
                       <button
                         type="button"
