@@ -1,0 +1,54 @@
+# Hosted Release 1 execution ledger
+
+**Decision: NO-GO.** This ledger is for the existing isolated staging environment only. Read the [hosted runbook](hosted-acceptance-runbook.md) and [matrix](docs/plans/revletmail-release-1-verification-matrix.md). Handoff `cdfc30425d3f3fda508b86e0ac0be25a39088763`; prior verified matrix `2a48cd8bb078fb4cd20c6f1c028187101cc5ecae`. Do not rerun the pinned checks merely to fill out this ledger.
+
+## Evidence carried forward
+
+| Receipt (UTC) | Actual observation | Scope boundary |
+| --- | --- | --- |
+| [Signed-in API · 21 Dec 02:53:49](https://github.com/codexshivam/revlet-stage-evidence/blob/8920ce8cae3c91d7866ee8762c060c56bbbc6744/signed-in.md) | Admin bearer 200; webmail fixture cookie 200, MFA pending 403, same active cookie after suspension 401. | Firebase emulators and private loopback. Did not issue a browser cookie or complete MFA. |
+| [Mail path and list · 21 Dec 02:28:29](https://github.com/codexshivam/revlet-stage-evidence/blob/bd865e8a45477dc635a8417c53edb1053dc0ea3a/mail-path.md) | Clean DATA accepted and found once; flagged rejected; outage deferred; direct provider list revocation delivered only to retained recipient. | Not application submission, same-message queue retry, or offboarding-driven revocation. |
+| [Cross-zone integrity · published 21 Dec 02:06:37](https://github.com/codexshivam/revletmail/blob/49a7ff20dc1b48fedba323ca32f80d5be1c4a4b0/release-one/aws-cross-zone.md) | Four accounts, 20 folders, four messages and three attachments matched after separate-host synthetic restore. | Publication time, not drill start. Manual archive and ephemeral key; partial timing through launch, not independent scheduled recovery. |
+| [Component heartbeat · 21 Dec 03:14:04](https://github.com/codexshivam/revlet-stage-evidence/blob/96f217e5701de68c246943616328c1a6b384e1f8/latest.md) | PASS for existing private-network, scanner, Redis, Mailpit, JMAP, and cold-copy checks. | Did not send fresh mail or exercise the application stack. Shows execution at the reported time, not current availability or final spend. |
+
+## Open gates and exact acceptance records
+
+The private GitHub publisher offers only smoke, mail-path, recovery and signed-in API operations. The older SSH handoff requires the existing authorized AWS login and original network access; that helper and the needed AWS/SSH configuration were not available in this execution environment. No alternate private browser endpoint or scheduled recovery access was published.
+
+| ID | Expected observations (record separately) | Actual hosted result |
+| --- | --- | --- |
+| H1 · Browser identity | Actual Admin and webmail login forms issue sessions; MFA enrolls, rejects invalid challenge, accepts valid challenge; reset reaches isolated capture and completes; approved last-admin recovery restores access; second active client cannot use the revoked session. | **Not run.** No authorized in-network browser route and no disposable recovery fixtures through the fixed API publisher. The API receipt and local Chromium result are partial only. |
+| H2 · Tenant permissions | Owner, Help Desk and ordinary employee in two tenants match the documented role matrix. Record allowed search, denied out-of-scope access, redacted fields, audit actor/action, and cross-tenant cursor rejection. Capture effective isolated rules, index and TTL if supported by the deployment. | **Not run.** Fixed publisher has a single synthetic org/session path, not a two-tenant role workflow. Local Auth/Firestore checks are partial evidence. |
+| H3 · Application delivery | Send only to the capture domains using the app. Correlate one submission ID through policy, per-recipient timeline, applicable quota move, and actual mailbox counts/hashes. Retry the same operation and record exactly one final delivery per intended recipient. | **Not run.** Fixed SMTP runner bypasses signed-in submission and application logs/quota; there is no app retry control through it. |
+| H4 · Hosted quarantine | Use an approved synthetic original with attachment and To/Cc/Bcc. Verify role denial and authorized interactive step-up, unchanged hold/no delivery while the scanner is unavailable or sender suspended, clean rescan, exactly one release despite replay, attachment digest match and Bcc metadata redaction. | **Not run.** Fixed branches cannot drive the hosted reviewer or scanner/provider integration for this workflow. Local admin action passed with simulated downstream services. |
+| H5 · Hosted interrupted offboarding | Record a checkpoint after one reversible access removal; stop at that step via approved fixture control and resume from a fresh review. Compare provider forwarding/removal, retained recipient receipt, active-client rejection, hold audit and no access revival after reactivation. | **Not run.** Fixed branches do not invoke offboarding; direct mailing-list removal and local interruption/hold checks are not end-to-end evidence. |
+| H6 · Independent scheduled recovery | Select a scheduled DB snapshot and its immutable matching blob manifest retained outside primary-account dependencies. Record redacted custody attestation and reference time. Restore to the approved isolated target, verify hashes and healthy synthetic send/receive, and compare observed RPO and RTO to 24h and 4h. | **Not run.** The available restore fixture is manual and cannot read an independently retained scheduled point or attest independent custody. |
+
+## Operator checkpoints and stop conditions
+
+- **H1–H2:** Record two separate active browser contexts. Verify actual product-issued sessions and recovery delivery to the isolated sink; distinguish backup-code acceptance from password reset and last-admin recovery. For each role, record only redacted allow/deny outcomes, field categories and audit actor/action. Never copy tokens or raw mail into the ledger.
+- **H3–H4:** Keep the same queue/submission ID on the replay. Record `traceId`, `messageId`, optional provider/SMTP queue ID, event order, quota state and actual JMAP counts. For the hold, capture redacted status, scan verdict and disposition. Confirm zero write/dispatch for pre-queue rejects; no increased count after replay; correct attachment SHA-256 after release; no Bcc disclosure. Unexpected or ambiguous provider disposition remains pending until reconciled; do not resend blindly. Restore any scoped staging scanner change in the same run.
+- **H5:** Record the interruption checkpoint after a completed removal, then verify it stayed removed while pending and was not performed again on retry. Record retained and revoked route results within the same bounded delivery window, outstanding sessions/jobs after reactivation, and the legal-hold refusal/audit. Never test irreversible deletion against a real account.
+- **H6:** Record protected restore reference, job/manifest versions and digests, independent storage and custody attestation, time of simulated loss, selected point and time of healthy authenticated send/receive. Use UTC for each event; report elapsed times, not only container startup. If the independently retained matching pair is unavailable, stop and record the block.
+
+## Operator handoff
+
+1. Confirm the approved cumulative USD 25 cap has room and the existing isolated host/restore target are still approved and present. No new resources, no public exposure, no production connection and no extension of the scheduled shutdown. If capacity is gone, record the block instead of substituting production.
+2. The AWS-authorized owner/operator must run inside the current private environment, or give a staging-scoped private execution route to the existing host. Use staging-only identities in both test tenants, approved synthetic delivery and reset capture, and operator-only controls for the scanner/outage and offboarding checkpoint. Keep auth material, cookies and mailbox contents out of receipts and chat.
+3. The independent backup custodian must make an already-retained scheduled synthetic recovery point and its corresponding immutable manifest available to the isolated operator and attest recovery access independent of the primary account. Record a redacted custodian role/reference; do not publish key material.
+4. Publish redacted outcomes to the private evidence repo. Every row must include its UTC start and completion, exact Admin/webmail build commits (or explicit N/A), revision/config identifier, expected and actual result, request or drill ID, and immutable evidence path. Note blocked, failed, and skipped separately.
+5. Preserve scheduled teardown. The AWS owner confirms actual termination, final spend, and removal of the temporary publisher identity. No payment verification or mobile builds; Enterprise remains Contact sales.
+
+### Copy for each result
+
+```text
+Gate / substep:
+Result: PASS | FAIL | BLOCKED | SKIPPED
+UTC start / completion:
+Exact Admin and webmail commits; staging build/config revision:
+Synthetic tenant/role aliases; redacted correlation or drill ID:
+Expected:
+Actual (statuses, receipt counts or digests; no secret material):
+Evidence (private repository, immutable commit and path):
+Open follow-up / owner:
+```
