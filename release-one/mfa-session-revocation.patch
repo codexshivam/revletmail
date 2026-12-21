@@ -1,0 +1,90 @@
+From cf356bf326bc52c3da5fd2eefb1ff9d59419ce85 Mon Sep 17 00:00:00 2001
+From: Release Acceptance <release-review@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 08:20:04 +0545
+Subject: [PATCH] Add synthetic pending MFA and session revocation acceptance
+ fixture
+
+---
+ firebase.release-one-revocation.json         | 14 ++++++
+ tests/mfa-revocation-emulator.integration.ts | 48 ++++++++++++++++++++
+ 2 files changed, 62 insertions(+)
+ create mode 100644 firebase.release-one-revocation.json
+ create mode 100644 tests/mfa-revocation-emulator.integration.ts
+
+diff --git a/firebase.release-one-revocation.json b/firebase.release-one-revocation.json
+new file mode 100644
+index 0000000..32ba947
+--- /dev/null
++++ b/firebase.release-one-revocation.json
+@@ -0,0 +1,14 @@
++{
++  "firestore": {
++    "rules": "firestore.rules",
++    "indexes": "firestore.indexes.json"
++  },
++  "emulators": {
++    "auth": { "host": "127.0.0.1", "port": 29299 },
++    "firestore": { "host": "127.0.0.1", "port": 28280 },
++    "hub": { "host": "127.0.0.1", "port": 24401 },
++    "logging": { "host": "127.0.0.1", "port": 24501 },
++    "ui": { "enabled": false },
++    "singleProjectMode": true
++  }
++}
+diff --git a/tests/mfa-revocation-emulator.integration.ts b/tests/mfa-revocation-emulator.integration.ts
+new file mode 100644
+index 0000000..1a02d8d
+--- /dev/null
++++ b/tests/mfa-revocation-emulator.integration.ts
+@@ -0,0 +1,48 @@
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { setTimeout as delay } from 'node:timers/promises';
++import { NextRequest } from 'next/server';
++async function run() {
++  const host = process.env.FIREBASE_AUTH_EMULATOR_HOST;
++  assert.equal(host, '127.0.0.1:29299');
++  assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:28280');
++  assert.equal(process.env.FIREBASE_PROJECT_ID, 'demo-revlet-release');
++  assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
++  const { adminAuth, adminDb } = await import('../src/firebase/admin');
++  const { GET, POST } = await import('../src/app/api/auth/mfa/route');
++  const uid = randomUUID(), password = randomUUID(), email = uid + '@alpha.test';
++  await adminAuth.createUser({ uid, email, password, emailVerified: true });
++  const login = async () => {
++    const res = await fetch('http://' + host + '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo', {
++      method: 'POST', headers: { 'content-type': 'application/json' },
++      body: JSON.stringify({ email, password, returnSecureToken: true }),
++    });
++    assert.equal(res.status, 200);
++    return (await res.json()).idToken as string;
++  };
++  const signedIn = await login();
++  const origin = 'http://localhost:9002';
++  const req = (token: string, post = false) => new NextRequest(origin + '/api/auth/mfa', {
++    method: post ? 'POST' : 'GET',
++    headers: { authorization: 'Bearer ' + token, origin, 'content-type': 'application/json' },
++    ...(post ? { body: JSON.stringify({ action: 'totp_setup' }) } : {}),
++  });
++  await adminDb.collection('organizations').doc(uid).set({ ownerId: uid, enforceMfa: true });
++  assert.equal((await POST(req(signedIn, true))).status, 200);
++  const active = await GET(req(signedIn));
++  assert.equal(active.status, 200);
++  const pending = await active.json();
++  assert.equal(pending.enforceMfa, true);
++  assert.equal(pending.hasEnrolledMfa, false);
++  assert.equal(pending.mfaSessionVerified, false);
++  await delay(1100); // Firebase timestamps have second precision.
++  await adminAuth.revokeRefreshTokens(uid);
++  assert.equal((await GET(req(signedIn))).status, 401);
++  assert.equal((await POST(req(signedIn, true))).status, 401);
++  const fresh = await GET(req(await login()));
++  assert.equal(fresh.status, 200);
++  assert.equal((await fresh.json()).mfaSessionVerified, false);
++  await adminDb.terminate();
++  console.log('PASS MFA pending is not enrolled or verified; old active bearer denied on GET and POST after revocation; fresh bearer remains MFA pending.');
++}
++run().catch(error => { console.error(error); process.exit(1); });
+-- 
+2.56.1
+
