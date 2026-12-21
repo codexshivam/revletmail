@@ -1,4 +1,4 @@
-From 0bc6a7f03f454d99947ab386ad2362d8eed079e8 Mon Sep 17 00:00:00 2001
+From 5e7ac02c069a06eff376e1511119a10791a2ee41 Mon Sep 17 00:00:00 2001
 From: Release Verification <release-verification@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 07:27:51 +0545
 Subject: [PATCH] Keep uncertain DNS results separate from drift and healthy
@@ -6,8 +6,8 @@ Subject: [PATCH] Keep uncertain DNS results separate from drift and healthy
 
 ---
  src/lib/email/domains.ts          |  51 +++++++---
- tests/mail-domain-monitor.test.ts | 152 ++++++++++++++++++++++++++++++
- 2 files changed, 188 insertions(+), 15 deletions(-)
+ tests/mail-domain-monitor.test.ts | 155 ++++++++++++++++++++++++++++++
+ 2 files changed, 191 insertions(+), 15 deletions(-)
  create mode 100644 tests/mail-domain-monitor.test.ts
 
 diff --git a/src/lib/email/domains.ts b/src/lib/email/domains.ts
@@ -105,10 +105,10 @@ index f0211b5..8d7b069 100644
      }
 diff --git a/tests/mail-domain-monitor.test.ts b/tests/mail-domain-monitor.test.ts
 new file mode 100644
-index 0000000..d57750f
+index 0000000..b2fd422
 --- /dev/null
 +++ b/tests/mail-domain-monitor.test.ts
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,155 @@
 +import assert from 'node:assert/strict';
 +import dns from 'node:dns/promises';
 +import test, { type TestContext } from 'node:test';
@@ -253,13 +253,16 @@ index 0000000..d57750f
 +  const check = monitorMailDomains();
 +  await new Promise<void>(resolve => setImmediate(resolve));
 +  assert.equal(f.lookups.length, 4);
++  const readHealth = () => f.state.mailDnsHealth;
 +  t.mock.timers.tick(2499);
-+  assert.equal(f.state.mailDnsHealth, undefined);
++  assert.equal(readHealth(), undefined);
 +  t.mock.timers.tick(1);
 +  assert.deepEqual(await check, { checked: 1, failed: 0, attention: 1 });
-+  assert.equal(f.state.mailDnsHealth.status, 'unknown');
-+  assert.deepEqual(f.state.mailDnsHealth.missing, []);
-+  assert.equal(f.state.mailDnsHealth.lastHealthy, null);
++  const observed = readHealth();
++  assert.ok(observed);
++  assert.equal(observed.status, 'unknown');
++  assert.deepEqual(observed.missing, []);
++  assert.equal(observed.lastHealthy, null);
 +});
 -- 
 2.56.1
