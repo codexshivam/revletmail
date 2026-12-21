@@ -215,10 +215,9 @@ export async function POST(req: NextRequest) {
     });
 
     return response;
-  } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: 'An unexpected authentication error occurred.' },
-      { status: 500 }
-    );
+  } catch (error) {
+    // Rate-limit and trusted-device lookups can fail before a session exists.
+    console.error('Webmail sign-in unavailable', error instanceof Error ? error.name : 'UnknownError');
+    return loginFailure(temporaryLoginFailure());
   }
 }
