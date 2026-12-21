@@ -8,6 +8,8 @@
 
 **Release gate: NO-GO.** This records an independent run on 21 December 2026 against handoffs `837d76b`, `a5ed121`, `49a7ff2`, `e92bd9a`, and `cdfc304`. "Local" means synthetic offline, browser, or emulator checks; "component" means the installed AWS publisher; neither means hosted release acceptance. A hosted run backed by emulators still does not verify real Firebase Auth, deployed rules or indexes, or the signed-in product. `Open` means the full scenario is not accepted, even if part passed. Package 27 is a separate pilot; do not enable unknown verdicts.
 
+**21 December, 03:14:04 UTC — [Latest pinned component heartbeat](https://github.com/codexshivam/revlet-stage-evidence/blob/96f217e5701de68c246943616328c1a6b384e1f8/latest.md): PASS, component only.** The [hosted execution ledger](../../hosted-execution-ledger.md) preserves prior receipt commits and UTC times and lists the six hosted gates as **Not run** with expected observations and exact access blockers. The fixed runner does not perform those workflows. No previous tests were repeated or promoted to full acceptance. Billing remains deferred; Enterprise remains Contact sales.
+
 ## Phase 0: Establish the baseline
 
 | Package | Acceptance scenario | Verified level and remaining evidence |
