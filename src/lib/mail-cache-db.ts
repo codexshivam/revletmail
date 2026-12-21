@@ -11,6 +11,9 @@ const STORE_NAME = 'mailbox_snapshots';
 const LEGACY_DB_NAME = 'revletmail_cache_v1';
 const LEGACY_LOCALSTORAGE_KEY = 'revletmail_platform_state_v1';
 const AUTH_CHANNEL_NAME = 'revletmail_auth_sync_v1';
+// A BroadcastChannel only excludes its sending object, not other objects in
+// this document. Mark messages so our own provider does not sign itself out.
+const AUTH_BROADCAST_SENDER = globalThis.crypto?.randomUUID?.() ?? String(Math.random());
 const AUTH_CLEAR_STORAGE_PING = 'revletmail_auth_clear_ping';
 
 export interface MailboxSnapshot<T = unknown> {
@@ -255,7 +258,7 @@ export function broadcastAuthClear(reason: AuthClearReason): void {
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       const ch = new BroadcastChannel(AUTH_CHANNEL_NAME);
-      ch.postMessage({ type: 'AUTH_CLEAR', reason, ts: Date.now() });
+      ch.postMessage({ type: 'AUTH_CLEAR', reason, ts: Date.now(), sender: AUTH_BROADCAST_SENDER });
       ch.close();
     }
   } catch {
@@ -276,7 +279,7 @@ export function subscribeAuthClear(onClear: (reason: AuthClearReason) => void): 
     if (typeof BroadcastChannel !== 'undefined') {
       ch = new BroadcastChannel(AUTH_CHANNEL_NAME);
       ch.onmessage = (ev) => {
-        if (ev.data?.type === 'AUTH_CLEAR') {
+        if (ev.data?.type === 'AUTH_CLEAR' && ev.data.sender !== AUTH_BROADCAST_SENDER) {
           onClear((ev.data.reason as AuthClearReason) || 'logout');
         }
       };
