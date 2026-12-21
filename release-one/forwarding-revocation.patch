@@ -1,4 +1,4 @@
-From a479e0bd9dea065dc4b776aeb7fd8adf6f6feb6b Mon Sep 17 00:00:00 2001
+From 240f92c14a646158114be2f8c3a5f8ad279a1a3c Mon Sep 17 00:00:00 2001
 From: Release Verification <release-verification@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 07:57:25 +0545
 Subject: [PATCH] Normalize and preflight forwarding approval revocations
@@ -62,7 +62,7 @@ index 42beb0e..d076da2 100644
    } finally {await release();}
  }
 diff --git a/src/lib/mail-protection.ts b/src/lib/mail-protection.ts
-index dfbee12..3009e9b 100644
+index dfbee12..a328231 100644
 --- a/src/lib/mail-protection.ts
 +++ b/src/lib/mail-protection.ts
 @@ -44,3 +44,28 @@ export function burstState(previous:any,now:number,recipients:number,limit:numbe
@@ -80,7 +80,7 @@ index dfbee12..3009e9b 100644
 +export function planForwardingRevocation<T>(
 +  domainName: string,
 +  revoked: ReadonlySet<string>,
-+  rows: readonly { record: T; groupEmail: unknown; name: string | undefined; memberEmails: unknown }[],
++  rows: readonly { record: T; groupEmail: unknown; name: unknown; memberEmails: unknown }[],
 +) {
 +  return rows.flatMap(({ record, groupEmail, name, memberEmails }) => {
 +    const group = address.safeParse(groupEmail);
@@ -90,7 +90,7 @@ index dfbee12..3009e9b 100644
 +    }
 +    const retained = members.data.filter(email => !revoked.has(email));
 +    return retained.length < members.data.length
-+      ? [{ record, groupEmail: group.data, name, memberEmails: retained }]
++      ? [{ record, groupEmail: group.data, name: typeof name === 'string' ? name : '', memberEmails: retained }]
 +      : [];
 +  });
 +}
