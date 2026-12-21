@@ -1,0 +1,124 @@
+From e878c749acf76c5f9ff4f763325b1fec28b55c1a Mon Sep 17 00:00:00 2001
+From: Release Acceptance <release-review@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 08:19:45 +0545
+Subject: [PATCH] Verify quarantine review permissions with isolated Firebase
+ identities
+
+---
+ firebase.quarantine-role-acceptance.json      | 14 ++++
+ ...uarantine-review-acceptance.integration.ts | 82 +++++++++++++++++++
+ 2 files changed, 96 insertions(+)
+ create mode 100644 firebase.quarantine-role-acceptance.json
+ create mode 100644 tests/quarantine-review-acceptance.integration.ts
+
+diff --git a/firebase.quarantine-role-acceptance.json b/firebase.quarantine-role-acceptance.json
+new file mode 100644
+index 0000000..9c69de0
+--- /dev/null
++++ b/firebase.quarantine-role-acceptance.json
+@@ -0,0 +1,14 @@
++{
++  "firestore": {
++    "rules": "firestore.rules",
++    "indexes": "firestore.indexes.json"
++  },
++  "emulators": {
++    "auth": { "host": "127.0.0.1", "port": 29399 },
++    "firestore": { "host": "127.0.0.1", "port": 28380 },
++    "hub": { "host": "127.0.0.1", "port": 25440 },
++    "logging": { "host": "127.0.0.1", "port": 25540 },
++    "ui": { "enabled": false },
++    "singleProjectMode": true
++  }
++}
+diff --git a/tests/quarantine-review-acceptance.integration.ts b/tests/quarantine-review-acceptance.integration.ts
+new file mode 100644
+index 0000000..52348b5
+--- /dev/null
++++ b/tests/quarantine-review-acceptance.integration.ts
+@@ -0,0 +1,82 @@
++// Local-only synthetic acceptance: no scanner, mail provider, browser, or hosted deployment.
++import assert from 'node:assert/strict';
++import {randomUUID} from 'node:crypto';
++import {Timestamp} from 'firebase-admin/firestore';
++
++async function run() {
++  assert.equal(process.env.FIREBASE_PROJECT_ID,'demo-revlet-quarantine');
++  const authHost=process.env.FIREBASE_AUTH_EMULATOR_HOST;
++  assert.equal(authHost,'127.0.0.1:29399');
++  assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:28380');
++  assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS,undefined);
++
++  const {adminAuth,adminDb}=await import('../src/firebase/admin');
++  const {createStepUpToken}=await import('../src/lib/mfa');
++  const {resolveQuarantineItem}=await import('../src/app/actions/email-governance');
++  const suffix=randomUUID();
++
++  async function identity(role:string) {
++    const uid=role+'-'+suffix, email=role+'@alpha.test', password=randomUUID();
++    await adminAuth.createUser({uid,email,password,emailVerified:true});
++    const res=await fetch('http://'+authHost+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',{
++      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email,password,returnSecureToken:true}),
++    });
++    assert.equal(res.status,200);
++    const {idToken}=await res.json() as {idToken:string};
++    assert.ok(idToken);
++    return {uid,idToken,stepUp:createStepUpToken({uid,email,method:'totp'})};
++  }
++  try {
++    const [owner,desk,security,scoped,other]=await Promise.all(['owner','desk','security','scoped','other'].map(identity));
++    const alphaId='alpha-'+suffix, betaId='beta-'+suffix;
++    const alpha=adminDb.collection('organizations').doc(alphaId), beta=adminDb.collection('organizations').doc(betaId);
++    const items=alpha.collection('mailQuarantine');
++    const held=items.doc('held'), expired=items.doc('expired'), betaHeld=beta.collection('mailQuarantine').doc('held');
++    const item={status:'quarantined',sender:'synthetic@alpha.test',subject:'redaction-fixture'};
++    await Promise.all([
++      alpha.set({ownerId:owner.uid,domain:'alpha.test',mailServiceActive:true,mailPlanTier:'pro'}),
++      beta.set({ownerId:other.uid,domain:'beta.test',mailServiceActive:true,mailPlanTier:'pro'}),
++      alpha.collection('members').doc(desk.uid).set({status:'Active',permissions:['HelpDesk: Admin']}),
++      alpha.collection('members').doc(security.uid).set({status:'Active',permissions:['Security: Admin']}),
++      alpha.collection('members').doc(scoped.uid).set({status:'Active',permissions:['Security: Admin'],domainScope:{mode:'specific',domains:['alpha.test']}}),
++      adminDb.collection('mailDomainBindings').doc('alpha.test').set({orgId:alphaId}),
++      held.set({...item,expireAt:Timestamp.fromMillis(Date.now()+86400000)}),
++      expired.set({...item,expireAt:Timestamp.fromMillis(Date.now()-86400000)}),
++      betaHeld.set(item),
++    ]);
++
++    const reject = async (who:typeof owner,orgId:string,stepUp?:string) => {
++      const result=await resolveQuarantineItem(who.idToken,orgId,'held','deleted',stepUp);
++      assert.equal(result.success,false);
++    };
++    await reject(desk,alphaId,desk.stepUp);
++    await reject(scoped,alphaId,scoped.stepUp);
++    await reject(other,alphaId,other.stepUp);
++    await reject(owner,betaId,owner.stepUp);
++    await reject(owner,alphaId);
++    await reject(owner,alphaId,security.stepUp);
++    assert.equal((await held.get()).get('status'),'quarantined');
++    assert.equal((await betaHeld.get()).get('status'),'quarantined');
++    assert.equal((await alpha.collection('mailAuditLogs').get()).size,0);
++    assert.equal((await beta.collection('mailAuditLogs').get()).size,0);
++
++    const expiredResult=await resolveQuarantineItem(owner.idToken,alphaId,'expired','released',owner.stepUp);
++    assert.equal(expiredResult.success,false);
++    assert.match('error' in expiredResult?String(expiredResult.error):'',/expired/);
++    assert.equal((await expired.get()).get('status'),'quarantined');
++    const accepted=await resolveQuarantineItem(security.idToken,alphaId,'held','deleted',security.stepUp);
++    assert.equal(accepted.success,true,JSON.stringify(accepted));
++    assert.equal((await held.get()).get('status'),'deleted');
++    const audit=await alpha.collection('mailAuditLogs').get();
++    assert.equal(audit.size,1);
++    assert.equal(audit.docs[0].get('action'),'QUARANTINE_DELETED');
++    assert.equal(audit.docs[0].get('target'),'held');
++    assert.equal(audit.docs[0].get('actorUid'),security.uid);
++    assert.doesNotMatch(JSON.stringify(audit.docs[0].data()),/redaction-fixture|synthetic@alpha/);
++    assert.equal((await betaHeld.get()).get('status'),'quarantined');
++    console.log('PASS actual review handler: permissions, org-wide scope, tenant, actor-bound step-up, expired release guard, synthetic dismissal, and redacted Pro audit');
++  } finally {
++    await adminDb.terminate();
++  }
++}
++run().catch(error=>{console.error(error);process.exitCode=1;});
+-- 
+2.56.1
+
