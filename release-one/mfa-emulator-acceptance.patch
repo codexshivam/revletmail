@@ -1,0 +1,97 @@
+From 5335e73bb328347bc6751e7057a10a3fdeff717a Mon Sep 17 00:00:00 2001
+From: Release Acceptance <release-review@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 08:00:50 +0545
+Subject: [PATCH] Add isolated signed-in MFA acceptance fixture
+
+---
+ firebase.release-one-mfa.json     | 14 ++++++++
+ tests/mfa-emulator.integration.ts | 56 +++++++++++++++++++++++++++++++
+ 2 files changed, 70 insertions(+)
+ create mode 100644 firebase.release-one-mfa.json
+ create mode 100644 tests/mfa-emulator.integration.ts
+
+diff --git a/firebase.release-one-mfa.json b/firebase.release-one-mfa.json
+new file mode 100644
+index 0000000..fde30aa
+--- /dev/null
++++ b/firebase.release-one-mfa.json
+@@ -0,0 +1,14 @@
++{
++  "firestore": {
++    "rules": "firestore.rules",
++    "indexes": "firestore.indexes.json"
++  },
++  "emulators": {
++    "auth": { "host": "127.0.0.1", "port": 29199 },
++    "firestore": { "host": "127.0.0.1", "port": 28180 },
++    "hub": { "host": "127.0.0.1", "port": 24400 },
++    "logging": { "host": "127.0.0.1", "port": 24500 },
++    "ui": { "enabled": false },
++    "singleProjectMode": true
++  }
++}
+diff --git a/tests/mfa-emulator.integration.ts b/tests/mfa-emulator.integration.ts
+new file mode 100644
+index 0000000..70fb9e9
+--- /dev/null
++++ b/tests/mfa-emulator.integration.ts
+@@ -0,0 +1,56 @@
++import assert from 'node:assert/strict';
++import { randomUUID } from 'node:crypto';
++import { NextRequest } from 'next/server';
++
++async function run() {
++  const host = process.env.FIREBASE_AUTH_EMULATOR_HOST || '';
++  assert.equal(host, '127.0.0.1:29199');
++  assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:28180');
++  assert.equal(process.env.FIREBASE_PROJECT_ID, 'demo-revlet-release');
++  assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
++  assert.equal(process.env.REVLET_ACCOUNTS_FROM, 'invalid-fixture');
++  const { adminAuth, adminDb } = await import('../src/firebase/admin');
++  const { generateTotpCodeForCounter } = await import('../src/lib/mfa');
++  const { GET, POST, DELETE } = await import('../src/app/api/auth/mfa/route');
++  const uid = randomUUID(), password = randomUUID();
++  const email = uid + '@alpha.test';
++  await adminAuth.createUser({ uid, email, password, emailVerified: true });
++  const login = await fetch('http://' + host + '/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo', {
++    method: 'POST', headers: {'content-type':'application/json'},
++    body: JSON.stringify({email,password,returnSecureToken:true}),
++  });
++  assert.equal(login.status, 200);
++  const { idToken } = await login.json();
++  const origin = 'http://localhost:9002';
++  const req = (method:string, body?:object, cookie?:string) => new NextRequest(origin + '/api/auth/mfa', {
++    method, headers:{authorization:'Bearer '+idToken, origin,'content-type':'application/json', ...(cookie ? {cookie} : {})},
++    ...(body ? {body:JSON.stringify(body)} : {}),
++  });
++  const first = await GET(req('GET'));
++  assert.equal(first.status,200);
++  assert.equal((await first.json()).hasEnrolledMfa,false);
++  const setup = await POST(req('POST',{action:'totp_setup'}));
++  assert.equal(setup.status,200);
++  const {secret} = await setup.json();
++  assert.ok(secret);
++  const enroll = await POST(req('POST',{action:'totp_enable',code:generateTotpCodeForCounter(secret,Math.floor(Date.now()/30000))}));
++  assert.equal(enroll.status,200);
++  const setCookie = enroll.headers.get('set-cookie') || '';
++  assert.match(setCookie,/HttpOnly/i);
++  const cookie = setCookie.split(';')[0];
++  const withCookie = await GET(req('GET',undefined,cookie));
++  assert.equal(withCookie.status,200);
++  const state = await withCookie.json();
++  assert.equal(state.hasEnrolledMfa,true);
++  assert.equal(state.mfaSessionVerified,true);
++  assert.equal((await POST(req('POST',{action:'totp_disable'}))).status,403);
++  const signedOut = await DELETE(req('DELETE',undefined,cookie));
++  assert.equal(signedOut.status,200);
++  assert.match(signedOut.headers.get('set-cookie') || '',/Max-Age=0/i);
++  assert.equal((await (await GET(req('GET'))).json()).mfaSessionVerified,false);
++  await adminAuth.updateUser(uid,{disabled:true});
++  assert.equal((await GET(req('GET',undefined,cookie))).status,401);
++  await adminDb.terminate();
++  console.log('PASS signed-in TOTP enrollment, HttpOnly session, step-up denial, cookie clearing and disabled account denial (Auth/Firestore emulators; Next route handlers)');
++}
++run().catch(e=>{ console.error(e); process.exit(1); });
+-- 
+2.56.1
+
