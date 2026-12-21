@@ -1,5 +1,7 @@
 # Release 1 independent acceptance matrix
 
+**21 December follow-up.** [Cross-zone restore and hosted application results](../../aws-cross-zone.md) extend the earlier evidence. The decision remains NO-GO. Provider verification is deferred.
+
 **Release gate: NO-GO.** This records an independent run on 21 December 2026 against handoffs `837d76b` and `a5ed121`. "Local" means synthetic offline, browser, or emulator checks; "component" means the installed AWS publisher; neither means hosted release acceptance. `Open` means the full scenario is not accepted, even if part passed. Package 27 is a separate pilot; do not enable unknown verdicts.
 
 ## Phase 0: Establish the baseline

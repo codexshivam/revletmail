@@ -1,5 +1,7 @@
 # RevletMail Release 1 implementation status
 
+**21 December follow-up.** [Cross-zone restore and hosted application results](../../aws-cross-zone.md) extend the earlier evidence. The decision remains NO-GO. Provider verification is deferred.
+
 **Partial production rollout on 20 December 2026.** The [Release 1 backlog](revletmail-enterprise-backlog.md) covers packages 00–34. Deployment evidence below applies to specific services. The phase acceptance checks remain open.
 
 ## Staging update on 21 December 2026
