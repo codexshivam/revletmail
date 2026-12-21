@@ -27,6 +27,11 @@ The handoff also reports that hosted mail trace and MFA exercises passed after e
 
 **Partial production rollout on 20 December 2026.** The [Release 1 backlog](revletmail-enterprise-backlog.md) covers packages 00–34. Deployment evidence below applies to specific services. The phase acceptance checks remain open.
 
+
+## Release decision checkpoint · 2026-12-21 06:12:25 UTC
+
+**NO-GO.** H1 browser authentication/recovery, H2 tenant isolation/deployed Firestore, H3 application delivery/quotas, H4 hosted quarantine, H5 interrupted offboarding and H6 independent scheduled recovery are all **BLOCKED / not run**. See the [acceptance matrix](revletmail-release-1-verification-matrix.md) and [execution ledger](../../hosted-execution-ledger.md) for preserved evidence and owner actions. No new product tests, release product changes, AWS mutations, or deployments were performed. Source verification confirms all 18 approved website price points (USD, INR, NPR) and Enterprise Contact sales. Provider purchases and renewals are **SKIPPED (owner deferred)**; live billing effectiveness is unverified. Cumulative staging charges, termination, and temporary publisher access retirement are unverified.
+
 ## Staging update on 21 December 2026
 
 See the [Dot handoff](release-one-dot.md) for the temporary host, expiry, verified component checks and remaining integration work. Two mail domains, four test mailboxes, direct capture, local SMTP delivery, cross-account denial and a cold-copy comparison passed. Full application and encrypted recovery drills remain open.
