@@ -6,7 +6,18 @@
 
 See the [Dot handoff](release-one-dot.md) for the temporary host, expiry, verified component checks and remaining integration work. Two mail domains, four test mailboxes, direct capture, local SMTP delivery, cross-account denial and a cold-copy comparison passed. Full application and encrypted recovery drills remain open.
 
-## Production observations
+## Independent remote verification on 21 December 2026
+
+**Release 1 remains NO-GO.** See the [requirement-by-requirement verification matrix](revletmail-release-1-verification-matrix.md) for all 24 acceptance packages and 82 feature requirements across phases 0–3. The remaining hosted gates are not credited by local results.
+
+- Phase 0: the [fresh AWS component report](https://github.com/codexshivam/revlet-stage-evidence/blob/f18da42117767261b0f2e03aa54ab07ce4b95ac9/latest.md) matches the requested run and passed. Its four JMAP logins, clean scanner, Redis, Mailpit capture and cold-copy checks don't establish protocol, identity or encrypted-recovery acceptance.
+- Phase 1: both portable Firebase exercises and the [authenticated log-search fixture](https://github.com/codexshivam/revlet/commit/242c5b5d550bad05e6b291751b343d2d6a5919b1) passed. It verified two-tenant isolation, permissions, pagination and redaction. The [delivery timeline fix](https://github.com/codexshivam/revlet/commit/dd05531fda9794aca76fce286b671422bdb29e98) passed local regression. Live mail evidence, deployed index/rules health, DNS and audit export remain open.
+- Phase 2: local scanner outage/rejection, encryption, attachment/Bcc handling and release replay passed. [Webmail image protection](https://github.com/codexshivam/revletmail/commit/aa95de37202ae77c8645228415861147bd3cc12d) passed isolated Chromium; real inbound/outbound SMTP scan coverage, report/review flows and provider delivery remain open.
+- Phase 3: [offboarding lifecycle](https://github.com/codexshivam/revlet/commit/fb9d4d461821dd74697d66c3cf6bddff1df1e778) and [MCP revocation](https://github.com/codexshivam/revletmail-mcp/commit/9ed77ef1186c194a35db9d41cfbc9ad06939e03f) fixes passed targeted tests. Synthetic encrypted backup/restore and migrator callback fixtures passed; independent hosted restore, forwarding and interrupted offboarding remain open.
+- [Website regional catalog](https://github.com/codexshivam/revlet-website/commit/f1e2da488aeb601ca195b1e79ad713d1b076a321) passed Chromium for USD, INR, NPR and both billing periods. Enterprise remains Contact sales only. The observed Nepal offering request is INR; actual NPR charge/renewal is unverified.
+- These are review branches only. Production was not modified. The AWS publisher cannot deploy the applications or confirm actual termination or cumulative charges.
+
+## Production observations (historical)
 
 - Cloudflare website version `40eb5f49-e0ab-4380-8f17-5f20e8093019` passed browser checks for monthly and annual prices on all three plans in USD, INR and NPR. Enterprise remains sales-assisted. No payment-provider products were created.
 - Amplify Admin Center deployments 93–98 and RevletMail deployments 80–82 succeeded. The [production log page](https://app.revlet.me/services/email/logs) requires sign-in. Anonymous Chrome checks reached the login pages. Cloudflare challenge requests returned HTTP 401 in headless Chrome. Authenticated tenant searches and mailbox delivery still need isolated tests.
