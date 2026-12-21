@@ -1,6 +1,10 @@
 # RevletMail Release 1 implementation status
 
-**21 December, 02:28 UTC** — [Restricted SMTP and routing runner](../../mail-path-runner.md) verified direct delivery, filter rejection, temporary deferral and list revocation. Release remains NO-GO.
+**21 December, 02:28 UTC** — [Pinned AWS SMTP and routing receipt](https://github.com/codexshivam/revlet-stage-evidence/blob/bd865e8a45477dc635a8417c53edb1053dc0ea3a/mail-path.md) independently matched the handoff's request/run. Direct synthetic SMTP verified clean 250/one mailbox match, flagged 503/zero, outage 451/zero and a fresh post-restart submission 250/one. Direct provider list removal retained one authorized match and zero for the removed member in an eight-second window. No need to repeat this runner; it does not prove authenticated submission, durable queue retry, Admin quota/log linkage, role-based quarantine, or application-driven forwarding/offboarding. Release remains NO-GO.
+
+**New signed-in Admin fixture:** [Private pending-MFA and revocation fixture](https://github.com/codexshivam/revletmail/blob/db1910c4c11508b88171393cb7348230acc08445/release-one/mfa-session-revocation.patch) verified that an MFA-required owner's unfinished TOTP enroll stayed unverified, previously active bearer returned 401 from GET and POST after Firebase emulator revocation, and fresh login still required MFA. No hosted browser, mailbox gate, or account recovery credit.
+
+**New scheduled backup verification:** [Private scheduled checkpoint patch](https://github.com/codexshivam/revletmail/blob/8b5e14d0132da9f46e848e25b11aae714d4d699f/release-one/recovery-schedule-reconciliation.patch) prevents a retry from rereading the source when an immutable completion receipt already exists and matches the stored checkpoint. Five focused recovery tests passed (three new). Actual scheduled database+blob alignment, independent key custody, PITR and service recovery targets remain unverified.
 
 **Release 1: NO-GO.** [Current acceptance matrix](revletmail-release-1-verification-matrix.md) and [hosted acceptance runbook](../../hosted-acceptance-runbook.md). This update credits the new evidence at its actual level and keeps prior acceptance rows.
 
