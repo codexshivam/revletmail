@@ -1,0 +1,325 @@
+From da67fddbe9f2cd758e736d2bc3a7d5275535a51e Mon Sep 17 00:00:00 2001
+From: Release Acceptance <release-review@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 08:25:37 +0545
+Subject: [PATCH] Add browser rendering and sibling-tab fixture for the session
+ sender fix
+
+---
+ FIX-README.md                 |   5 ++
+ README.md                     |  17 ++++++
+ fixture.tsx                   |  41 +++++++++++++
+ proof-chromium-fixed.txt      |   3 +
+ proof-sibling-bc-chromium.txt |   1 +
+ run.mjs                       | 110 ++++++++++++++++++++++++++++++++++
+ sibling.mjs                   |  80 +++++++++++++++++++++++++
+ 7 files changed, 257 insertions(+)
+ create mode 100644 FIX-README.md
+ create mode 100644 README.md
+ create mode 100644 fixture.tsx
+ create mode 100644 proof-chromium-fixed.txt
+ create mode 100644 proof-sibling-bc-chromium.txt
+ create mode 100644 run.mjs
+ create mode 100644 sibling.mjs
+
+diff --git a/FIX-README.md b/FIX-README.md
+new file mode 100644
+index 0000000..dd104db
+--- /dev/null
++++ b/FIX-README.md
+@@ -0,0 +1,5 @@
++# Real Chromium follow-up: same-tab BroadcastChannel notification
++
++Initial smoke artifact reproduced a Chrome-only unordered navigation on definitive 401, while jsdom's no-BroadcastChannel fixture passed. The fix scopes the sender in the real cache module, so a browser document ignores its own AUTH_CLEAR message but a sibling same-origin document receives it. No network auth provider, hosted app, or actual MFA was used.
++
++Run the real-time Chromium fixture as in README, pointing REVLET_SOURCE_ROOT to the fixed child of 1183bd5 rather than its original parent. Execute `node run.mjs` for the original three cases with Playwright, and `node sibling.mjs` with the same environment for the genuine sibling-window BroadcastChannel test. The sibling test suppresses storage events in its two pages specifically to isolate real BroadcastChannel delivery. Run commands from this artifact directory. Package versions and harness boundaries are in README.
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..aa19cf5
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,17 @@
++# RevletMail local signed-in shell fixture
++
++Target: private `codexshivam/revletmail` commit `1183bd53893cdc0d357c3c6a578e5eaf59bd11cd`. This is synthetic local integration evidence, not a hosted sign-in, authentication provider, actual MFA, or full mailbox E2E check.
++
++The exact checkout supplies the authentication shell, React context/provider, browser session probe, private cache, seed data, and pagination. The harness replaces Next router navigation with a recorded intent, replaces the mailbox renderer with an account-identifier marker, and stubs unrelated UI/mail services. The application uses an actual loopback HTTP server with per-scenario HttpOnly cookie and controlled session responses. It never uses production, Firebase Auth, real cookies, JMAP, SMTP or other customer data.
++
++## Run
++
++Use Node 24, and copy this README, `run.mjs` and `fixture.tsx` next to each other. In a separate tools directory install `esbuild@0.28.2 react@19.3.1 react-dom@19.3.1 jsdom@26.1.0 fake-indexeddb@6.2.4`. From the fixture directory:
++
++    REVLET_SOURCE_ROOT=/path/to/exact/revletmail-checkout REVLET_NODE_MODULES=/path/to/tools/node_modules FIXTURE_NODE_MODULES=/path/to/tools/node_modules DOM_FIXTURE=1 node run.mjs
++
++For Chromium instead of jsdom, omit `DOM_FIXTURE` and set `CHROME` to a Chromium or Chromium Headless Shell binary path. No Chrome profile from the user is read. The harness listens only on 127.0.0.1 and removes its disposable profile.
++
++Expected assertions: one synthetic `503` shows retry and preserves cached account data without entering the mailbox or issuing a login redirect; clicking retry obtains `200` and renders the correct account marker on the same inbox path. A definitive `401` removes the private cache canary and requests login without mounting the mailbox. A pending-MFA `403` removes the canary and requests `/login?mfa=1&next=…` without mounting the mailbox.
++
++The real-time Chromium validation used `playwright-core@1.56.1` and Chromium Headless Shell `141.0.7390.37`. Install playwright-core in the separate tools directory and set `PW_MODULE=/path/to/tools/node_modules/playwright-core` in addition to `CHROME`, leaving `DOM_FIXTURE` unset. See `proof-chromium.txt` for the partial real-browser result; the 401 timeout remains an open check.
+diff --git a/fixture.tsx b/fixture.tsx
+new file mode 100644
+index 0000000..1d4673e
+--- /dev/null
++++ b/fixture.tsx
+@@ -0,0 +1,41 @@
++import React from 'react';
++import {createRoot} from 'react-dom/client';
++import {AuthenticatedMailShell} from '@/components/webmail/authenticated-mail-shell';
++import {broadcastAuthClear,subscribeAuthClear} from '@/lib/mail-cache-db';
++const key='revletmail_cache_owner';
++const canary='revlet_signature_member@alpha.test';
++localStorage.setItem(key, JSON.stringify(['tenant-a','member-a','member@alpha.test',null]));
++localStorage.setItem(canary, 'fixture-cache');
++const mode = new URL(location.href).searchParams.get('scenario');
++if(mode==='cross-tab'){
++  document.body.dataset.crossEvents='0';
++  subscribeAuthClear(reason=>{
++    document.body.dataset.crossEvents=String(Number(document.body.dataset.crossEvents)+1);
++    document.body.dataset.crossReason=reason;
++  });
++  (window as unknown as { fixtureBroadcast: ()=>void }).fixtureBroadcast=()=>broadcastAuthClear('revoked');
++}else{
++  const root=createRoot(document.getElementById('root')!);
++  root.render(<AuthenticatedMailShell />);
++}
++function check(){
++  if(mode==='recover'){
++    const ready=document.querySelector('button');
++    if(ready?.textContent?.trim()==='Try again'&&!document.body.dataset.retried){
++      document.body.dataset.retried='true';
++      if(location.pathname!=='/mail/inbox'||document.body.dataset.redirect||localStorage.getItem(canary)!=='fixture-cache'||document.querySelector('#mailbox'))return complete('fail-signed-in-outage-gate');
++      ready.click();
++    }
++    const mailbox=document.querySelector('#mailbox');
++    if(mailbox) return complete(mailbox.textContent==='member@alpha.test'&&document.body.dataset.retried==='true'&&!document.body.dataset.redirect&&localStorage.getItem(canary)==='fixture-cache'?'pass-recover':'fail-signed-in-recovery');
++  } else if(document.body.dataset.redirect){
++    const destination=document.body.dataset.redirect;
++    const want=mode==='mfa'?'/login?mfa=1&next=%2Fmail%2Finbox%3Fscenario%3Dmfa':'/login?next=%2Fmail%2Finbox%3Fscenario%3Drevoked';
++    return complete(destination===want&&!document.querySelector('#mailbox')&&localStorage.getItem(canary)===null?'pass-'+mode:'fail-'+mode+':'+destination);
++  }
++}
++function complete(result){
++  if(!document.body.dataset.result){observer.disconnect();document.body.dataset.result=result;}
++}
++const observer=new MutationObserver(check);
++observer.observe(document.body,{childList:true,subtree:true,attributes:true});
+diff --git a/proof-chromium-fixed.txt b/proof-chromium-fixed.txt
+new file mode 100644
+index 0000000..bf12cf8
+--- /dev/null
++++ b/proof-chromium-fixed.txt
+@@ -0,0 +1,3 @@
++PASS (Chromium 141.0.7390.37) recover 503 → 200
++PASS (Chromium 141.0.7390.37) revoked 401
++PASS (Chromium 141.0.7390.37) mfa 403
+diff --git a/proof-sibling-bc-chromium.txt b/proof-sibling-bc-chromium.txt
+new file mode 100644
+index 0000000..57ee281
+--- /dev/null
++++ b/proof-sibling-bc-chromium.txt
+@@ -0,0 +1 @@
++PASS (Chromium 141.0.7390.37) sibling tab received revocation, source document received no self-notification
+diff --git a/run.mjs b/run.mjs
+new file mode 100644
+index 0000000..22f90e0
+--- /dev/null
++++ b/run.mjs
+@@ -0,0 +1,110 @@
++import {createRequire} from 'node:module';
++import {readFile, mkdtemp, rm} from 'node:fs/promises';
++import {spawn} from 'node:child_process';
++import {tmpdir} from 'node:os';
++import {join,resolve} from 'node:path';
++import {createServer} from 'node:http';
++import assert from 'node:assert/strict';
++const npmHome=resolve(process.env.REVLET_NODE_MODULES||'../revlet-r1-remote/revlet/node_modules');
++const sourceRoot=resolve(process.env.REVLET_SOURCE_ROOT||'.');
++const require=createRequire(import.meta.url);const esbuild=require(npmHome+'/esbuild');
++const missing={
++  '@/lib/outbound-message-body':'export const buildOutboundMessageBody=()=>({})',
++  '@/lib/html-sanitizer':'export const escapeHtmlText=(s)=>s;export const sanitizeEmailHtml=(s)=>s;',
++  '@/lib/sanitize-error':'export const sanitizeUserError=(s)=>String(s);',
++  '@/hooks/use-toast':'export const toast=()=>({dismiss(){}})',
++  '@/components/ui/toast':'export const ToastAction=()=>null',
++  '@/services/mail-directory-service':'export const StalwartAdminService={resolveSortedJmapIdentities:()=>[]}',
++  '@/services/mail-dns-service':'export const AwsSesDnsService={generateSesDkimTokens:()=>[]}',
++  '@/services/ephemeral-purge':'export const EphemeralPurgeEngine={}',
++  'next/navigation':`export const useRouter=()=>({replace(to){document.body.dataset.redirect=to}});
++  export const usePathname=()=>location.pathname;
++  export const useSearchParams=()=>new URLSearchParams(location.search);`,
++  '@/components/webmail/webmail-client':`import React from 'react';
++  import {useRevletMail} from '@/context/revlet-mail-context';
++  export function JmapWebmailClient(){const {currentUser}=useRevletMail();return React.createElement('div',{id:'mailbox'},currentUser.email);}`,
++};
++await esbuild.build({
++ entryPoints:['fixture.tsx'], bundle:true, platform:'browser', format:'iife', outfile:'bundle.js', nodePaths:[npmHome], define:{'process.env.NODE_ENV':'"production"'},
++ plugins:[{name:'local-fixture-boundaries',setup(b){
++  b.onResolve({filter:/^(next\/navigation|@\/)/},args=>{
++    if(Object.hasOwn(missing,args.path))return {path:args.path,namespace:'fixtures'};
++    return b.resolve('./src/'+args.path.slice(2),{resolveDir:sourceRoot,kind:'import-statement'});
++  });
++  b.onLoad({filter:/.*/,namespace:'fixtures'},args=>({contents:missing[args.path],resolveDir:process.cwd()}));
++ }}],
++});
++const js=await readFile('bundle.js');
++const statusByScenario={recover:[503,200],revoked:[401],mfa:[403]};
++const seen={recover:[],revoked:[],mfa:[]};
++const server=createServer((req,res)=>{
++ const u=new URL(req.url,'http://localhost');
++ const mode=/fixture=([a-z]+)/.exec(req.headers.cookie||'')?.[1];
++ if(u.pathname==='/mail/inbox'){
++  const scenario=u.searchParams.get('scenario');
++  res.writeHead(200,{'content-type':'text/html','set-cookie':'fixture='+scenario+'; HttpOnly; SameSite=Strict; Path=/'});
++  return res.end('<!doctype html><html><body><div id="root"></div><script src="/bundle.js"></script></body></html>');
++ }
++ if(u.pathname==='/bundle.js'){res.writeHead(200,{'content-type':'application/javascript'});return res.end(js);}
++ if(u.pathname==='/api/auth/me'){
++  assert.ok(mode&&statusByScenario[mode]);
++  const status=statusByScenario[mode][seen[mode].length]??200;
++  seen[mode].push(status);
++  res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...(status===503?{'retry-after':'10'}:{})});
++  return res.end(JSON.stringify(status===200?{ok:true,user:{orgId:'tenant-a',userId:'member-a',email:'member@alpha.test',role:'MEMBER'}}:{ok:false,mfaPending:status===403}));
++ }
++ if(u.pathname==='/api/mail/events'){res.writeHead(204);return res.end();}
++ res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify({ok:true,emails:[]}));
++});
++await new Promise((r)=>server.listen(0,'127.0.0.1',r));
++try{
++ for(const mode of Object.keys(statusByScenario)){
++  if (process.env.DOM_FIXTURE) {
++   const {JSDOM}=require(resolve(process.env.FIXTURE_NODE_MODULES||'../r4-web-dom-tools/node_modules','jsdom'));
++   const indexed=require(resolve(process.env.FIXTURE_NODE_MODULES||'../r4-web-dom-tools/node_modules','fake-indexeddb'));
++   const url=`http://127.0.0.1:${server.address().port}/mail/inbox?scenario=${mode}`;
++   const page=await fetch(url);
++   const cookie=page.headers.get('set-cookie').split(';')[0];
++   const dom=new JSDOM(await page.text(),{url,runScripts:'outside-only',pretendToBeVisual:true});
++   try {
++    dom.window.fetch=(input,init)=>fetch(new URL(input,url),{...init,headers:{...(init?.headers??{}),cookie}});
++    dom.window.indexedDB=new indexed.IDBFactory();
++    dom.window.EventSource=class { addEventListener(){} close(){} };
++    dom.window.eval(js.toString('utf8'));
++    for(let i=0;i<100&&!dom.window.document.body.dataset.result;i++)await new Promise(r=>setTimeout(r,25));
++    assert.equal(dom.window.document.body.dataset.result,'pass-'+mode,dom.serialize());
++    assert.deepEqual(seen[mode],statusByScenario[mode]);
++    console.log('PASS (DOM)',mode,seen[mode].join(' → '));
++   }finally{dom.window.close();}
++   continue;
++  }
++  if (process.env.PW_MODULE) {
++   const {chromium}=require(resolve(process.env.PW_MODULE));
++   const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
++   try {
++    const page=await browser.newPage();
++    const errors=[];
++    page.on('pageerror',error=>errors.push(String(error)));
++    await page.goto(`http://127.0.0.1:${server.address().port}/mail/inbox?scenario=${mode}`);
++    await page.waitForFunction(()=>document.body.dataset.result!==undefined,{},{timeout:10000});
++    const result=await page.locator('body').getAttribute('data-result');
++    assert.equal(result,'pass-'+mode);
++    assert.deepEqual(seen[mode],statusByScenario[mode]);
++    assert.deepEqual(errors,[]);
++    console.log('PASS (Chromium '+browser.version()+')',mode,seen[mode].join(' → '));
++   }finally{await browser.close();}
++   continue;
++  }
++  const profile=await mkdtemp(join(tmpdir(),'revlet-auth-fixture-chrome-'));
++  try{
++   const child=spawn(process.env.CHROME||'chromium',['--headless','--disable-dev-shm-usage','--disable-background-networking','--disable-component-update','--no-first-run','--no-sandbox','--virtual-time-budget=10000','--user-data-dir='+profile,'--dump-dom',`http://127.0.0.1:${server.address().port}/mail/inbox?scenario=${mode}`],{stdio:['ignore','pipe','pipe']});
++   let dom='',err='';child.stdout.on('data',x=>dom+=x);child.stderr.on('data',x=>err+=x);
++   const timeout=setTimeout(()=>child.kill('SIGKILL'),25000);
++   const code=await new Promise((r,j)=>{child.on('error',j);child.on('close',r)});clearTimeout(timeout);
++   assert.equal(code,0,err.slice(-500));
++   assert.match(dom,new RegExp('data-result="pass-'+mode+'"'),dom.slice(0,1200));
++   assert.deepEqual(seen[mode],statusByScenario[mode]);
++   console.log('PASS',mode,seen[mode].join(' → '));
++  }finally{await rm(profile,{recursive:true,force:true});}
++ }
++}finally{server.close();}
+diff --git a/sibling.mjs b/sibling.mjs
+new file mode 100644
+index 0000000..b4c8fd0
+--- /dev/null
++++ b/sibling.mjs
+@@ -0,0 +1,80 @@
++import {createRequire} from 'node:module';
++import {readFile, mkdtemp, rm} from 'node:fs/promises';
++import {spawn} from 'node:child_process';
++import {tmpdir} from 'node:os';
++import {join,resolve} from 'node:path';
++import {createServer} from 'node:http';
++import assert from 'node:assert/strict';
++const npmHome=resolve(process.env.REVLET_NODE_MODULES||'../revlet-r1-remote/revlet/node_modules');
++const sourceRoot=resolve(process.env.REVLET_SOURCE_ROOT||'.');
++const require=createRequire(import.meta.url);const esbuild=require(npmHome+'/esbuild');
++const missing={
++  '@/lib/outbound-message-body':'export const buildOutboundMessageBody=()=>({})',
++  '@/lib/html-sanitizer':'export const escapeHtmlText=(s)=>s;export const sanitizeEmailHtml=(s)=>s;',
++  '@/lib/sanitize-error':'export const sanitizeUserError=(s)=>String(s);',
++  '@/hooks/use-toast':'export const toast=()=>({dismiss(){}})',
++  '@/components/ui/toast':'export const ToastAction=()=>null',
++  '@/services/mail-directory-service':'export const StalwartAdminService={resolveSortedJmapIdentities:()=>[]}',
++  '@/services/mail-dns-service':'export const AwsSesDnsService={generateSesDkimTokens:()=>[]}',
++  '@/services/ephemeral-purge':'export const EphemeralPurgeEngine={}',
++  'next/navigation':`export const useRouter=()=>({replace(to){document.body.dataset.redirect=to}});
++  export const usePathname=()=>location.pathname;
++  export const useSearchParams=()=>new URLSearchParams(location.search);`,
++  '@/components/webmail/webmail-client':`import React from 'react';
++  import {useRevletMail} from '@/context/revlet-mail-context';
++  export function JmapWebmailClient(){const {currentUser}=useRevletMail();return React.createElement('div',{id:'mailbox'},currentUser.email);}`,
++};
++await esbuild.build({
++ entryPoints:['fixture.tsx'], bundle:true, platform:'browser', format:'iife', outfile:'bundle.js', nodePaths:[npmHome], define:{'process.env.NODE_ENV':'"production"'},
++ plugins:[{name:'local-fixture-boundaries',setup(b){
++  b.onResolve({filter:/^(next\/navigation|@\/)/},args=>{
++    if(Object.hasOwn(missing,args.path))return {path:args.path,namespace:'fixtures'};
++    return b.resolve('./src/'+args.path.slice(2),{resolveDir:sourceRoot,kind:'import-statement'});
++  });
++  b.onLoad({filter:/.*/,namespace:'fixtures'},args=>({contents:missing[args.path],resolveDir:process.cwd()}));
++ }}],
++});
++const js=await readFile('bundle.js');
++const statusByScenario={recover:[503,200],revoked:[401],mfa:[403]};
++const seen={recover:[],revoked:[],mfa:[]};
++const server=createServer((req,res)=>{
++ const u=new URL(req.url,'http://localhost');
++ const mode=/fixture=([a-z]+)/.exec(req.headers.cookie||'')?.[1];
++ if(u.pathname==='/mail/inbox'){
++  const scenario=u.searchParams.get('scenario');
++  res.writeHead(200,{'content-type':'text/html','set-cookie':'fixture='+scenario+'; HttpOnly; SameSite=Strict; Path=/'});
++  return res.end('<!doctype html><html><body><div id="root"></div><script src="/bundle.js"></script></body></html>');
++ }
++ if(u.pathname==='/bundle.js'){res.writeHead(200,{'content-type':'application/javascript'});return res.end(js);}
++ if(u.pathname==='/api/auth/me'){
++  assert.ok(mode&&statusByScenario[mode]);
++  const status=statusByScenario[mode][seen[mode].length]??200;
++  seen[mode].push(status);
++  res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...(status===503?{'retry-after':'10'}:{})});
++  return res.end(JSON.stringify(status===200?{ok:true,user:{orgId:'tenant-a',userId:'member-a',email:'member@alpha.test',role:'MEMBER'}}:{ok:false,mfaPending:status===403}));
++ }
++ if(u.pathname==='/api/mail/events'){res.writeHead(204);return res.end();}
++ res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify({ok:true,emails:[]}));
++});
++await new Promise((r)=>server.listen(0,'127.0.0.1',r));
++try{
++ const {chromium}=require(resolve(process.env.PW_MODULE));
++ const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
++ try{
++  const context=await browser.newContext();
++  const source=await context.newPage();
++  const sibling=await context.newPage();
++  const url=`http://127.0.0.1:${server.address().port}/mail/inbox?scenario=cross-tab`;
++  for(const page of [source,sibling]){
++   await page.addInitScript(()=>window.addEventListener('storage',event=>event.stopImmediatePropagation(),true));
++   await page.goto(url);
++   await page.waitForFunction(()=>typeof window.fixtureBroadcast==='function');
++  }
++  await source.evaluate(()=>window.fixtureBroadcast());
++  await sibling.waitForFunction(()=>Number(document.body.dataset.crossEvents)>0);
++  assert.equal(await sibling.locator('body').getAttribute('data-cross-reason'),'revoked');
++  await source.waitForTimeout(300);
++  assert.equal(await source.locator('body').getAttribute('data-cross-events'),'0');
++  console.log('PASS (Chromium '+browser.version()+') sibling tab received revocation, source document received no self-notification');
++ }finally{await browser.close();}
++}finally{server.close();}
+-- 
+2.56.1
+
