@@ -17,6 +17,17 @@ import {
 } from '@/lib/cache/upstash';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { verifyTurnstileToken } from '@/lib/turnstile';
+import { readControlPlaneLogin, temporaryLoginFailure } from '@/lib/auth-login-upstream';
+
+function loginFailure(result: ReturnType<typeof temporaryLoginFailure>) {
+  return NextResponse.json({ ok: false, error: result.error }, {
+    status: result.status,
+    headers: {
+      'Cache-Control': 'no-store',
+      ...(result.retryAfterSec ? { 'Retry-After': String(result.retryAfterSec) } : {}),
+    },
+  });
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -110,54 +121,25 @@ export async function POST(req: NextRequest) {
     ).replace(/\/$/, '');
     const internalSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
 
-    if (!internalSecret) {
-      return NextResponse.json(
-        { ok: false, error: 'Mail authentication service configuration missing.' },
-        { status: 500 }
-      );
-    }
+    if (!internalSecret) return loginFailure(temporaryLoginFailure());
 
-    // Call Revlet Control Plane /api/mail/v1/auth
-    let res: Response;
-    try {
-      res = await fetch(`${controlPlaneUrl}/api/mail/v1/auth`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${internalSecret}`,
-        },
-        body: JSON.stringify({ email, password, webmail: true }),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(8000),
-      });
-    } catch (fetchErr: any) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: 'Authentication service unavailable.',
-        },
-        { status: 502 }
-      );
-    }
+    // Submit credentials once. A failed request may already have counted toward the rate limit.
+    const login = await readControlPlaneLogin(() => fetch(`${controlPlaneUrl}/api/mail/v1/auth`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${internalSecret}`,
+      },
+      body: JSON.stringify({ email, password, webmail: true }),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    }));
+    if (!login.ok) return loginFailure(login);
+    const { data } = login;
 
-    const data = await res.json().catch(() => ({}));
-
-    if (!res.ok || !data.ok) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: data.error || 'Authentication failed. Please check your credentials.',
-        },
-        {
-          status: res.status >= 400 && res.status < 600 ? res.status : 401,
-          ...(res.status === 429 ? { headers: { 'Retry-After': res.headers.get('Retry-After') || '1' } } : {}),
-        }
-      );
-    }
-
-    const mfaEnabled = Boolean(data.mfa?.enabled);
-    const enrolledMethods: string[] = Array.isArray(data.mfa?.methods) ? data.mfa.methods : [];
-    const enforceMfa = Boolean(data.organization?.enforceMfa);
+    const { enabled: mfaEnabled, methods: enrolledMethods } = data.mfa;
+    const { enforceMfa } = data.organization;
     const trustedCookie = req.cookies.get('revletmail_mfa_trusted')?.value;
     const trustedSession = trustedCookie ? verifySessionToken(trustedCookie, 'trusted-device') : null;
     // Bind remembered-device trust strictly to the immutable mailbox userId (never email alone)
