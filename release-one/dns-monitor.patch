@@ -1,0 +1,266 @@
+From 0bc6a7f03f454d99947ab386ad2362d8eed079e8 Mon Sep 17 00:00:00 2001
+From: Release Verification <release-verification@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 07:27:51 +0545
+Subject: [PATCH] Keep uncertain DNS results separate from drift and healthy
+ checks
+
+---
+ src/lib/email/domains.ts          |  51 +++++++---
+ tests/mail-domain-monitor.test.ts | 152 ++++++++++++++++++++++++++++++
+ 2 files changed, 188 insertions(+), 15 deletions(-)
+ create mode 100644 tests/mail-domain-monitor.test.ts
+
+diff --git a/src/lib/email/domains.ts b/src/lib/email/domains.ts
+index f0211b5..8d7b069 100644
+--- a/src/lib/email/domains.ts
++++ b/src/lib/email/domains.ts
+@@ -141,14 +141,36 @@ async function resolvePublicDnsRecords(
+ 
+   const records: Array<{ type: string; name: string; content: string; priority?: number }> = [];
+ 
+-  const withTimeout = <T>(promise: Promise<T>, ms = 2500): Promise<T | null> =>
+-    Promise.race([
+-      promise,
+-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('DNS timeout')), ms)),
+-    ]).catch(error => {
+-      if (!['ENODATA', 'ENOTFOUND'].includes(error?.code)) onUnavailable?.();
++  let unavailable = false;
++  const withTimeout = async <T>(promise: Promise<T>, ms = 2500): Promise<T | null> => {
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    try {
++      return await Promise.race([
++        promise,
++        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('DNS timeout')), ms); }),
++      ]);
++    } catch (error) {
++      const code = (error as NodeJS.ErrnoException)?.code;
++      if (code !== 'ENODATA' && code !== 'ENOTFOUND') {
++        unavailable = true;
++        onUnavailable?.();
++      }
+       return null;
+-    });
++    } finally {
++      if (timer !== undefined) clearTimeout(timer);
++    }
++  };
++  const remember = async () => {
++    if (!bypassCache && !unavailable) {
++      try {
++        await cache.set(`dns:records:${cacheKey}`, { expiresAt: Date.now() + PUBLIC_DNS_CACHE_TTL_MS, records },
++          { ex: PUBLIC_DNS_CACHE_TTL_MS / 1000 });
++      } catch {
++        // DNS results remain usable without Redis.
++      }
++    }
++    return records;
++  };
+ 
+   if (dkimConfig.mode === 'byodkim') {
+     const dkimName = `${dkimConfig.selector}._domainkey.${normalizedDomain}`;
+@@ -180,8 +202,7 @@ async function resolvePublicDnsRecords(
+       }
+     }
+ 
+-    await cache.set(`dns:records:${cacheKey}`, JSON.stringify(records), { ex: 60 });
+-    return records;
++    return remember();
+   }
+ 
+   const [mxRes, txtRes, dmarcRes, ...cnameResults] = await Promise.all([
+@@ -238,7 +259,7 @@ async function resolvePublicDnsRecords(
+   });
+ 
+ 
+-  return records;
++  return remember();
+ }
+ 
+ function buildRequiredDnsRecords(
+@@ -452,20 +473,20 @@ export async function monitorMailDomains() {
+     const missing = unavailable ? [] : records.filter(r => !r.verified).map(r => r.id);
+     const status = unavailable ? 'unknown' : missing.length ? 'attention' : 'healthy';
+     const checkedAt = new Date().toISOString();
+-    const previous = org.get('mailDnsHealth');
+-    const lastHealthy = status === 'healthy' ? checkedAt :
+-      previous?.domain === domain ? previous.lastHealthy || null : null;
+     const changed = await adminDb.runTransaction(async tx => {
+       const current = await tx.get(org.ref);
+       if (current.get('domain') !== org.get('domain') || !current.get('mailServiceActive') ||
+           JSON.stringify(readOrgDkimConfig(current.data()!)) !== JSON.stringify(config)) return;
+       const before = current.get('mailDnsHealth');
+       if (before?.checkedAt >= checkedAt) return false;
++      const previous = before?.domain === domain ? before : null;
++      const lastHealthy = status === 'healthy' ? checkedAt : previous?.lastHealthy || null;
+       tx.update(org.ref, { mailDnsHealth: { domain, checkedAt, status, missing, lastHealthy } });
+-      return before?.status !== status || JSON.stringify(before?.missing) !== JSON.stringify(missing);
++      const changed = !previous || previous.status !== status || JSON.stringify(previous.missing) !== JSON.stringify(missing);
++      return changed ? { alert: Boolean(previous || status !== 'healthy') } : undefined;
+     });
+     if (changed) {
+-      if (previous || status !== 'healthy') await dnsAlert(org.id,domain,status,checkedAt);
++      if (changed.alert) await dnsAlert(org.id,domain,status,checkedAt);
+       await logMailAuditEvent({ orgId: org.id, actorUid: 'domain-monitor',
+         action: 'MAIL_DNS_HEALTH_CHANGED', target: domain, metadata: { status, missing } });
+     }
+diff --git a/tests/mail-domain-monitor.test.ts b/tests/mail-domain-monitor.test.ts
+new file mode 100644
+index 0000000..d57750f
+--- /dev/null
++++ b/tests/mail-domain-monitor.test.ts
+@@ -0,0 +1,152 @@
++import assert from 'node:assert/strict';
++import dns from 'node:dns/promises';
++import test, { type TestContext } from 'node:test';
++import { adminDb } from '@/firebase/admin';
++import { cache } from '@/lib/cache/upstash';
++import { monitorMailDomains } from '@/lib/email/domains';
++
++const domain = 'alpha.test';
++const mailboxKey = 'synthetic-public-key';
++
++function fixture(t: TestContext, onRead?: (index: number, state: Record<string, any>) => void) {
++  const state: Record<string, any> = {
++    domain, mailServiceActive: true, mailPlanTier: 'pro',
++    mailDkimSelector: 'revlet', mailDkimPublicKey: mailboxKey,
++  };
++  let dnsMode: 'healthy' | 'changed' | 'unavailable' | 'pending' = 'healthy';
++  let txReads = 0;
++  const alerts: Record<string, unknown>[] = [];
++  const audits: Record<string, unknown>[] = [];
++  const lookups: string[] = [];
++  const snapshot = (data: Record<string, any>) => ({
++    exists: true, id: 'org-a', ref, data: () => data, get: (key: string) => data[key],
++  });
++  const ref = {
++    get: async () => snapshot(structuredClone(state)),
++    collection: (name: string) => {
++      if (name === 'mailSecurityEvents') return { doc: () => ({ create: async (doc: Record<string, unknown>) => { alerts.push(doc); } }) };
++      if (name === 'mailAuditLogs') return { add: async (doc: Record<string, unknown>) => { audits.push(doc); } };
++      throw new Error('Unexpected fixture collection ' + name);
++    },
++  };
++  const query = {
++    where: () => query, orderBy: () => query, limit: () => query,
++    get: async () => ({ size: 1, docs: [snapshot(structuredClone(state))] }),
++    doc: () => ref,
++  };
++  const checkpoint = { get: async () => ({ get: () => null }), set: async () => {} };
++  const collection = (name: string) => {
++    if (name === 'system') return { doc: () => checkpoint };
++    if (name === 'organizations') return query;
++    throw new Error('Unexpected fixture root ' + name);
++  };
++  Object.defineProperty(adminDb, 'collection', { configurable: true, value: collection });
++  Object.defineProperty(adminDb, 'runTransaction', { configurable: true, value: async (run: any) => run({
++    get: async () => {
++      onRead?.(++txReads, state);
++      return snapshot(structuredClone(state));
++    },
++    update: (_: unknown, data: Record<string, any>) => Object.assign(state, structuredClone(data)),
++  }) });
++  t.after(() => {
++    Reflect.deleteProperty(adminDb, 'collection');
++    Reflect.deleteProperty(adminDb, 'runTransaction');
++  });
++  t.mock.method(cache, 'get', async () => { throw new Error('Unexpected cache read'); });
++  const setCache = t.mock.method(cache, 'set', async () => undefined);
++  t.mock.method(dns, 'resolveMx', async (name: string) => {
++    lookups.push(name);
++    assert.equal(name, domain);
++    if (dnsMode === 'pending') return new Promise<never>(() => {});
++    if (dnsMode === 'unavailable') throw Object.assign(new Error('fixture timeout'), { code: 'ETIMEOUT' });
++    return [{ exchange: (process.env.MAIL_MX_HOST || 'mx.revlet.me').trim().toLowerCase(), priority: 10 },
++      ...(dnsMode === 'changed' ? [{exchange: 'previous-mx.alpha.test', priority: 5}] : [])];
++  });
++  t.mock.method(dns, 'resolveTxt', async (name: string) => {
++    lookups.push(name);
++    if (name === domain) return [['v=spf1 ', 'include:amazonses.com ~all']];
++    if (name === '_dmarc.' + domain) return [['v=DMARC1; p=quarantine']];
++    if (name === 'revlet._domainkey.' + domain) return [['v=DKIM1; k=rsa; p=', mailboxKey]];
++    throw new Error('Unexpected DNS fixture ' + name);
++  });
++  return { state, alerts, audits, lookups, setCache, setMode: (m: typeof dnsMode) => { dnsMode = m; } };
++}
++
++test('scheduled DNS health distinguishes MX drift, timeout and recovery while preserving last verified time', async t => {
++  const f = fixture(t);
++  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T01:00:00Z') });
++  assert.deepEqual(await monitorMailDomains(), { checked: 1, failed: 0, attention: 0 });
++  assert.equal(f.state.mailDnsHealth.status, 'healthy');
++  const prior = f.state.mailDnsHealth.lastHealthy;
++  assert.equal(prior, '2026-12-21T01:00:00.000Z');
++
++  f.setMode('changed');
++  t.mock.timers.tick(60_000);
++  assert.deepEqual(await monitorMailDomains(), { checked: 1, failed: 0, attention: 1 });
++  assert.equal(f.state.mailDnsHealth.status, 'attention');
++  assert.deepEqual(f.state.mailDnsHealth.missing, ['mx-primary']);
++  assert.equal(f.state.mailDnsHealth.lastHealthy, prior);
++
++  t.mock.timers.tick(60_000);
++  await monitorMailDomains();
++  assert.equal(f.alerts.length, 1, 'unchanged drift must not emit another incident');
++  assert.equal(f.state.mailDnsHealth.checkedAt, '2026-12-21T01:02:00.000Z');
++
++  f.setMode('unavailable');
++  t.mock.timers.tick(60_000);
++  await monitorMailDomains();
++  assert.equal(f.state.mailDnsHealth.status, 'unknown');
++  assert.deepEqual(f.state.mailDnsHealth.missing, []);
++  assert.equal(f.state.mailDnsHealth.lastHealthy, prior);
++
++  f.setMode('healthy');
++  t.mock.timers.tick(60_000);
++  await monitorMailDomains();
++  assert.equal(f.state.mailDnsHealth.status, 'healthy');
++  assert.equal(f.state.mailDnsHealth.lastHealthy, '2026-12-21T01:04:00.000Z');
++  assert.deepEqual(f.alerts.map(a => a.category), ['DNS records changed', 'DNS lookup unavailable', 'DNS recovered']);
++  assert.deepEqual(f.audits.map(a => [a.action, (a.metadata as {status: string}).status]),
++    ['healthy','attention','unknown','healthy'].map(s => ['MAIL_DNS_HEALTH_CHANGED', s]));
++  assert.equal(f.lookups.length, 20);
++});
++
++test('force-fresh DNS monitoring is independent of Redis', async t => {
++  const f = fixture(t);
++  f.setCache.mock.mockImplementation(async () => { throw new Error('Redis intentionally unavailable'); });
++  assert.deepEqual(await monitorMailDomains(), { checked: 1, failed: 0, attention: 0 });
++  assert.equal(f.state.mailDnsHealth.status, 'healthy');
++  assert.equal(f.setCache.mock.callCount(), 0);
++});
++
++test('a drift observation retains a newer healthy time committed during DNS resolution', async t => {
++  const fresh = '2026-12-21T01:05:00.000Z';
++  const f = fixture(t, (n, state) => {
++    if (n === 1) state.mailDnsHealth = {
++      domain, checkedAt: fresh, lastHealthy: fresh, status: 'healthy', missing: [],
++    };
++  });
++  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-21T01:06:00Z') });
++  f.state.mailDnsHealth = {
++    domain, checkedAt: '2026-12-21T01:00:00.000Z', lastHealthy: '2026-12-21T01:00:00.000Z', status: 'healthy', missing: [],
++  };
++  f.setMode('changed');
++  await monitorMailDomains();
++  assert.equal(f.state.mailDnsHealth.status, 'attention');
++  assert.equal(f.state.mailDnsHealth.lastHealthy, fresh);
++});
++
++test('a pending resolver follows the deadline and records unknown instead of drift', async t => {
++  const f = fixture(t);
++  f.setMode('pending');
++  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-21T01:00:00Z') });
++  const check = monitorMailDomains();
++  await new Promise<void>(resolve => setImmediate(resolve));
++  assert.equal(f.lookups.length, 4);
++  t.mock.timers.tick(2499);
++  assert.equal(f.state.mailDnsHealth, undefined);
++  t.mock.timers.tick(1);
++  assert.deepEqual(await check, { checked: 1, failed: 0, attention: 1 });
++  assert.equal(f.state.mailDnsHealth.status, 'unknown');
++  assert.deepEqual(f.state.mailDnsHealth.missing, []);
++  assert.equal(f.state.mailDnsHealth.lastHealthy, null);
++});
+-- 
+2.56.1
+
