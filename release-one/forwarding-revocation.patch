@@ -1,0 +1,137 @@
+From a479e0bd9dea065dc4b776aeb7fd8adf6f6feb6b Mon Sep 17 00:00:00 2001
+From: Release Verification <release-verification@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 07:57:25 +0545
+Subject: [PATCH] Normalize and preflight forwarding approval revocations
+
+---
+ src/app/actions/mail-protection.ts | 26 ++++++++++++++------------
+ src/lib/mail-protection.ts         | 25 +++++++++++++++++++++++++
+ tests/mail-protection.test.ts      | 24 +++++++++++++++++++++++-
+ 3 files changed, 62 insertions(+), 13 deletions(-)
+
+diff --git a/src/app/actions/mail-protection.ts b/src/app/actions/mail-protection.ts
+index 42beb0e..d076da2 100644
+--- a/src/app/actions/mail-protection.ts
++++ b/src/app/actions/mail-protection.ts
+@@ -3,7 +3,7 @@ import {adminDb} from '@/firebase/admin';
+ import {allowedDomains,validDocumentId} from '@/lib/migrations/access';
+ import {assertActiveMailDomainBinding,reserveMailRoutingChange} from '@/lib/mail-internal';
+ import {syncStalwartGroupPrincipal} from '@/lib/email/groups';
+-import {rules,type Protection} from '@/lib/mail-protection';
++import {planForwardingRevocation,revokedForwardingAddresses,rules,type Protection} from '@/lib/mail-protection';
+ import {assertStepUpMfa,verifyUserOrgAccess} from './auth-helper';
+ import {Timestamp} from 'firebase-admin/firestore';
+ 
+@@ -33,17 +33,19 @@ export async function saveProtection(token:string,id:string,changes:Protection,r
+   try {
+     const before=await org.get();
+     if ((before.get('mailProtectionRevision')||0)!==revision) throw Error('Refresh settings');
+-    const old=before.get('mailApprovedForwardingAddresses')||[];
+-    const revoked=old.filter((v:string)=>!forwards.includes(v.toLowerCase()));
+-    if (revoked.length) {
++    const revoked=revokedForwardingAddresses(before.get('mailApprovedForwardingAddresses')||[],forwards);
++    if (revoked.size) {
+       const groups=await org.collection('mailGroups').get();
+-      for (const doc of groups.docs) {
+-        const {name,groupEmail,memberEmails}=doc.data();
+-        if (!Array.isArray(memberEmails) || groupEmail.split('@')[1]!==domain) throw Error('Invalid routing record');
+-        const retained=memberEmails.filter(v=>!revoked.includes(v.toLowerCase()));
+-        if (retained.length===memberEmails.length) continue;
+-        await syncStalwartGroupPrincipal({groupEmail,name,memberEmails:retained});
+-        await doc.ref.update({memberEmails:retained,updatedAt:new Date().toISOString()},{lastUpdateTime:doc.updateTime});
++      // Validate the whole plan before changing any provider routing. A retry
++      // only removes recipients still recorded in Firestore.
++      const updates=planForwardingRevocation(domain,revoked,groups.docs.map(doc=>({
++        record:doc, groupEmail:doc.get('groupEmail'),
++        memberEmails:doc.get('memberEmails'), name:doc.get('name'),
++      })));
++      for (const {record:doc,...group} of updates) {
++        await syncStalwartGroupPrincipal(group);
++        await doc.ref.update({memberEmails:group.memberEmails,updatedAt:new Date().toISOString()},
++          {lastUpdateTime:doc.updateTime});
+       }
+     }
+     await adminDb.runTransaction(async tx=>{
+@@ -55,7 +57,7 @@ export async function saveProtection(token:string,id:string,changes:Protection,r
+       const now=Timestamp.now();
+       tx.create(org.collection('mailAuditLogs').doc(),{actorUid:auth.uid,action:'MAIL_PROTECTION_UPDATED',target:id,
+         createdAt:now.toDate().toISOString(),timestamp:now,expireAt:Timestamp.fromMillis(Date.now()+30*86400000),
+-        metadata:{burst,paused,revoked:revoked.length,deny:policy.deny.length,allow:policy.allow.length}});
++        metadata:{burst,paused,revoked:revoked.size,deny:policy.deny.length,allow:policy.allow.length}});
+     });
+   } finally {await release();}
+ }
+diff --git a/src/lib/mail-protection.ts b/src/lib/mail-protection.ts
+index dfbee12..3009e9b 100644
+--- a/src/lib/mail-protection.ts
++++ b/src/lib/mail-protection.ts
+@@ -44,3 +44,28 @@ export function burstState(previous:any,now:number,recipients:number,limit:numbe
+   const count=(previous?.minute===minute ? Number(previous.count)||0 : 0)+recipients;
+   return {minute,count,exceeded:limit>0 && count>limit};
+ }
++
++/** Compare stored addresses with the same normalization used for new settings. */
++export function revokedForwardingAddresses(before: unknown, after: readonly string[]) {
++  const previous = z.array(address).parse(before);
++  const allowed = new Set(after.map(email => address.parse(email)));
++  return new Set(previous.filter(email => !allowed.has(email)));
++}
++
++export function planForwardingRevocation<T>(
++  domainName: string,
++  revoked: ReadonlySet<string>,
++  rows: readonly { record: T; groupEmail: unknown; name: string | undefined; memberEmails: unknown }[],
++) {
++  return rows.flatMap(({ record, groupEmail, name, memberEmails }) => {
++    const group = address.safeParse(groupEmail);
++    const members = z.array(address).safeParse(memberEmails);
++    if (!group.success || group.data.split('@')[1] !== domainName || !members.success) {
++      throw Error('Invalid routing record');
++    }
++    const retained = members.data.filter(email => !revoked.has(email));
++    return retained.length < members.data.length
++      ? [{ record, groupEmail: group.data, name, memberEmails: retained }]
++      : [];
++  });
++}
+diff --git a/tests/mail-protection.test.ts b/tests/mail-protection.test.ts
+index b998e52..1416141 100644
+--- a/tests/mail-protection.test.ts
++++ b/tests/mail-protection.test.ts
+@@ -1,6 +1,6 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import {rules,evaluateInbound,burstState} from '../src/lib/mail-protection';
++import {rules,evaluateInbound,burstState,revokedForwardingAddresses,planForwardingRevocation} from '../src/lib/mail-protection';
+ 
+ test('sender exceptions never override denials or employee and domain warnings',()=>{
+   const p=rules.parse({deny:['example.net'],allow:['friend@example.net'],gateways:['192.0.2.1'],
+@@ -21,3 +21,25 @@ test('account recipient burst limits reset by UTC minute',()=>{
+   assert.ok(!burstState(first,60000,2,10).exceeded);
+   assert.ok(!burstState(first,59000,50,0).exceeded);
+ });
++
++test('removing forwarding approval updates only affected groups and plans an idempotent retry',()=>{
++  const revoked=revokedForwardingAddresses(
++    [' Exit@Example.net ', 'exit@example.net', 'retain@example.net'], ['retain@example.net']);
++  assert.deepEqual([...revoked],['exit@example.net']);
++  const group={record:'first',groupEmail:'team@example.org',name:'Team',
++    memberEmails:['employee@example.org','exit@example.net','retain@example.net']};
++  const unrelated={...group,record:'second',groupEmail:'other@example.org',memberEmails:['retain@example.net']};
++  const changes=planForwardingRevocation('example.org',revoked,[group,unrelated]);
++  assert.deepEqual(changes,[{...group,memberEmails:['employee@example.org','retain@example.net']}]);
++  assert.deepEqual(planForwardingRevocation('example.org',revoked,[changes[0],unrelated]),[]);
++});
++
++test('forwarding revocation rejects a malformed routing record before returning changes',()=>{
++  const revoked=new Set(['exit@example.net']);
++  const group={record:'first',groupEmail:'team@example.org',name:'Team',memberEmails:['exit@example.net']};
++  assert.throws(()=>planForwardingRevocation('example.org',revoked,[
++    group,{...group,record:'wrong-domain',groupEmail:'other@example.net'},
++  ]),/Invalid routing record/);
++  assert.throws(()=>planForwardingRevocation('example.org',revoked,[{...group,memberEmails:['not an address']}]),
++    /Invalid routing record/);
++});
+-- 
+2.56.1
+
