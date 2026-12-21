@@ -1,0 +1,21 @@
+# Operator procedure: cold login and local TLS errors
+
+Use the existing Codex-connected Mac and pinned private staging tunnel. Confirm actual remaining cumulative AWS spend and that the approved window is still open before running. Do not extend ingress, TLS settings, access or host capacity beyond authorization. Use the approved disposable web and Admin identities only. Do not run against production customer data, URLs, mailboxes or Firebase projects.
+
+## Exact sequence
+
+1. Record deployed Admin and Webmail Git revisions, source fingerprints, staging config revision (no secrets), UTC time, available memory, restart count and scanner daemon state. Pin the stages app/router/Redis/Firestore logs in the authorized environment, and ensure credentials, URLs containing tokens, cookies and mailbox identifiers are not published.
+2. Use the existing pinned SSH tunnel to forward approved Admin and Webmail listeners onto distinct local ports. Determine their actual protocol from the staging listener config rather than guessing. With authorized TLS trust and hostname SAN validation, use `https://localhost:<port>` and `NODE_EXTRA_CA_CERTS` if the local certificate has a private CA. For a known HTTP-only listener forwarded inside encrypted SSH, use `http://127.0.0.1:<port>`. Never use `--ignore-certificate-errors`, `curl -k`, or disabled Node TLS verification.
+3. From the private review checkout, run `node --test release-one/hosted-login-transport.test.mjs`. Before the first browser sign-in in a cold staging window, run:
+   ```sh
+   node release-one/hosted-login-transport.mjs \
+     --admin-origin http://127.0.0.1:19002 \
+     --webmail-origin http://127.0.0.1:19003
+   ```
+   Substitute the real forwarded port/scheme. This fetches only GET /login, does not include any cookies, and prints status or a bounded transport error class without full URLs or bodies. HTTP 500 proves a response arrived; a TLS failure precedes HTTP. HTTP 200/HTML only proves the page is served. A redirect is reported without following it: check the canonical local path/protocol in staging. This diagnostic warms only the page requests, not an authenticated mailbox. Capture one separately identified first credential attempt after an already authorized staging cold start; do not deliberately restart a shared or production application. Repeat after readiness within the same fixture and stage window. Never retry credentials automatically.
+4. Run Codex's existing `docs/checks/hosted-login-acceptance.ts` in the authorized staging environment with its known fixture settings, then use both actual browser pages. Record invalid credentials 401/no cookie, valid first attempt or controlled transient 503/no cookie, deliberate one-time manual retry, product-issued HttpOnly cookies, pending MFA denied, and authenticated inbox loading. Then run MFA enrollment/password reset/passkeys, last-admin recovery with its approved fixture, and explicit revocation on two signed-in clients (distinct from suspension). Preserve 429 Retry-After, read-only correlated service log categories and relative timings. Record browser failing request's **scheme and route class only**, reason, whether direct tunnel probe agrees, and service log timestamp. Compare pre/post-restart ClamAV with the existing approved synthetic scanner path, not process-health alone.
+5. Remove temporary ingress, close tunnel, clear browser profiles/test identities according to the fixture runbook, and post redacted statuses only to the private evidence repository. Report the root cause only after correlating the cold request to the correct component. A staging-only swap, widget/test secret, CSP or dev-bundler change must never be promoted.
+
+## Local implementation evidence
+
+The private Webmail candidate keeps the credential request single-attempt and maps Admin transport/5xx or malformed success to retryable 503 without minting a session. A browser-local run used the actual login form and Next handlers with synthetic upstream boundaries. Trace: login 401 → 503 → deliberate retry 200; pending /me 403; backup challenge 400 → 200; /me 200; replay in a second context 400 and /me 403. The 503 had no cookie, no-store and Retry-After 10; the explicit retry issued the pending HttpOnly cookie. No deployment, real Admin, real mail store, or hosted TLS was exercised.
