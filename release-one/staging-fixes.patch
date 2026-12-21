@@ -1,0 +1,123 @@
+From 3eea499d5d81972857770187eac2d77ac100b986 Mon Sep 17 00:00:00 2001
+From: Shivam Yadav <codexshivam@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 07:18:25 +0545
+Subject: [PATCH] Support local JMAP discovery redirects and prevent INR
+ checkout for Nepal
+
+---
+ scripts/mailbox-recovery.mjs   |  4 +++-
+ src/lib/revenuecat-client.ts   | 10 +++++++---
+ tests/billing.test.ts          | 13 +++++++++++++
+ tests/mailbox-recovery.test.ts | 20 ++++++++++++++++++++
+ 4 files changed, 43 insertions(+), 4 deletions(-)
+
+diff --git a/scripts/mailbox-recovery.mjs b/scripts/mailbox-recovery.mjs
+index 31fa5e0..3a765c6 100644
+--- a/scripts/mailbox-recovery.mjs
++++ b/scripts/mailbox-recovery.mjs
+@@ -21,8 +21,10 @@ export async function connect(origin, address, password, send = fetch) {
+   async function request(path, body, type = 'application/json') {
+     const response = await send(url.origin + path, {
+       headers: { Authorization: 'Basic ' + Buffer.from(address + ':' + password).toString('base64'), 'Content-Type': type },
+-      method: body ? 'POST' : 'GET', body, signal: AbortSignal.timeout(120000), redirect: 'error',
++      method: body ? 'POST' : 'GET', body, signal: AbortSignal.timeout(120000), redirect: path === '/.well-known/jmap' ? 'manual' : 'error',
+     });
++    if (path === '/.well-known/jmap' && [307,308].includes(response.status) &&
++        response.headers.get('location') === '/jmap/session') return request('/jmap/session');
+     if (!response.ok) throw Error('Mailbox request failed (' + response.status + ')');
+     return response;
+   }
+diff --git a/src/lib/revenuecat-client.ts b/src/lib/revenuecat-client.ts
+index 7b94619..a05c46b 100644
+--- a/src/lib/revenuecat-client.ts
++++ b/src/lib/revenuecat-client.ts
+@@ -92,7 +92,7 @@ function summarizeCustomerInfo(
+ 
+ const REGION_CURRENCY_MAP: Record<string, string> = {
+   IN: 'INR',
+-  NP: 'INR',
++  NP: 'NPR',
+   GB: 'GBP',
+   CA: 'CAD',
+   AU: 'AUD',
+@@ -120,7 +120,8 @@ const REGION_CURRENCY_MAP: Record<string, string> = {
+ const TIMEZONE_CURRENCY_MAP: Record<string, string> = {
+   'Asia/Kolkata': 'INR',
+   'Asia/Calcutta': 'INR',
+-  'Asia/Kathmandu': 'INR',
++  'Asia/Kathmandu': 'NPR',
++  'Asia/Katmandu': 'NPR',
+   'Europe/London': 'GBP',
+   'Asia/Tokyo': 'JPY',
+   'Asia/Singapore': 'SGD',
+@@ -175,7 +176,7 @@ async function readSnapshot(orgId: string): Promise<OrgBillingSnapshot> {
+   const purchases = await getPurchasesForOrg(orgId);
+   const localCurrency = detectLocalCurrency();
+   const offeringsPromise = localCurrency
+-    ? purchases.getOfferings({ currency: localCurrency }).catch(() => purchases.getOfferings())
++    ? localCurrency === 'NPR' ? purchases.getOfferings({ currency: 'NPR' }) : purchases.getOfferings({ currency: localCurrency }).catch(() => purchases.getOfferings())
+     : purchases.getOfferings();
+   const [customerInfo, offerings] = await Promise.all([
+     purchases.getCustomerInfo(),
+@@ -202,6 +203,9 @@ export function fetchOrgBillingSnapshot(orgId: string) {
+ 
+ export function purchaseOrgPackage(params: { orgId: string; rcPackage: Package; customerEmail?: string }) {
+   return serialized(async () => {
++    if (detectLocalCurrency() === 'NPR' && params.rcPackage.webBillingProduct?.currentPrice?.currency !== 'NPR') {
++      throw new Error('Nepal checkout requires a verified NPR price. Please contact support.');
++    }
+     const purchases = await getPurchasesForOrg(params.orgId);
+     try {
+       await purchases.purchase({
+diff --git a/tests/billing.test.ts b/tests/billing.test.ts
+index 0f2f9a0..4553400 100644
+--- a/tests/billing.test.ts
++++ b/tests/billing.test.ts
+@@ -293,3 +293,16 @@ test('active administrative plans survive sync and webhook without a paid subscr
+   assert.equal(sendingLimits({...grant,mailBillingStatus:'inactive'}).dailyLimit,0);
+   assert.equal(sendingLimits({...grant,mailBillingExpiresAt:expired}).dailyLimit,0);
+ });
++
++test('Nepal timezone requests NPR and refuses an INR purchase',async t=>{
++  const {detectLocalCurrency}=await import('../src/lib/revenuecat-client');
++  const saved=Object.getOwnPropertyDescriptor(globalThis,'window');
++  Object.defineProperty(globalThis,'window',{value:{},configurable:true});
++  t.after(()=>{if(saved)Object.defineProperty(globalThis,'window',saved);else Reflect.deleteProperty(globalThis,'window')});
++  for(const zone of ['Asia/Kathmandu','Asia/Katmandu']){
++    const mock=t.mock.method(Intl.DateTimeFormat.prototype,'resolvedOptions',()=>({timeZone:zone}));
++    assert.equal(detectLocalCurrency(),'NPR');
++    await assert.rejects(purchaseOrgPackage({orgId:'fixture',rcPackage:{webBillingProduct:{currentPrice:{currency:'INR'}}} as any}),/NPR/);
++    mock.mock.restore();
++  }
++});
+diff --git a/tests/mailbox-recovery.test.ts b/tests/mailbox-recovery.test.ts
+index a2b9711..a06c971 100644
+--- a/tests/mailbox-recovery.test.ts
++++ b/tests/mailbox-recovery.test.ts
+@@ -46,3 +46,23 @@ test('recover a selected message then the entire mailbox with attachments, origi
+   assert.equal(folders.length,2);
+   assert.equal(rows.length,2);
+ });
++
++test('Stalwart discovery accepts its local session redirect and rejects external targets', async () => {
++  const {connect}=await import('../scripts/mailbox-recovery.mjs');
++  const address='one@alpha.test';
++  for (const location of ['/jmap/session','https://other.test/jmap/session']) {
++    const calls:string[]=[];
++    const result=connect('https://mx.alpha.test',address,'fixture',async (url:unknown)=>{
++      calls.push(String(url));
++      if(calls.length===1)return new Response(null,{status:307,headers:{location}});
++      return Response.json({username:address,primaryAccounts:{'urn:ietf:params:jmap:mail':'c'},accounts:{c:{isPersonal:true}}});
++    });
++    if(location.startsWith('/')){
++      assert.equal((await result).accountId,'c');
++      assert.equal(calls[1],'https://mx.alpha.test/jmap/session');
++    }else{
++      await assert.rejects(result);
++      assert.equal(calls.length,1);
++    }
++  }
++});
+-- 
+2.54.0 (Apple Git-157)
+
