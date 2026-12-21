@@ -146,6 +146,7 @@ export async function POST(req: NextRequest) {
     const validDevice = Boolean(
       trustedSession &&
         trustedSession.mfaVerified &&
+        trustedSession.factorVerified === true &&
         (trustedSession.iat ?? 0) > data.mailbox.sessionsRevokedAt &&
         trustedSession.userId === data.mailbox.id &&
         trustedSession.orgId === data.organization.id
@@ -169,6 +170,7 @@ export async function POST(req: NextRequest) {
       stalwartAccountId: typeof data.mailbox.stalwartAccountId === 'string' ? data.mailbox.stalwartAccountId : undefined,
       mfaPending,
       mfaVerified: !mfaPending,
+      factorVerified: !mfaPending && Boolean(isTrustedDevice),
       uaHash: computeUaHash(req.headers.get('user-agent')),
     };
 

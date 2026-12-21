@@ -162,6 +162,7 @@ function upgradeSessionIfPending(
     ...(session.aliases ? { aliases: session.aliases } : {}),
     mfaPending: false,
     mfaVerified: true,
+    factorVerified: true,
     uaHash: computeUaHash(userAgent),
   };
   const nextToken = createSessionToken(upgraded);

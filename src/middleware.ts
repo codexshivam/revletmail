@@ -221,7 +221,7 @@ async function handleRequest(request: NextRequest) {
   if (verified && (isProtected || ['/login', '/api/auth/me', '/api/auth/mfa'].includes(pathname))) {
     try {
       const live = await checkSession(verified);
-      if (!live.active || (live.enforceMfa && !verified.mfaVerified && !verified.mfaPending)) {
+      if (!live.active || (live.enforceMfa && verified.factorVerified !== true && !verified.mfaPending)) {
         const response = pathname === '/login' ? NextResponse.next() : pathname.startsWith('/api/')
           ? NextResponse.json({ ok: false, error: 'Sign in again.' }, { status: 401 })
           : NextResponse.redirect(new URL('/login', publicBaseUrl));

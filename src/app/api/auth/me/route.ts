@@ -125,7 +125,7 @@ export async function GET(req: NextRequest) {
       }
 
       // Check org-enforced MFA
-      if (liveOrg?.enforceMfa && !session.mfaVerified) {
+      if (liveOrg?.enforceMfa && !session.factorVerified) {
         return NextResponse.json(
           { ok: false, user: null, mfaPending: true, error: 'MFA verification required.' },
           { status: 403 }
