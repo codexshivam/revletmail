@@ -1,5 +1,6 @@
 "use client";
 
+import { checkBrowserMailSession } from '@/lib/browser-session-check';
 import { buildOutboundMessageBody } from '@/lib/outbound-message-body';
 import { escapeHtmlText, sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import React, { createContext, useContext, useState, useMemo, useCallback, useEffect } from 'react';
@@ -74,6 +75,9 @@ interface RevletMailContextValue {
   // Authenticated Mail User Session
   currentUser: MailUserSession | null;
   isAuthLoading: boolean;
+  authCheckUnavailable: boolean;
+  authCheckNeedsMfa: boolean;
+  retrySessionCheck: () => Promise<void>;
   logout: () => Promise<void>;
 
   // Organizations & Active Selection
@@ -308,6 +312,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   const currentUserRef = React.useRef<MailUserSession | null>(currentUser);
   currentUserRef.current = currentUser;
   const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const [authCheckUnavailable, setAuthCheckUnavailable] = useState(false);
+  const [authCheckNeedsMfa, setAuthCheckNeedsMfa] = useState(false);
 
   const [organizations, setOrganizations] = useState<Organization[]>(INITIAL_ORGANIZATIONS);
   const [activeOrgId, setActiveOrgIdState] = useState<string>(INITIAL_ORGANIZATIONS[0].id);
@@ -1143,21 +1149,22 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
   }, [fetchMailbox]);
 
   const syncAuthAndDirectory = useCallback(async () => {
+    const generation = authGenerationRef.current;
     try {
-      let res = await fetch('/api/auth/me', { cache: 'no-store' });
-      if (res.status === 503) {
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        res = await fetch('/api/auth/me', { cache: 'no-store' });
-      }
-      if (res.status === 401 || res.status === 403) {
+      const result = await checkBrowserMailSession<MailUserSession>();
+      if (generation !== authGenerationRef.current) return;
+      setAuthCheckUnavailable(result.kind === 'unavailable');
+      setAuthCheckNeedsMfa(result.kind === 'mfa-required');
+      if (result.kind === 'unavailable') return;
+      if (result.kind === 'rejected' || result.kind === 'mfa-required') {
         // Revoked, suspended, or MFA-pending: wipe cached data across tabs immediately
         authGenerationRef.current += 1;
         verifiedAccountKeyRef.current = '';
         jmapStateRef.current = null;
         loadedFoldersRef.current.clear();
         folderPageCursorRef.current.clear();
-    searchCursorRef.current = null;
-    setSearchPage(null);
+        searchCursorRef.current = null;
+        setSearchPage(null);
         setCurrentUser(null);
         setEmails([]);
         setEmailTotal(0);
@@ -1168,17 +1175,8 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
         broadcastAuthClear('revoked');
         return;
       }
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok && data.user) {
-          const user: MailUserSession = data.user;
-          if (user.mfaPending) {
-            authGenerationRef.current += 1;
-            verifiedAccountKeyRef.current = '';
-            setCurrentUser(null);
-            setEmails([]);
-            return;
-          }
+      if (result.kind === 'verified') {
+          const user = result.user;
           const currentIdentity = [user.orgId, user.userId, user.email.toLowerCase()];
           const accountPrefix = JSON.stringify(currentIdentity).slice(0, -1) + ',';
           const nextAccountKey = JSON.stringify([...currentIdentity, user.stalwartAccountId || null]);
@@ -1310,7 +1308,6 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
           });
 
           if (previousAccount === nextAccountKey && hasInitializedEmailsRef.current) void loadDeferredDirectory(user);
-        }
       }
     } catch (err) {
       console.warn('[RevletMailContext] Failed to sync session & directory:', err);
@@ -1678,17 +1675,19 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     };
   }, [fetchMailbox, currentUser, loadDeferredDirectory, syncEmailDeltas, syncAuthAndDirectory, serverSearchEmails]);
 
-  // Initial O(1) authentication check from /api/auth/me (emails hydrate immediately after verified auth)
-  useEffect(() => {
-    async function loadInitialSession() {
-      try {
-        await syncAuthAndDirectory();
-      } finally {
-        setIsAuthLoading(false);
-      }
+  const retrySessionCheck = useCallback(async () => {
+    setIsAuthLoading(true);
+    try {
+      await syncAuthAndDirectory();
+    } finally {
+      setIsAuthLoading(false);
     }
-    void loadInitialSession();
   }, [syncAuthAndDirectory]);
+
+  // Initial authentication check (mail hydrates only after verified auth).
+  useEffect(() => {
+    void retrySessionCheck();
+  }, [retrySessionCheck]);
 
   const logout = useCallback(async () => {
     authGenerationRef.current += 1;
@@ -3653,6 +3652,9 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
     () => ({
       currentUser,
       isAuthLoading,
+      authCheckUnavailable,
+      authCheckNeedsMfa,
+      retrySessionCheck,
       logout,
       organizations,
       activeOrg,
@@ -3736,6 +3738,9 @@ function splitBodyAndQuotedText(rawBody: string): { bodyText: string; quotedText
     [
       currentUser,
       isAuthLoading,
+      authCheckUnavailable,
+      authCheckNeedsMfa,
+      retrySessionCheck,
       logout,
       organizations,
       activeOrg,

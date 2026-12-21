@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { RevletMailProvider, useRevletMail } from '@/context/revlet-mail-context';
+import { getMailSessionView } from '@/lib/browser-session-check';
 import { JmapWebmailClient } from '@/components/webmail/webmail-client';
 
 function EmptyInboxShell() {
@@ -31,8 +32,15 @@ function AuthenticatedMailGate({ children }: { children?: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { currentUser, isAuthLoading } = useRevletMail();
+  const { currentUser, isAuthLoading, authCheckUnavailable, authCheckNeedsMfa, retrySessionCheck } = useRevletMail();
   const [isOffline, setIsOffline] = useState(false);
+  const view = getMailSessionView({
+    loading: isAuthLoading,
+    hasUser: !!currentUser,
+    userMfaPending: !!currentUser?.mfaPending,
+    unavailable: authCheckUnavailable,
+    mfaRequired: authCheckNeedsMfa,
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -48,17 +56,35 @@ function AuthenticatedMailGate({ children }: { children?: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!isAuthLoading && (!currentUser || currentUser.mfaPending)) {
+    if (view === 'login' || view === 'mfa') {
       const qs = searchParams?.toString();
       const returnPath = pathname && pathname.startsWith('/') ? `${pathname}${qs ? `?${qs}` : ''}` : '/mail/inbox';
-      const target = currentUser?.mfaPending
+      const target = view === 'mfa'
         ? `/login?mfa=1&next=${encodeURIComponent(returnPath)}`
         : `/login?next=${encodeURIComponent(returnPath)}`;
       router.replace(target);
     }
-  }, [currentUser, isAuthLoading, router, pathname, searchParams]);
+  }, [view, router, pathname, searchParams]);
 
-  if (isAuthLoading || !currentUser || currentUser.mfaPending) {
+  if (view === 'retry') {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-card px-6 text-center">
+        <p role="status" className="text-sm text-muted-foreground">
+          {isOffline ? 'You are offline. Reconnect to check your session.' : 'Mail sign-in is temporarily unavailable.'}
+        </p>
+        <button
+          type="button"
+          className="rounded-md border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+          disabled={isOffline}
+          onClick={() => void retrySessionCheck()}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  if (view !== 'mailbox') {
     return <EmptyInboxShell />;
   }
 
