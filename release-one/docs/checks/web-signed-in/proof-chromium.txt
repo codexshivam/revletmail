@@ -1,0 +1,13 @@
+Before sender-scope fix:
+Chromium Headless Shell 141.0.7390.37, Node 24.24.0, React 19.3.1
+Virtual-time CLI and real-time Playwright 1.56.1:
+PASS recover 503 → 200, retry remains on inbox, preserves cache, renders fixture account.
+INCONCLUSIVE revoked 401: CLI dumped Loading RevletMail; Playwright timed out after 10 seconds waiting for the login gate result on a separate clean profile. Neither result proves revocation handling on Chromium.
+NOT REACHED mfa 403 after fail-fast 401.
+The same three fixture scenarios passed in jsdom 26.1.0 (proof-dom.txt).
+
+After sender-scope fix:
+PASS (Chromium 141.0.7390.37) recover 503 → 200
+PASS (Chromium 141.0.7390.37) revoked 401
+PASS (Chromium 141.0.7390.37) mfa 403
+PASS (Chromium 141.0.7390.37) sibling tab received revocation, source document received no self-notification
