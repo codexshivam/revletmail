@@ -1,0 +1,150 @@
+From 148f19c2c35426cc0405bb9ebe81be8be7c33e05 Mon Sep 17 00:00:00 2001
+From: Release Verification <release-verification@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 07:25:16 +0545
+Subject: [PATCH] Block unsupported Nepal checkout before reservation
+
+---
+ .../services/email-billing-panel.tsx          |  9 +++++
+ src/lib/revenuecat-client.ts                  | 23 +++++++++----
+ tests/billing.test.ts                         | 34 +++++++++++++++++++
+ 3 files changed, 59 insertions(+), 7 deletions(-)
+
+diff --git a/src/components/services/email-billing-panel.tsx b/src/components/services/email-billing-panel.tsx
+index 977ef75..2bf380c 100644
+--- a/src/components/services/email-billing-panel.tsx
++++ b/src/components/services/email-billing-panel.tsx
+@@ -26,6 +26,7 @@ import {
+   type RevletMailPlanTier,
+ } from '@/lib/revenuecat-plans';
+ import {
++  checkoutCurrencyAllowed,
+   fetchOrgBillingSnapshot,
+   getRevenueCatPublicApiKey,
+   purchaseOrgPackage,
+@@ -309,6 +310,14 @@ function OrganizationBilling({
+       toast({ title: 'Checkout product mismatch', description: 'Contact support before purchasing.' });
+       return;
+     }
++    if (!checkoutCurrencyAllowed(pkg)) {
++      toast({
++        title: 'NPR checkout unavailable',
++        description: 'No NPR price is available for this plan. Contact support before purchasing.',
++        variant: 'destructive',
++      });
++      return;
++    }
+     const attempt = crypto.randomUUID();
+     busy.current = true;
+     setPurchasingTier(tier);
+diff --git a/src/lib/revenuecat-client.ts b/src/lib/revenuecat-client.ts
+index a05c46b..841969d 100644
+--- a/src/lib/revenuecat-client.ts
++++ b/src/lib/revenuecat-client.ts
+@@ -61,6 +61,7 @@ function summarizeCustomerInfo(
+   customerInfo: CustomerInfo,
+   offering: Offering | null,
+   isTestStore: boolean,
++  localCurrency: string | undefined,
+ ): OrgBillingSnapshot {
+   const activeEntitlements = Object.keys(customerInfo.entitlements.active || {});
+   const resolved = resolvePlanFromEntitlements(activeEntitlements);
+@@ -70,7 +71,7 @@ function summarizeCustomerInfo(
+ 
+   const packagesById: Record<string, Package> = {};
+   for (const pkg of offering?.availablePackages || []) {
+-    packagesById[pkg.identifier] = pkg;
++    if (checkoutCurrencyAllowed(pkg, localCurrency)) packagesById[pkg.identifier] = pkg;
+   }
+ 
+   const activeProductIds = Array.from(customerInfo.activeSubscriptions || []);
+@@ -155,6 +156,10 @@ export function detectLocalCurrency(): string | undefined {
+   return undefined;
+ }
+ 
++export function checkoutCurrencyAllowed(pkg: Package, localCurrency = detectLocalCurrency()): boolean {
++  return localCurrency !== 'NPR' || pkg.webBillingProduct?.currentPrice?.currency === 'NPR';
++}
++
+ async function readSnapshot(orgId: string): Promise<OrgBillingSnapshot> {
+   const apiKey = getRevenueCatPublicApiKey();
+   if (!apiKey) {
+@@ -175,16 +180,20 @@ async function readSnapshot(orgId: string): Promise<OrgBillingSnapshot> {
+ 
+   const purchases = await getPurchasesForOrg(orgId);
+   const localCurrency = detectLocalCurrency();
+-  const offeringsPromise = localCurrency
+-    ? localCurrency === 'NPR' ? purchases.getOfferings({ currency: 'NPR' }) : purchases.getOfferings({ currency: localCurrency }).catch(() => purchases.getOfferings())
+-    : purchases.getOfferings();
++  const offeringsPromise = localCurrency === 'NPR'
++    // Keep subscription management available when the provider cannot quote NPR.
++    // Never fall back to a different purchase currency for Nepal.
++    ? purchases.getOfferings({ currency: 'NPR' }).catch(() => null)
++    : localCurrency
++      ? purchases.getOfferings({ currency: localCurrency }).catch(() => purchases.getOfferings())
++      : purchases.getOfferings();
+   const [customerInfo, offerings] = await Promise.all([
+     purchases.getCustomerInfo(),
+     offeringsPromise,
+   ]);
+ 
+-  const currentOffering = offerings.current || offerings.all?.default || null;
+-  return summarizeCustomerInfo(orgId, customerInfo, currentOffering, isRevenueCatTestStoreKey(apiKey));
++  const currentOffering = offerings?.current || offerings?.all?.default || null;
++  return summarizeCustomerInfo(orgId, customerInfo, currentOffering, isRevenueCatTestStoreKey(apiKey), localCurrency);
+ }
+ 
+ // The SDK has one mutable app user per tab. Hold it through purchase completion.
+@@ -203,7 +212,7 @@ export function fetchOrgBillingSnapshot(orgId: string) {
+ 
+ export function purchaseOrgPackage(params: { orgId: string; rcPackage: Package; customerEmail?: string }) {
+   return serialized(async () => {
+-    if (detectLocalCurrency() === 'NPR' && params.rcPackage.webBillingProduct?.currentPrice?.currency !== 'NPR') {
++    if (!checkoutCurrencyAllowed(params.rcPackage)) {
+       throw new Error('Nepal checkout requires a verified NPR price. Please contact support.');
+     }
+     const purchases = await getPurchasesForOrg(params.orgId);
+diff --git a/tests/billing.test.ts b/tests/billing.test.ts
+index 4553400..7c37643 100644
+--- a/tests/billing.test.ts
++++ b/tests/billing.test.ts
+@@ -306,3 +306,37 @@ test('Nepal timezone requests NPR and refuses an INR purchase',async t=>{
+     mock.mock.restore();
+   }
+ });
++
++test('Nepal offerings do not fall back or hide existing subscription management', async t => {
++  const { checkoutCurrencyAllowed, fetchOrgBillingSnapshot } = await import('../src/lib/revenuecat-client');
++  const saved = Object.getOwnPropertyDescriptor(globalThis, 'window');
++  Object.defineProperty(globalThis, 'window', { value: {}, configurable: true });
++  t.after(() => { if (saved) Object.defineProperty(globalThis, 'window', saved); else Reflect.deleteProperty(globalThis, 'window'); });
++  t.mock.method(Intl.DateTimeFormat.prototype, 'resolvedOptions', () => ({ timeZone: 'Asia/Kathmandu' }));
++  t.mock.method(Purchases, 'isConfigured', () => false);
++  const seen: unknown[] = [];
++  let quoteAvailable = false;
++  const quote = (identifier: string, currency: string) => ({ identifier, webBillingProduct: { currentPrice: { currency } } });
++  t.mock.method(Purchases, 'configure', () => ({
++    getCustomerInfo: async () => ({
++      entitlements: { active: { standard: {} } },
++      managementURL: 'https://billing.example.test/manage',
++      activeSubscriptions: [],
++    }),
++    getOfferings: async (opts: unknown) => {
++      seen.push(opts);
++      if (!quoteAvailable) throw new Error('NPR is unavailable in the fixture');
++      return { current: { availablePackages: [quote('standard_monthly', 'INR'), quote('pro_monthly', 'NPR')] } };
++    },
++  }));
++  const unavailable = await fetchOrgBillingSnapshot('fixture');
++  assert.equal(unavailable.tier, 'standard');
++  assert.equal(unavailable.managementUrl, 'https://billing.example.test/manage');
++  assert.deepEqual(unavailable.packagesById, {});
++  quoteAvailable = true;
++  const available = await fetchOrgBillingSnapshot('fixture');
++  assert.deepEqual(Object.keys(available.packagesById), ['pro_monthly']);
++  assert.deepEqual(seen, [{ currency: 'NPR' }, { currency: 'NPR' }]);
++  assert.equal(checkoutCurrencyAllowed(quote('standard_monthly', 'INR') as never), false);
++  assert.equal(checkoutCurrencyAllowed(quote('standard_monthly', 'INR') as never, 'INR'), true);
++});
+-- 
+2.56.1
+
