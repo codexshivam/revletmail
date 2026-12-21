@@ -3,7 +3,7 @@
  * strict TLS verification, and domain-qualified account resolution.
  */
 
-export async function stalwartFetch(
+async function fetchStalwart(
   urlStr: string,
   options: {
     method?: string;
@@ -11,7 +11,8 @@ export async function stalwartFetch(
     body?: string | Buffer | ReadableStream<Uint8Array>;
     signal?: AbortSignal;
     timeoutMs?: number;
-  } = {}
+  } = {},
+  redirect: 'error' | 'manual' = 'error',
 ): Promise<{
   ok: boolean;
   status: number;
@@ -33,7 +34,7 @@ export async function stalwartFetch(
       headers,
       body: options.body ? (options.body as any) : undefined,
       cache: 'no-store',
-      redirect: 'error',
+      redirect,
       signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
       ...(options.body instanceof ReadableStream ? { duplex: 'half' } : {}),
     });
@@ -52,6 +53,10 @@ export async function stalwartFetch(
       arrayBuffer: () => res.arrayBuffer(),
     };
   }
+}
+
+export function stalwartFetch(url: string, options?: Parameters<typeof fetchStalwart>[1]) {
+  return fetchStalwart(url, options);
 }
 
 export function getStalwartConfig() {
@@ -171,11 +176,17 @@ export async function callStalwartJmap(
 
 export async function getJmapSessionMetadata() {
   const { baseUrl, authHeader } = getStalwartConfig();
-  const res = await stalwartFetch(`${baseUrl}/.well-known/jmap`, {
+  const discoveryOptions = {
     method: 'GET',
     headers: { Authorization: authHeader },
     timeoutMs: 5000,
-  });
+  };
+  let res = await fetchStalwart(`${baseUrl}/.well-known/jmap`, discoveryOptions, 'manual');
+  // Stalwart can redirect discovery to this exact local endpoint. Never follow
+  // a provider-supplied URL or retry a second redirect with privileged credentials.
+  if ([307, 308].includes(res.status) && res.headers.location === '/jmap/session') {
+    res = await stalwartFetch(`${baseUrl}/jmap/session`, discoveryOptions);
+  }
   if (!res.ok) {
     throw new Error(`JMAP session HTTP ${res.status}`);
   }
