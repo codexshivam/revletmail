@@ -25,6 +25,16 @@
 
 **Owner handoff:** An authorized AWS operator should use the existing private route from its allowed network, with two seeded synthetic tenants and capture-only delivery, or attach redacted results from that operator. Separately, the independent custodian should identify an already-retained scheduled database/immutable blob pair and record a redacted custody reference. Confirm cumulative spend before any new run, then verify actual termination and publisher credential retirement after the scheduled shutdown. A delayed zero estimate does not verify the USD 25 cap or final spend. No resources were created or modified, no previous checks were rerun, and nothing used production or customer mailboxes. Billing acceptance is deferred; Enterprise is Contact sales. No mobile builds.
 
+
+## Scope and source checkpoint · 2026-12-21 06:12:25 UTC
+
+**NO-GO. H1–H6 remain BLOCKED / not run.** No hosted build/config revision is known for these unrun checks; previously recorded receipts retain their original scope. The [execution ledger](../../hosted-execution-ledger.md) records the private staging access and independent custody prerequisites. The [06:03:44 UTC report](https://github.com/codexshivam/revlet-stage-evidence/blob/3ff059abd197695290f0675c1ce14815eb99d257/latest.md) checks components only; no repeat runner was triggered.
+
+- **PASS (source only):** [Website catalog](https://github.com/codexshivam/revlet-website/blob/acd5b7266d1450145ef45a27424a62c55f739261/src/lib/regionalPricing.ts) matched all 18 approved monthly/annual prices; [Enterprise UI](https://github.com/codexshivam/revlet-website/blob/acd5b7266d1450145ef45a27424a62c55f739261/src/components/CustomSending.tsx) links Contact sales to email, not self-serve purchase. This is not deployed pricing evidence.
+- **SKIPPED (owner deferred):** Payment-provider purchase and renewal. No assertion that live checkout, renewal, invoicing, price mapping, or entitlements work in production. The prior [private NPR guard evidence](../../remote-update.md) remains source/local. The Admin upstream is public; no writes were made there.
+- **Source references inspected, not deployment receipts:** Admin `63eeba7cf3341e26b4156a191a7acf90280301c7` (plan and billing catalog); Webmail `6e0e406372a85df350a7426ec3b587f59552bb56`, MCP `12b064c04ac9b2237d1fa84feb6302b5b700a520`, Migrator `a3d64e9f1bfd4914c856f5b47a8558c0f989a973`, and Mobile `ad3640ede1354e3043cdd93018191057c057c487` (workspace/build/test entry points; previous product checks unchanged). No fresh product suite or mobile build was run.
+- **BLOCKED:** Cumulative staging spend, actual teardown, and retirement of temporary publishing access have not been independently verified.
+
 ## Phase 0: Establish the baseline
 
 | Package | Acceptance scenario | Verified level and remaining evidence |
