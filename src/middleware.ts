@@ -155,20 +155,9 @@ async function verifySessionTokenEdge(
   }
 }
 
-const sessionChecks = new Map<string, { expires: number; result: Promise<{ active: boolean; enforceMfa: boolean }> }>();
-
 function checkSession(claims: { orgId: string; userId: string; jti: string; iat: number }) {
-  const key = JSON.stringify([claims.orgId, claims.userId, claims.jti, claims.iat]);
-  const cached = sessionChecks.get(key);
-  if (cached && cached.expires > Date.now()) return cached.result;
-  if (sessionChecks.size >= 4096) sessionChecks.delete(sessionChecks.keys().next().value!);
-  const result = mailSecurityState({ action: 'check', orgId: claims.orgId, userId: claims.userId, jti: claims.jti, iat: claims.iat })
-    .catch(error => {
-      if (sessionChecks.get(key)?.result === result) sessionChecks.delete(key);
-      throw error;
-    });
-  sessionChecks.set(key, { expires: Date.now() + 15_000, result });
-  return result;
+  // Every protected request must observe a completed session revocation.
+  return mailSecurityState({ action: 'check', orgId: claims.orgId, userId: claims.userId, jti: claims.jti, iat: claims.iat });
 }
 
 async function handleRequest(request: NextRequest) {
