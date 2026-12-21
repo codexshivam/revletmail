@@ -1,0 +1,193 @@
+From 6268a14097982532297f40aee826145a7e8df186 Mon Sep 17 00:00:00 2001
+From: Release Acceptance <release-review@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 08:19:32 +0545
+Subject: [PATCH] Reconcile interrupted scheduled backup checkpoints with the
+ immutable daily receipt
+
+---
+ infrastructure/mail-recovery/worker.mjs       | 51 +++++++---
+ .../recovery-schedule-reconciliation.test.mjs | 98 +++++++++++++++++++
+ 2 files changed, 138 insertions(+), 11 deletions(-)
+ create mode 100644 tests/recovery-schedule-reconciliation.test.mjs
+
+diff --git a/infrastructure/mail-recovery/worker.mjs b/infrastructure/mail-recovery/worker.mjs
+index 03416f2..9ada0b1 100644
+--- a/infrastructure/mail-recovery/worker.mjs
++++ b/infrastructure/mail-recovery/worker.mjs
+@@ -50,29 +50,58 @@ export async function capture(env, run = crypto.randomUUID(), pageLimit = 250) {
+ // Keep work bounded on the free plan. Each segment is independently authenticated.
+ export async function tick(env, now = Date.now()) {
+   const day = new Date(now - (18*60+45)*60000).toISOString().slice(0,10);
+-  const prefix = 'mail-recovery/daily/' + day + '/';
++  const completionKey = 'mail-recovery/daily/' + day + '/complete.json';
+   const progressKey = 'mail-recovery-progress/current.json';
+   const previous = await env.VAULT.get(progressKey);
+   const state = previous ? await previous.json() : {};
+   if (state.day === day && state.done) return {done:true};
++  const priorRuns = state.day === day ? state.runs : [];
+   const cursor = state.day === day ? state.cursor : undefined;
++
++  async function saveProgress(next) {
++    const progress = await env.VAULT.put(progressKey,JSON.stringify(next),
++      {onlyIf:previous ? {etagMatches:previous.etag} : {etagDoesNotMatch:'*'}});
++    if (!progress) throw Error('Concurrent backup');
++  }
++
++  async function finish(completion) {
++    const fields = ['run','parts','total','count'];
++    const runs = completion?.runs;
++    // A recoverable completion adds exactly one last segment to this checkpoint.
++    // Never replace the immutable receipt or complete using some other capture.
++    if (completion?.day !== day || !Array.isArray(runs) || runs.length !== priorRuns.length+1 ||
++        !runs.every(entry=>entry && typeof entry.run==='string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(entry.run) &&
++          ['parts','total','count'].every(key=>Number.isSafeInteger(entry[key]) && entry[key]>=0) &&
++          entry.count>0) || new Set(runs.map(entry=>entry.run)).size!==runs.length ||
++        !priorRuns.every((entry,i)=>fields.every(key=>entry[key]===runs[i][key]))) {
++      throw Error('Recovery completion does not match checkpoint');
++    }
++    await saveProgress({day,runs,done:true});
++    return {done:true,segments:runs.length};
++  }
++
++  // The completion receipt is written before the checkpoint. If a runner was
++  // interrupted between those writes, don't recapture the (now mutable) source.
++  const completed = await env.VAULT.get(completionKey);
++  if (completed) return finish(await completed.json());
++
+   const page = await env.SOURCE.list({cursor,limit:8});
+   if (!page.objects.length || (page.truncated && !page.cursor)) throw Error('Incomplete source page');
+   const segment = await capture({...env,SOURCE:{
+     list:async()=>({objects:page.objects,truncated:false}),
+     get:(key,options)=>env.SOURCE.get(key,options),
+   }});
+-  const runs = [...(state.day === day ? state.runs : []),segment];
+-  const done = !page.truncated;
+-  if (done) {
+-    const key = prefix+'complete.json';
+-    const receipt = await env.VAULT.put(key, JSON.stringify({day,runs}), {onlyIf:{etagDoesNotMatch:'*'}});
+-    if (!receipt && !await env.VAULT.head(key)) throw Error('Cannot publish receipt');
++  const runs = [...priorRuns,segment];
++  if (!page.truncated) {
++    const completion = {day,runs};
++    const written = await env.VAULT.put(completionKey,JSON.stringify(completion), {onlyIf:{etagDoesNotMatch:'*'}});
++    if (written) return finish(completion);
++    const winner = await env.VAULT.get(completionKey);
++    if (!winner) throw Error('Cannot publish receipt');
++    return finish(await winner.json());
+   }
+-  const progress = await env.VAULT.put(progressKey,JSON.stringify({day,runs,done,cursor:page.cursor}),
+-    {onlyIf:previous ? {etagMatches:previous.etag} : {etagDoesNotMatch:'*'}});
+-  if (!progress) throw Error('Concurrent backup');
+-  return {done,segments:runs.length};
++  await saveProgress({day,runs,done:false,cursor:page.cursor});
++  return {done:false,segments:runs.length};
+ }
+ export default {
+   async fetch(request,env) {
+diff --git a/tests/recovery-schedule-reconciliation.test.mjs b/tests/recovery-schedule-reconciliation.test.mjs
+new file mode 100644
+index 0000000..a4e6416
+--- /dev/null
++++ b/tests/recovery-schedule-reconciliation.test.mjs
+@@ -0,0 +1,98 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {tick} from '../infrastructure/mail-recovery/worker.mjs';
++
++const progress = 'mail-recovery-progress/current.json';
++const marker = 'mail-recovery/daily/2026-12-21/complete.json';
++const now = Date.parse('2026-12-21T18:45:01Z');
++const keys = await crypto.subtle.generateKey({name:'RSA-OAEP',hash:'SHA-256',modulusLength:2048,
++  publicExponent:new Uint8Array([1,0,1])},true,['wrapKey','unwrapKey']);
++const publicKey = Buffer.from(await crypto.subtle.exportKey('spki',keys.publicKey)).toString('base64');
++
++function fixture() {
++  const store = new Map();
++  let nextEtag=0;
++  let listCalls=0;
++  let interrupt=false;
++  let sourceOffline=false;
++  function persist(key, data) {
++    const body=Buffer.from(data);
++    const saved={etag:String(++nextEtag),size:body.byteLength,json:async()=>JSON.parse(body.toString())};
++    store.set(key,saved);
++    return saved;
++  }
++  return {
++    store,persist, listCalls:()=>listCalls,
++    interrupt:()=>{interrupt=true;},
++    stopSource:()=>{sourceOffline=true;},
++    env:{
++      PUBLIC_KEY:publicKey, KEY_ID:'disposable',
++      SOURCE:{list:async({cursor})=>{
++        listCalls++;
++        if(sourceOffline) throw Error('Source unavailable');
++        return cursor
++          ? {objects:[{key:'last',size:0}],truncated:false}
++          : {objects:[{key:'first',size:0}],truncated:true,cursor:'page2'};
++      }},
++      VAULT:{
++        get:async key=>store.get(key)||null, head:async key=>store.get(key)||null,
++        put:async(key,data,{onlyIf}={})=>{
++          const current=store.get(key);
++          if (onlyIf?.etagDoesNotMatch==='*' && current) return null;
++          if (onlyIf?.etagMatches && current?.etag!==onlyIf.etagMatches) return null;
++          if (key===progress && interrupt) {interrupt=false;throw Error('Synthetic checkpoint interruption');}
++          return persist(key,data);
++        }
++      }
++    }
++  };
++}
++
++test('operator retry uses the durable completion receipt after the final checkpoint write is interrupted',async()=>{
++  const lab=fixture();
++  assert.deepEqual(await tick(lab.env,now),{done:false,segments:1});
++  lab.interrupt();
++  await assert.rejects(tick(lab.env,now),/checkpoint interruption/);
++  assert.equal(lab.listCalls(),2);
++  const completed=await lab.store.get(marker).json();
++  assert.equal(completed.runs.length,2);
++  assert.equal((await lab.store.get(progress).json()).done,false);
++
++  lab.stopSource();
++  assert.deepEqual(await tick(lab.env,now),{done:true,segments:2});
++  assert.deepEqual(await lab.store.get(progress).json(),{...completed,done:true});
++  assert.equal(lab.listCalls(),2);
++  assert.deepEqual(await tick(lab.env,now),{done:true});
++});
++
++test('an unrelated daily receipt cannot advance the current partial checkpoint',async()=>{
++  const lab=fixture();
++  await tick(lab.env,now);
++  const checkpoint=await lab.store.get(progress).json();
++  lab.persist(marker,JSON.stringify({day:checkpoint.day,runs:[
++    {...checkpoint.runs[0],run:'d5871ff1-428c-4aec-a17f-93aa08b1cdf1'},
++    {...checkpoint.runs[0],run:'e94c2f11-4abe-4acf-b8ad-8ed05df21138'}
++  ]}));
++  await assert.rejects(tick(lab.env,now),/Recovery completion does not match checkpoint/);
++  assert.deepEqual(await lab.store.get(progress).json(),checkpoint);
++  assert.equal(lab.listCalls(),1);
++});
++
++test('the next UTC backup window starts a distinct selection, not the prior day checkpoint',async()=>{
++  const lab=fixture();
++  const before=Date.parse('2026-12-21T18:44:59Z');
++  await tick(lab.env,before);
++  await tick(lab.env,before);
++  const priorKey='mail-recovery/daily/2026-12-20/complete.json';
++  const prior=await lab.store.get(priorKey).json();
++  assert.equal(prior.day,'2026-12-20');
++  assert.equal(lab.store.has(marker),false);
++
++  assert.deepEqual(await tick(lab.env,now),{done:false,segments:1});
++  assert.deepEqual(await tick(lab.env,now),{done:true,segments:2});
++  const next=await lab.store.get(marker).json();
++  assert.equal(next.day,'2026-12-21');
++  assert.equal(new Set([...prior.runs,...next.runs].map(run=>run.run)).size,4);
++  assert.deepEqual(await lab.store.get(priorKey).json(),prior);
++  assert.equal(lab.listCalls(),4);
++});
+-- 
+2.56.1
+
