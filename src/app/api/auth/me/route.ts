@@ -20,9 +20,15 @@ import { checkRateLimit } from '@/lib/rate-limit';
 export async function GET(req: NextRequest) {
   const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
   const ipHash = hashKey(clientIp);
-  const ipLimit = isUpstashConfigured
-    ? await enforceRateLimit({ key: `auth:me:ip:${ipHash}`, limit: 60, windowSec: 60, bucket: 'auth' })
-    : await checkRateLimit(`auth:me:ip:${ipHash}`, 60, 60_000);
+  const ipLimit = await (isUpstashConfigured
+    ? enforceRateLimit({ key: `auth:me:ip:${ipHash}`, limit: 60, windowSec: 60, bucket: 'auth' })
+    : checkRateLimit(`auth:me:ip:${ipHash}`, 60, 60_000)).catch(() => null);
+  if (!ipLimit) {
+    return NextResponse.json(
+      { ok: false, user: null, error: 'Session checks are temporarily unavailable.' },
+      { status: 503, headers: { 'Retry-After': '10', 'Cache-Control': 'no-store' } }
+    );
+  }
   if (!ipLimit.allowed) {
     return NextResponse.json(
       { ok: false, user: null, error: 'Too many session checks.' },
