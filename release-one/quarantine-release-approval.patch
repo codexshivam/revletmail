@@ -1,0 +1,161 @@
+From ccd8be639183f5142c124d605bf0983613ff8846 Mon Sep 17 00:00:00 2001
+From: Release Acceptance <release-review@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 08:43:19 +0545
+Subject: [PATCH] Exercise authorized quarantine release and uncertain provider
+ disposition
+
+---
+ firebase.quarantine-release.json              |   1 +
+ ...quarantine-release-approval.integration.ts | 132 ++++++++++++++++++
+ 2 files changed, 133 insertions(+)
+ create mode 100644 firebase.quarantine-release.json
+ create mode 100644 tests/quarantine-release-approval.integration.ts
+
+diff --git a/firebase.quarantine-release.json b/firebase.quarantine-release.json
+new file mode 100644
+index 0000000..5ef123a
+--- /dev/null
++++ b/firebase.quarantine-release.json
+@@ -0,0 +1 @@
++{"firestore":{"rules":"firestore.rules","indexes":"firestore.indexes.json"},"storage":{"rules":"storage.rules"},"emulators":{"auth":{"host":"127.0.0.1","port":29499},"firestore":{"host":"127.0.0.1","port":28480},"storage":{"host":"127.0.0.1","port":29419},"hub":{"host":"127.0.0.1","port":26440},"logging":{"host":"127.0.0.1","port":26540},"ui":{"enabled":false},"singleProjectMode":true}}
+diff --git a/tests/quarantine-release-approval.integration.ts b/tests/quarantine-release-approval.integration.ts
+new file mode 100644
+index 0000000..f12b6b7
+--- /dev/null
++++ b/tests/quarantine-release-approval.integration.ts
+@@ -0,0 +1,132 @@
++import assert from 'node:assert/strict';
++import {createHash,randomUUID} from 'node:crypto';
++import {initializeApp} from 'firebase-admin/app';
++import {getFirestore} from 'firebase-admin/firestore';
++import {getAuth} from 'firebase-admin/auth';
++
++async function run() {
++  const projectId='demo-revlet-quarantine-release';
++  assert.equal(process.env.FIREBASE_PROJECT_ID,projectId);
++  assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:28480');
++  assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:29499');
++  assert.equal(process.env.FIREBASE_STORAGE_EMULATOR_HOST,'127.0.0.1:29419');
++  assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS,undefined);
++  const app=initializeApp({projectId}), db=getFirestore(app), auth=getAuth(app);
++  Object.assign(process.env,{
++    REVLET_SCAN_ORIGIN:'https://scanner.test',REVLET_SCAN_SECRET:randomUUID(),
++    REVLET_MAIL_INTERNAL_SECRET:randomUUID(),TOKEN_ENCRYPTION_SECRET:randomUUID(),
++    MFA_SIGNING_SECRET:randomUUID(),FIREBASE_STORAGE_BUCKET:projectId+'.appspot.com',
++    STALWART_BASE_URL:'https://store.test',STALWART_ADMIN_USER:'fixture',STALWART_ADMIN_TOKEN:randomUUID(),
++  });
++  const network=globalThis.fetch;
++  const ownerId='reviewer-'+randomUUID(), email='reviewer@alpha.test', password=randomUUID();
++  const sender='sender@alpha.test', accountId='acc', bytes=Buffer.from('Synthetic attachment');
++  const org=db.doc('organizations/alpha'), items=org.collection('mailQuarantine');
++  const quotas=org.collection('mailQuotaSubmissions');
++  let scans=0, unavailable=false, uploads=0, downstream=0;
++  let disposition='accepted';
++  globalThis.fetch=async(input,init)=>{
++    const url=String(input);
++    if(url.startsWith('http://127.0.0.1:')) return network(input,init);
++    if(url==='https://scanner.test/internal/mail-scan') {
++      scans++;
++      if(unavailable) return new Response(null,{status:503});
++      return Response.json({verdict:'clean',sha256:createHash('sha256').update(init?.body as Uint8Array).digest('hex')});
++    }
++    if(url==='https://store.test/jmap/download/acc/blob/attachment') return new Response(bytes);
++    if(url==='https://store.test/jmap/upload/acc/') {
++      uploads++;
++      assert.deepEqual(Buffer.from(init?.body as Uint8Array),bytes);
++      return Response.json({size:bytes.length,accountId,blobId:'restored'});
++    }
++    assert.equal(url,'https://store.test/jmap/');
++    const {methodCalls}=JSON.parse(String(init?.body));
++    const methodResponses=methodCalls.map(([method,args,key]:any[])=>{
++      switch(method) {
++        case 'x:Account/query': return [method,{ids:[accountId]},key];
++        case 'x:Account/get': return [method,{list:[{id:accountId,emailAddress:sender}]},key];
++        case 'Mailbox/get': return [method,{list:[{id:'sent',role:'sent'}]},key];
++        case 'Identity/get': return [method,{list:[{id:'verified',email:sender}]},key];
++        case 'Email/set': {
++          const saved=args.create.relMsg;
++          assert.deepEqual(saved.to.map((r:any)=>r.email),['to@beta.test']);
++          assert.deepEqual(saved.cc.map((r:any)=>r.email),['cc@beta.test']);
++          assert.equal(saved.bcc,undefined);
++          assert.equal(saved.attachments[0].blobId,'restored');
++          assert.ok(saved['header:X-Revlet-Submission']);
++          return [method,{created:{relMsg:{id:'msg'}}},key];
++        }
++        case 'EmailSubmission/set': {
++          downstream++;
++          assert.equal(args.create.relSub.identityId,'verified');
++          assert.deepEqual(args.create.relSub.envelope.rcptTo.map((r:any)=>r.email),
++            ['to@beta.test','cc@beta.test','hidden@beta.test']);
++          return [method,disposition==='accepted' ? {created:{relSub:{id:'submitted'}}}: {},key];
++        }
++        default: throw Error('Unexpected synthetic provider request: '+method);
++      }
++    });
++    return Response.json({methodResponses});
++  };
++
++  try {
++    await auth.createUser({uid:ownerId,email,password,emailVerified:true});
++    const login=await fetch('http://127.0.0.1:29499/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo',{
++      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true}),
++    });
++    assert.equal(login.status,200);
++    const {idToken}=await login.json();
++    await org.set({ownerId,mailServiceActive:true,mailPlanTier:'pro',domain:'alpha.test'});
++    await db.doc('mailDomainBindings/alpha.test').set({orgId:'alpha'});
++    await org.collection('mailUsers').doc('sender').set({status:'active',primaryEmail:sender,stalwartAccountId:accountId});
++    await org.collection('mailTransportRules').doc('external').set({ruleType:'moderate_external',enabled:true,name:'External'});
++
++    const {evaluateOutboundGovernance}=await import('../src/lib/mail-dlp-evaluator');
++    const {createStepUpToken}=await import('../src/lib/mfa');
++    const {resolveQuarantineItem}=await import('../src/app/actions/email-governance');
++    const stepUp=createStepUpToken({uid:ownerId,email,method:'totp'});
++    async function hold(subject:string) {
++      const before = new Set((await items.get()).docs.map(d=>d.id));
++      const result=await evaluateOutboundGovernance({orgId:'alpha',actorUid:'sender',senderEmail:sender,subject,
++        bodyText:'fixture',bodyHtml:'',recipients:['to@beta.test','cc@beta.test','hidden@beta.test'],
++        to:['to@beta.test'],cc:['cc@beta.test'],bcc:['hidden@beta.test'],
++        attachments:[{name:'text.txt',size:bytes.length,blobId:'blob'}]});
++      assert.equal(result.quarantined,true,JSON.stringify(result));
++      const after=(await items.get()).docs.filter(d=>!before.has(d.id));
++      assert.equal(after.length,1);
++      return after[0].ref;
++    }
++    const first=await hold('rescan');
++    const approve=(id:string)=>resolveQuarantineItem(idToken,'alpha',id,'released',stepUp);
++    const initialScans=scans;
++    unavailable=true;
++    assert.equal((await approve(first.id)).success,false);
++    assert.equal((await first.get()).get('status'),'release_failed');
++    assert.ok(scans>initialScans);
++    assert.equal(downstream,0);
++    assert.equal((await quotas.get()).size,0);
++    unavailable=false;
++    assert.equal((await approve(first.id)).success,true);
++    assert.equal((await first.get()).get('status'),'released');
++    assert.equal(downstream,1);
++    assert.equal(uploads,1);
++    assert.equal((await quotas.get()).size,1);
++    assert.equal((await quotas.get()).docs[0].get('submissionStatus'),'submitted');
++    assert.equal((await approve(first.id)).success,true);
++    assert.equal(downstream,1);
++
++    const second=await hold('ambiguous');
++    disposition='ambiguous';
++    assert.equal((await approve(second.id)).success,false);
++    assert.equal((await second.get()).get('status'),'release_pending');
++    assert.equal(downstream,2);
++    assert.equal((await approve(second.id)).success,false);
++    assert.equal(downstream,2);
++    assert.equal((await quotas.get()).size,2);
++    console.log('PASS authorized approval, failed rescan retry, reuploaded attachment, private Bcc envelope, one confirmed disposition, ambiguous replay held');
++  } finally {
++    globalThis.fetch=network;
++    await db.terminate();
++  }
++}
++run().catch(err=>{console.error(err);process.exitCode=1;});
+-- 
+2.56.1
+
