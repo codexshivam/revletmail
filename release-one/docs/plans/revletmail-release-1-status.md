@@ -6,6 +6,17 @@
 
 See the [Dot handoff](release-one-dot.md) for the temporary host, expiry, verified component checks and remaining integration work. Two mail domains, four test mailboxes, direct capture, local SMTP delivery, cross-account denial and a cold-copy comparison passed. Full application and encrypted recovery drills remain open.
 
+## Updated private handoff verification (a5ed121)
+
+**Release 1 remains NO-GO.** The [verification matrix](revletmail-release-1-verification-matrix.md) retains all 24 packages and 82 feature requirements with separate local, staging component and hosted acceptance outcomes.
+
+- **Phase 0:** [Fresh AWS recovery evidence](https://github.com/codexshivam/revlet-stage-evidence/blob/7db801c504b3cc4f79f9a6c14c93ffee0e4e61a0/recovery.md) matched the requested SHA. The fixed exercise sent a synthetic SMTP payload with a binary attachment and exercised encrypted import/replay on a second Stalwart database. Three messages were verified; one was imported, two skipped; restore and replay took 52 ms, excluding export and startup. Same host and ephemeral test key. Independent disaster recovery and RPO/RTO remain unverified.
+- **Phase 1:** Combined the exact delivery timeline and offboarding commits and applied the private handoff patch locally. Portable delivery, quarantine and authenticated log search exercises passed. The [DNS follow-up](https://github.com/codexshivam/revletmail/blob/70440927b7c502b141e3224551f6eb072c8f76bc/release-one/dns-monitor.patch) passed changed-MX, timeout, recovery, Redis-outage and concurrent timestamp scenarios in four synthetic tests. Hosted deployments, live provider correlation and deployed indexes remain open.
+- **Phase 2:** The [private webmail patch](https://github.com/codexshivam/revletmail/commit/83c0f12360dc28787c92bb9e357e9ab7b8d59ce8) labels folder moves separately from real spam or phishing reports. Two regression checks passed; live scanner and report receipts remain open. The mobile bulk-report helper passed failure and session-switch scenarios over loopback; the locked Flutter app fixture is not yet credited.
+- **Phase 3:** Same-host recovery passed; independent keys/storage, PITR, provider revocation, interrupted offboarding and forwarding still need staging capacity.
+- **Billing:** The integrated handoff requests NPR; the [private preflight follow-up](https://github.com/codexshivam/revletmail/blob/9923d53bee0e6abc48d383c513783f56507622b2/release-one/np-checkout-preflight.patch) prevents incompatible checkout before reservation and retains subscription management if NPR is unavailable. No provider checkout, settlement or renewal was verified. Enterprise remains Contact sales only.
+- **Validation:** 80 tests on the exact handoff integration; 85 tests after adding the private billing and DNS follow-ups, no failures or skips. The exact final tree passed typecheck; the first run found a TypeScript narrowing error in the DNS test fixture, corrected before rerunning. Lint reran successfully on the final tree, with five existing image warnings. No changes published to the public Admin repository, no deployments, no customer mailboxes, and no mobile binary.
+
 ## Independent remote verification on 21 December 2026
 
 **Release 1 remains NO-GO.** See the [requirement-by-requirement verification matrix](revletmail-release-1-verification-matrix.md) for all 24 acceptance packages and 82 feature requirements across phases 0–3. The remaining hosted gates are not credited by local results.
