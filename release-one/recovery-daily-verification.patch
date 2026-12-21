@@ -1,0 +1,162 @@
+From f3c02ba842b97917e9411e8a729a42f7e581ee90 Mon Sep 17 00:00:00 2001
+From: Revlet Release Review <release-review@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 07:57:07 +0545
+Subject: [PATCH] Reject duplicate objects and segments in daily recovery
+ verification
+
+---
+ scripts/verify-recovery.mjs             | 73 ++++++++++++++++++-------
+ tests/recovery-daily-selection.test.mjs | 54 ++++++++++++++++++
+ 2 files changed, 106 insertions(+), 21 deletions(-)
+ create mode 100644 tests/recovery-daily-selection.test.mjs
+
+diff --git a/scripts/verify-recovery.mjs b/scripts/verify-recovery.mjs
+index 65abdc7..a0a74d1 100644
+--- a/scripts/verify-recovery.mjs
++++ b/scripts/verify-recovery.mjs
+@@ -1,30 +1,61 @@
+-// Fetch one encrypted generation, authenticate manifests and optionally verify
+-// each blob without persisting plaintext. Run only on an isolated recovery runner.
++// Fetch one encrypted generation and authenticate every selected blob without
++// persisting plaintext. Run the CLI only on an isolated recovery runner.
+ import {execFileSync} from 'node:child_process';
+-import {fileURLToPath} from 'node:url';
++import {fileURLToPath,pathToFileURL} from 'node:url';
+ import {restore} from './restore-blobs.mjs';
+-const cwd=fileURLToPath(new URL('../../revlet-website/',import.meta.url));
+-const aws=(args)=>execFileSync('aws',['kms',...args,'--region','ap-south-1','--output','text'],{encoding:'utf8'}).trim();
+-const key=aws(['describe-key','--key-id','alias/revlet-mail-recovery','--query','KeyMetadata.Arn']);
+-const read=path=>execFileSync('npx',['--no-install','wrangler','r2','object','get','revlet-mail-backups/mail-recovery/'+path,'--remote','--pipe'],
+-  {cwd,env:{...process.env,WRANGLER_HIDE_BANNER:'true'},maxBuffer:16*1024*1024,stdio:['ignore','pipe','ignore']});
+-async function main() {
+-  const [day,mode]=process.argv.slice(2);
+-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !['sample','full'].includes(mode)) throw Error();
+-  const daily=JSON.parse(read('daily/'+day+'/complete.json').toString());
+-  if (daily.day!==day || !daily.runs?.length) throw Error();
++
++const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
++const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
++
++export async function verifyDailySelection(read,unwrap,day,mode) {
++  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !['sample','full'].includes(mode))
++    throw Error('Invalid verification selection');
++  const daily=JSON.parse(Buffer.from(await read('daily/'+day+'/complete.json')).toString());
++  if (daily.day!==day || !Array.isArray(daily.runs) || !daily.runs.length)
++    throw Error('Missing daily recovery selection');
++  const runs = new Set();
++  for (const entry of daily.runs) {
++    if (!entry || typeof entry.run !== 'string' || !uuid.test(entry.run) || runs.has(entry.run) ||
++        !nonnegative(entry.count) || entry.count === 0 || !nonnegative(entry.total) || !nonnegative(entry.parts))
++      throw Error('Invalid or duplicate segment');
++    runs.add(entry.run);
++  }
++  const objectKeys = new Set();
+   let count=0,size=0;
+   for (const entry of mode==='sample'?daily.runs.slice(0,1):daily.runs) {
+-    if(!/^[a-f0-9-]{36}$/.test(entry.run)) throw Error();
+     const result=await restore(name=>read(entry.run+'/'+name),receipt=>{
+-      if(receipt.run!==entry.run || receipt.keyId!==key || !/^[A-Za-z0-9+/=]+$/.test(receipt.wrapped)) throw Error();
+-      return Buffer.from(aws(['decrypt','--key-id',key,'--ciphertext-blob',receipt.wrapped,'--cli-binary-format','base64',
+-        '--encryption-algorithm','RSAES_OAEP_SHA_256','--query','Plaintext']),'base64');
+-    },async(_entry,blocks)=>{ for await(const block of blocks)block.fill(0); });
+-    if(result.count!==entry.count || result.size!==entry.total)throw Error();
++      if(receipt.run!==entry.run || receipt.parts!==entry.parts || receipt.count!==entry.count || receipt.total!==entry.total)
++        throw Error('Segment receipt mismatch');
++      return unwrap(receipt);
++    },async(object,blocks)=>{
++      if (typeof object.key !== 'string' || !object.key || objectKeys.has(object.key))
++        throw Error('Invalid or duplicate object in selected segments');
++      objectKeys.add(object.key);
++      for await(const block of blocks) block.fill(0);
++    });
++    if(result.count!==entry.count || result.size!==entry.total) throw Error('Segment totals mismatch');
+     count+=result.count;
+     size+=result.size;
+-    console.log('Authenticated objects',count,'bytes',size);
++    if (!nonnegative(count) || !nonnegative(size)) throw Error('Invalid aggregate totals');
+   }
++  return {mode,segments:mode==='sample'?1:runs.size,count,size};
++}
++
++async function main() {
++  const [day,mode]=process.argv.slice(2);
++  const cwd=fileURLToPath(new URL('../../revlet-website/',import.meta.url));
++  const aws=(args)=>execFileSync('aws',['kms',...args,'--region','ap-south-1','--output','text'],{encoding:'utf8'}).trim();
++  const read=path=>execFileSync('npx',['--no-install','wrangler','r2','object','get','revlet-mail-backups/mail-recovery/'+path,'--remote','--pipe'],
++    {cwd,env:{...process.env,WRANGLER_HIDE_BANNER:'true'},maxBuffer:16*1024*1024,stdio:['ignore','pipe','ignore']});
++  let key;
++  const summary=await verifyDailySelection(read,receipt=>{
++    key??=aws(['describe-key','--key-id','alias/revlet-mail-recovery','--query','KeyMetadata.Arn']);
++    if(receipt.keyId!==key || !/^[A-Za-z0-9+/=]+$/.test(receipt.wrapped)) throw Error('Unexpected recovery key');
++    return Buffer.from(aws(['decrypt','--key-id',key,'--ciphertext-blob',receipt.wrapped,'--cli-binary-format','base64',
++      '--encryption-algorithm','RSAES_OAEP_SHA_256','--query','Plaintext']),'base64');
++  },day,mode);
++  console.log(summary.mode === 'sample' ? 'Sample authenticated' : 'Full daily selection authenticated',
++    'segments',summary.segments,'objects',summary.count,'bytes',summary.size);
+ }
+-main().catch(()=>{console.error('Could not verify the complete selection');process.exitCode=1;});
++if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
++  main().catch(()=>{console.error('Could not verify the complete selection');process.exitCode=1;});
+diff --git a/tests/recovery-daily-selection.test.mjs b/tests/recovery-daily-selection.test.mjs
+new file mode 100644
+index 0000000..9917878
+--- /dev/null
++++ b/tests/recovery-daily-selection.test.mjs
+@@ -0,0 +1,54 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {capture} from '../infrastructure/mail-recovery/worker.mjs';
++import {verifyDailySelection} from '../scripts/verify-recovery.mjs';
++
++const day='2026-12-21';
++const daily='daily/'+day+'/complete.json';
++const kp=await crypto.subtle.generateKey({name:'RSA-OAEP',hash:'SHA-256',modulusLength:2048,
++  publicExponent:new Uint8Array([1,0,1])},true,['wrapKey','decrypt']);
++const publicKey=Buffer.from(await crypto.subtle.exportKey('spki',kp.publicKey)).toString('base64');
++
++async function fixture(...names) {
++  const store=new Map();
++  const runs=[];
++  for (const key of names) {
++    const data=Buffer.from(key);
++    runs.push(await capture({PUBLIC_KEY:publicKey,KEY_ID:'disposable',
++      SOURCE:{list:async()=>({objects:[{key,size:data.length,etag:'1'}],truncated:false}),
++        get:async()=>Object.assign(new Response(data),{etag:'1'})},
++      VAULT:{put:async(name,bytes)=>{
++        store.set(name.replace(/^mail-recovery\//,''),Buffer.from(bytes));
++        return {size:bytes.byteLength};
++      }}
++    }));
++  }
++  let unwraps=0;
++  const verify=(selection,mode='full')=>{
++    store.set(daily,Buffer.from(JSON.stringify({day,runs:selection})));
++    return verifyDailySelection(name=>{
++      assert.ok(store.has(name), 'missing synthetic object');
++      return store.get(name);
++    },receipt=>{
++      unwraps++;
++      return crypto.subtle.decrypt({name:'RSA-OAEP'},kp.privateKey,Buffer.from(receipt.wrapped,'base64'));
++    },day,mode);
++  };
++  return {runs,verify,unwraps:()=>unwraps};
++}
++test('full mode authenticates both segments; sample mode reports only the first',async()=>{
++  const {runs,verify,unwraps}=await fixture('body','attachment');
++  assert.deepEqual(await verify(runs),{mode:'full',segments:2,count:2,size:14});
++  assert.deepEqual(await verify(runs,'sample'),{mode:'sample',segments:1,count:1,size:4});
++  assert.equal(unwraps(),3);
++});
++test('a repeated or incomplete segment is not a valid daily selection',async()=>{
++  const {runs,verify,unwraps}=await fixture('body');
++  await assert.rejects(verify([runs[0],runs[0]]),/duplicate segment/);
++  await assert.rejects(verify([{...runs[0],parts:2}]),/receipt mismatch/);
++  assert.equal(unwraps(),0);
++});
++test('full mode rejects a changed listing that captured the same object in two different segments',async()=>{
++  const {runs,verify}=await fixture('same-object','same-object');
++  await assert.rejects(verify(runs),/duplicate object/);
++});
+-- 
+2.56.1
+
