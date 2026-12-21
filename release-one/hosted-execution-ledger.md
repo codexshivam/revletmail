@@ -1,5 +1,12 @@
 # Hosted Release 1 execution ledger
 
+## 21 December 2026 UTC · hosted operator evidence and H3 candidate
+
+**NO-GO.** The [07:42–07:53 UTC operator receipt](https://github.com/codexshivam/revlet-stage-evidence/blob/38245b3288a8410c349a5d7f2dbec7fd26be666d/r1-admin-login-20261221.md) supersedes older missing-Redis and Admin reachability blockers. H1: **PARTIAL**, staged Admin browser reached MFA status, but a TypeError prevented dashboard acceptance; TOTP enrollment, invalid-code denial, HttpOnly cookie and step-up checks are API evidence using staging emulators only. H2: **PARTIAL**, Admin server-action two-tenant search, role denial, pagination, redaction and audit evidence using hosted emulators; deployed Firestore rules, indexes and TTL still open. Existing Webmail auth, direct SMTP/list, and separate-zone synthetic recovery evidence stays in scope.
+
+H3 remains **BLOCKED** for hosted acceptance. [Webmail candidate 3fa385c](https://github.com/codexshivam/revletmail/commit/3fa385c71774bb30f3e09c93dcba0a87ef988f3d) adds narrowly scoped discovery compatibility and a browser operator runbook. Between 08:47:20 and 08:47:29 UTC, local Node 24 verification passed 12 tests, a focused typecheck, and a separate real Chromium fixture. Test fixture, not Stalwart/Webmail hosted evidence. No new hosted UTCs, deployed commits/configuration revision or trace IDs are available. H4 and H5 remain **BLOCKED** at hosted level; H6 remains **BLOCKED** on a scheduler-bound independently retained DB/blob pair and custody. Billing stays **DEFERRED**. No new complete acceptance PASS; preserve all 82 rows and prior partial evidence. See the [technical Codex handoff](https://github.com/codexshivam/revletmail/blob/a152f5ec7ed01f3098bfd267a98fa1d98b42b21e/release-one/codex-handoff-20261221-h3.md) for exact commands, failures, rollback, stage prerequisites and production readiness.
+
+
 **Decision: NO-GO.** This ledger is for the existing isolated staging environment only. Read the [hosted runbook](hosted-acceptance-runbook.md) and [matrix](docs/plans/revletmail-release-1-verification-matrix.md). Handoff `cdfc30425d3f3fda508b86e0ac0be25a39088763`; prior verified matrix `2a48cd8bb078fb4cd20c6f1c028187101cc5ecae`. Do not rerun the pinned checks merely to fill out this ledger.
 
 ## Evidence carried forward
