@@ -1,5 +1,7 @@
 # Release 1 independent acceptance matrix
 
+[Hosted signed-in API runner](../../signed-in-runner.md) passed with disposable Firebase identities and a fixture-minted web session. Release remains NO-GO.
+
 **21 December, 02:28 UTC** — [Restricted SMTP and routing runner](../../mail-path-runner.md) verified direct delivery, filter rejection, temporary deferral and list revocation. Release remains NO-GO.
 
 **21 December follow-up.** [Pinned AWS cross-zone evidence](https://github.com/codexshivam/revletmail/blob/49a7ff20dc1b48fedba323ca32f80d5be1c4a4b0/release-one/aws-cross-zone.md) adds a passed separate-host synthetic restore and a connected, anonymous hosted HTTP run. Neither establishes full release acceptance. Payment-provider verification is explicitly deferred by the owner; Enterprise remains Contact sales only.

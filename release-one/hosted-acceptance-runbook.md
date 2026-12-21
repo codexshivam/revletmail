@@ -1,5 +1,7 @@
 # Release 1 signed-in and mail-path acceptance handoff
 
+[Hosted signed-in API runner](signed-in-runner.md) passed with disposable Firebase identities and a fixture-minted web session. Release remains NO-GO.
+
 **21 December, 02:28 UTC** — [Restricted SMTP and routing runner](mail-path-runner.md) verified direct delivery, filter rejection, temporary deferral and list revocation. Release remains NO-GO.
 
 **NO-GO.** Use an authorized isolated runner, synthetic users and the two test mail domains only. The completed cross-zone run had no published application ports. The installed runner covers the SMTP and provider routing subset described in the linked results. Do not reuse production projects, credentials or customer mailboxes, build mobile binaries, or run payment-provider verification. Enterprise remains Contact sales.
