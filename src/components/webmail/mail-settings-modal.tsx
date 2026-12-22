@@ -53,6 +53,8 @@ import {
   List,
   ListOrdered,
   Link2,
+  Keyboard,
+  Palette,
   RemoveFormatting,
   MonitorSmartphone,
   Moon,
@@ -73,22 +75,29 @@ interface GmailSettingsModalProps {
 }
 
 type ConsolidatedSettingsTab =
-  | 'mcp'
   | 'general'
+  | 'shortcuts'
+  | 'appearance'
   | 'accounts'
   | 'filters'
   | 'imap-pop'
+  | 'mcp'
   | 'import'
-  | 'password-data';
-type LegacySettingsTab = 'signin-security' | 'appearance' | 'experience' | 'identity' | 'mail-flow' | 'clients' | 'security' | 'snippets' | 'app-passwords' | 'password' | 'data-privacy';
+  | 'password'
+  | 'signin-security'
+  | 'data-privacy';
+type LegacySettingsTab = 'experience' | 'identity' | 'mail-flow' | 'clients' | 'security' | 'snippets' | 'app-passwords' | 'password-data';
 type SettingsTab = ConsolidatedSettingsTab | LegacySettingsTab;
 
 function normalizeSettingsTab(tab?: string | null): ConsolidatedSettingsTab {
   switch (tab) {
-    case 'mcp': return 'mcp';
     case 'general':
     case 'experience':
       return 'general';
+    case 'shortcuts':
+      return 'shortcuts';
+    case 'appearance':
+      return 'appearance';
     case 'accounts':
     case 'identity':
     case 'snippets':
@@ -100,16 +109,19 @@ function normalizeSettingsTab(tab?: string | null): ConsolidatedSettingsTab {
     case 'clients':
     case 'app-passwords':
       return 'imap-pop';
+    case 'mcp':
+      return 'mcp';
     case 'import':
       return 'import';
+    case 'password':
+      return 'password';
     case 'signin-security':
     case 'security':
-    case 'password-data':
-    case 'password':
+      return 'signin-security';
     case 'data-privacy':
-      return 'password-data';
-    case 'appearance':
-      return 'general';
+      return 'data-privacy';
+    case 'password-data':
+      return 'password';
     default:
       return 'general';
   }
@@ -134,7 +146,7 @@ export function GmailSettingsModal({
   const [density, setDensity] = useMailDensity(currentUser?.orgId, currentUser?.userId);
   const { toast } = useToast();
 
-  // Sign-in security state
+  const [imapPopCollapsed, setImapPopCollapsed] = useState(true);
   const [mfaTotpEnabled, setMfaTotpEnabled] = useState(false);
   const [mfaTotpSecret, setMfaTotpSecret] = useState<string | null>(null);
   const [mfaTotpUri, setMfaTotpUri] = useState<string | null>(null);
@@ -471,10 +483,12 @@ export function GmailSettingsModal({
       imapFolderSizeLimit !== (userSettings?.imapPop?.imapFolderSizeLimit ?? 'unlimited'));
   const dirtyByTab: Partial<Record<ConsolidatedSettingsTab, boolean>> = {
     general: generalDirty,
+    shortcuts: false,
+    appearance: false,
     accounts: identityDirty || snippetDirty,
     filters: filtersDirty,
     'imap-pop': imapPopDirty,
-    'password-data': passwordDirty,
+    password: passwordDirty,
   };
   const hasUnsavedChanges = Object.values(dirtyByTab).some(Boolean);
 
@@ -892,51 +906,75 @@ export function GmailSettingsModal({
     {
       id: 'general',
       label: 'General',
-      description: 'Appearance, reading, sending and notifications',
+      description: 'Reading, sending, and notifications',
       icon: Sliders,
+    },
+    {
+      id: 'shortcuts',
+      label: 'Shortcuts',
+      description: 'Keyboard navigation and quick action keys',
+      icon: Keyboard,
+    },
+    {
+      id: 'appearance',
+      label: 'Appearance',
+      description: 'Theme and device display options',
+      icon: Palette,
     },
     {
       id: 'accounts',
       label: 'Accounts',
-      description: 'Sending addresses, signatures and reusable templates',
+      description: 'Sending addresses, signatures, and templates',
       icon: User,
     },
     {
       id: 'filters',
       label: 'Blocking & Filters',
-      description: 'Organize incoming mail, filter rules and blocked senders',
+      description: 'Filter rules and blocked sender addresses',
       icon: Shield,
     },
     {
       id: 'imap-pop',
       label: 'Mail Clients',
-      description: 'IMAP, POP3, folder limits and device app passwords',
+      description: 'IMAP, POP3, and device app passwords',
       icon: MonitorSmartphone,
     },
     {
       id: 'mcp',
       label: 'API & MCP',
-      description: 'Connect assistants and manage personal access tokens',
+      description: 'AI assistant bridges and personal access tokens',
       icon: Link2,
     },
     {
       id: 'import',
       label: 'Email Import',
-      description: 'Import .eml and .mbox messages into your inbox',
+      description: 'Import .eml and .mbox files into your inbox',
       icon: FolderArchive,
     },
     {
-      id: 'password-data',
-      label: 'Passwords & Data',
-      description: 'Password, two-step verification, privacy and account activity',
+      id: 'password',
+      label: 'Password',
+      description: 'Update your account login password',
       icon: Lock,
+    },
+    {
+      id: 'signin-security',
+      label: 'Sign-In Security',
+      description: 'Two-step verification, passkeys, and recovery',
+      icon: Shield,
+    },
+    {
+      id: 'data-privacy',
+      label: 'Data & Privacy',
+      description: 'Platform policies, diagnostics, and telemetry',
+      icon: FileText,
     },
   ];
 
   const activeSectionMeta = settingsSections.find(section => section.id === activeTab) ?? settingsSections[0];
   const canSaveSettings = generalDirty || identityDirty || filtersDirty || imapPopDirty;
   const showSave = canSaveSettings || activeTab === 'general' || activeTab === 'accounts' || activeTab === 'filters' || activeTab === 'imap-pop';
-  const passwordTab = activeTab === 'password-data' && passwordDirty;
+  const passwordTab = activeTab === 'password' && passwordDirty;
   const busy = isSaving || isUpdatingPassword;
   const privacyLinks = [
     { label: 'Privacy Policy', detail: 'How RevletMail collects and processes data', href: 'https://revlet.me/privacy/' },
@@ -981,9 +1019,6 @@ export function GmailSettingsModal({
         <Tabs value={activeTab} onValueChange={(next) => switchTab(next as SettingsTab)} activationMode="manual" className="flex min-h-0 flex-1 flex-row overflow-hidden">
           {/* Desktop Left Sidebar Navigation */}
           <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-border bg-card/60 p-4 space-y-1 overflow-y-auto">
-            <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Settings Menu
-            </div>
             {settingsSections.map(({ id, label, description, icon: Icon }) => {
               const isActive = activeTab === id;
               return (
@@ -1045,14 +1080,276 @@ export function GmailSettingsModal({
               <section aria-label={activeSectionMeta.label} className="w-full space-y-6 px-4 py-5 text-sm text-foreground sm:px-6">
 
           {activeTab === 'mcp' && <McpTokens />}
+
+          {/* 1. GENERAL TAB */}
           {activeTab === 'general' && (
+            <div className="space-y-6">
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground">
+                    Reading &amp; Sending
+                  </CardTitle>
+                  <CardDescription className="text-muted-foreground">
+                    Configure mailbox density, undo send delay, and notifications.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0">
+                  <div className="divide-y divide-border max-w-none">
+                    <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center">
+                      <div className="space-y-1">
+                        <Label htmlFor="mail-density">Message List Density</Label>
+                        <p className="text-xs text-muted-foreground">Applies immediately on this device.</p>
+                      </div>
+                      <select id="mail-density" value={density} className="h-control rounded-control border border-input bg-card px-2"
+                        onChange={event => {
+                          const { value } = event.target;
+                          if (value === 'compact' || value === 'standard' || value === 'comfortable') setDensity(value);
+                        }}>
+                        <option value="compact">Compact</option>
+                        <option value="standard">Standard</option>
+                        <option value="comfortable">Comfortable</option>
+                      </select>
+                    </div>
+
+                    {/* Maximum conversations per page */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="mail-page-size" className="text-sm font-medium text-foreground">
+                          Maximum Conversations Per Page
+                        </Label>
+                        <p id="mail-page-size-help" className="text-xs text-muted-foreground max-w-md leading-relaxed">
+                          Sets the list limit per page.
+                        </p>
+                      </div>
+                      <div className="relative inline-flex items-center shrink-0">
+                        <select
+                          id="mail-page-size"
+                          aria-describedby="mail-page-size-help"
+                          value={pageSize}
+                          onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
+                          className="h-control min-w-[116px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
+                        >
+                          {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
+                        </select>
+                        <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    </div>
+
+                    {/* Conversation view + inset Show newest messages on top */}
+                    <div className="py-4 space-y-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="space-y-0.5">
+                          <div className="text-sm font-medium text-foreground">Conversation View</div>
+                          <p className="text-xs text-muted-foreground">
+                            Group related replies together into single threads in your inbox.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={conversationView}
+                          onCheckedChange={(checked: boolean) => setConversationView(checked)}
+                          aria-label="Conversation View"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted px-4 py-3">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-medium text-foreground">Show Newest Messages On Top</div>
+                          <p className="text-xs text-muted-foreground">
+                            Order replies from newest to oldest inside open threads.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={newestOnTop}
+                          disabled={!conversationView}
+                          onCheckedChange={(checked: boolean) => setNewestOnTop(checked)}
+                          aria-label="Show Newest Messages On Top"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Desktop notifications */}
+                    <div className="flex items-center justify-between gap-4 py-4">
+                      <div className="space-y-0.5">
+                        <div className="text-sm font-medium text-foreground">Desktop Notifications</div>
+                        <p className="text-xs text-muted-foreground">
+                          Browser alerts for new incoming mail.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={desktopNotifications}
+                        onCheckedChange={async (checked: boolean) => {
+                          if (checked && typeof window !== 'undefined' && 'Notification' in window) {
+                            const perm = await Notification.requestPermission();
+                            if (perm !== 'granted') {
+                              toast({
+                                title: 'Notification permission denied',
+                                description: 'Allow notifications in your browser settings to enable desktop alerts.',
+                                variant: 'destructive',
+                              });
+                              setDesktopNotifications(false);
+                              void updateUserSettings({ desktopNotifications: false });
+                              return;
+                            }
+                          }
+                          setDesktopNotifications(checked);
+                          void updateUserSettings({ desktopNotifications: checked });
+                        }}
+                        aria-label="Desktop Notifications"
+                      />
+                    </div>
+
+                    {/* Undo Send */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
+                      <div className="space-y-0.5">
+                        <div className="text-sm font-medium text-foreground">Undo Send</div>
+                        <p className="text-xs text-muted-foreground">
+                          Cancellation window available immediately after clicking send.
+                        </p>
+                      </div>
+                      <div className="relative inline-flex items-center shrink-0">
+                        <select
+                          aria-label="Undo Send Window"
+                          value={undoSendSeconds}
+                          onChange={(e) => setUndoSendSeconds(e.target.value)}
+                          className="h-control min-w-[128px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
+                        >
+                          <option value="5">5 seconds</option>
+                          <option value="10">10 seconds</option>
+                          <option value="20">20 seconds</option>
+                          <option value="30">30 seconds</option>
+                        </select>
+                        <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    </div>
+
+                    {/* Default reply behavior */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
+                      <div className="space-y-0.5">
+                        <div className="text-sm font-medium text-foreground">Default Reply Behavior</div>
+                        <p className="text-xs text-muted-foreground">
+                          Choose whether replying defaults to the sender or all recipients.
+                        </p>
+                      </div>
+                      <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-muted p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setDefaultReplyBehavior('reply')}
+                          className={cn(
+                            'rounded-md px-3 py-2 text-xs font-medium transition-colors',
+                            defaultReplyBehavior === 'reply'
+                              ? 'bg-card text-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          )}
+                        >
+                          Reply
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDefaultReplyBehavior('reply_all')}
+                          className={cn(
+                            'rounded-md px-3 py-2 text-xs font-medium transition-colors',
+                            defaultReplyBehavior === 'reply_all'
+                              ? 'bg-card text-foreground shadow-2xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          )}
+                        >
+                          Reply All
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* 2. SHORTCUTS TAB */}
+          {activeTab === 'shortcuts' && (
+            <div className="space-y-6">
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground flex items-center justify-between">
+                    <span>Keyboard Shortcuts</span>
+                    <Switch
+                      checked={keyboardShortcuts}
+                      onCheckedChange={(checked: boolean) => {
+                        setKeyboardShortcuts(checked);
+                        void updateUserSettings({ keyboardShortcuts: checked });
+                      }}
+                      aria-label="Enable Keyboard Shortcuts"
+                    />
+                  </CardTitle>
+                  <CardDescription className="text-muted-foreground">
+                    Navigate threads, draft replies, and organize your inbox quickly with single keys.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0 space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className="space-y-2 text-left">
+                      <h4 className="text-xs font-semibold text-foreground px-1">Thread Navigation</h4>
+                      <div className="rounded-panel border border-border divide-y divide-border bg-card overflow-hidden">
+                        {[
+                          { key: 'j', desc: 'Next thread' },
+                          { key: 'k', desc: 'Previous thread' },
+                          { key: 'x', desc: 'Select or deselect thread' },
+                          { key: 'u', desc: 'Return to thread list' },
+                        ].map((item) => (
+                          <div key={item.key} className="flex items-center justify-between gap-2 p-2.5 text-xs">
+                            <span className="text-muted-foreground font-medium">{item.desc}</span>
+                            <kbd className="px-2 py-0.5 text-xs font-mono font-semibold bg-muted text-foreground border border-border rounded shrink-0">{item.key}</kbd>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 text-left">
+                      <h4 className="text-xs font-semibold text-foreground px-1">Email Actions</h4>
+                      <div className="rounded-panel border border-border divide-y divide-border bg-card overflow-hidden">
+                        {[
+                          { key: 'e', desc: 'Archive thread' },
+                          { key: '#', desc: 'Delete thread' },
+                          { key: 's', desc: 'Star thread' },
+                          { key: 'r', desc: 'Reply to conversation' },
+                        ].map((item) => (
+                          <div key={item.key} className="flex items-center justify-between gap-2 p-2.5 text-xs">
+                            <span className="text-muted-foreground font-medium">{item.desc}</span>
+                            <kbd className="px-2 py-0.5 text-xs font-mono font-semibold bg-muted text-foreground border border-border rounded shrink-0">{item.key}</kbd>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 text-left">
+                      <h4 className="text-xs font-semibold text-foreground px-1">Search &amp; Tools</h4>
+                      <div className="rounded-panel border border-border divide-y divide-border bg-card overflow-hidden">
+                        {[
+                          { key: '/', desc: 'Focus search bar' },
+                          { key: '⌘ / Ctrl + K', desc: 'Command palette' },
+                          { key: '?', desc: 'Shortcuts guide' },
+                        ].map((item) => (
+                          <div key={item.key} className="flex items-center justify-between gap-2 p-2.5 text-xs">
+                            <span className="text-muted-foreground font-medium">{item.desc}</span>
+                            <kbd className="px-2 py-0.5 text-xs font-mono font-semibold bg-muted text-foreground border border-border rounded shrink-0">{item.key}</kbd>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* 3. APPEARANCE TAB */}
+          {activeTab === 'appearance' && (
+            <div className="space-y-6">
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
                   <CardTitle className="font-semibold text-foreground">
                     Appearance
                   </CardTitle>
                   <CardDescription className="text-muted-foreground">
-                    Choose how RevletMail looks on this device
+                    Choose how RevletMail looks on this device.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="p-6 pt-0">
@@ -1060,7 +1357,7 @@ export function GmailSettingsModal({
                     <div className="flex min-h-16 items-center gap-3 p-3 sm:px-4">
                       <Moon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       <div className="min-w-0 flex-1 text-left">
-                        <Label htmlFor="mail-settings-dark-mode" className="text-sm font-medium text-foreground">Dark mode</Label>
+                        <Label htmlFor="mail-settings-dark-mode" className="text-sm font-medium text-foreground">Dark Mode</Label>
                         <p id="mail-settings-dark-mode-description" className="text-xs text-muted-foreground">
                           {themeReady && theme === 'system' ? 'Follows your device appearance.' : 'Use a dark appearance in RevletMail.'}
                         </p>
@@ -1075,7 +1372,7 @@ export function GmailSettingsModal({
                     </div>
                     <div className="flex min-h-16 items-center gap-3 p-3 sm:px-4">
                       <Monitor className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <Label htmlFor="mail-settings-system-theme" className="min-w-0 flex-1 text-left text-sm font-medium text-foreground">Follow system</Label>
+                      <Label htmlFor="mail-settings-system-theme" className="min-w-0 flex-1 text-left text-sm font-medium text-foreground">Follow System</Label>
                       <Switch
                         id="mail-settings-system-theme"
                         checked={theme === 'system'}
@@ -1084,226 +1381,6 @@ export function GmailSettingsModal({
                       />
                     </div>
                   </div>
-                </CardContent>
-              </Card>
-          )}
-          {/* 1. GENERAL TAB */}
-          {activeTab === 'general' && (
-            <div className="space-y-6">
-              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
-                <CardHeader className="p-6 pb-4">
-                  <CardTitle className="font-semibold text-foreground">
-                    Reading &amp; Sending
-                  </CardTitle>
-                  <CardDescription className="text-muted-foreground">
-                    Configure mailbox density, undo send delay, shortcuts, and notifications
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="p-6 pt-0">
-            <div className="divide-y divide-border max-w-none">
-              <div className="flex flex-col justify-between gap-2 py-4 sm:flex-row sm:items-center">
-                <div className="space-y-1">
-                  <Label htmlFor="mail-density">Message list density</Label>
-                  <p className="text-xs text-muted-foreground">Applies immediately on this device.</p>
-                </div>
-                <select id="mail-density" value={density} className="h-control rounded-control border border-input bg-card px-2"
-                  onChange={event => {
-                    const { value } = event.target;
-                    if (value === 'compact' || value === 'standard' || value === 'comfortable') setDensity(value);
-                  }}>
-                  <option value="compact">Compact</option>
-                  <option value="standard">Standard</option>
-                  <option value="comfortable">Comfortable</option>
-                </select>
-              </div>
-              {/* Maximum conversations per page */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
-                <div className="space-y-0.5">
-                  <Label htmlFor="mail-page-size" className="text-sm font-medium text-foreground">
-                    Maximum conversations per page
-                  </Label>
-                  <p id="mail-page-size-help" className="text-xs text-muted-foreground max-w-md leading-relaxed">
-                    Sets the list limit per page.
-                  </p>
-                </div>
-                <div className="relative inline-flex items-center shrink-0">
-                  <select
-                    id="mail-page-size"
-                    aria-describedby="mail-page-size-help"
-                    value={pageSize}
-                    onChange={(e) => setPageSize(normalizeMailPageSize(Number(e.target.value)))}
-                    className="h-control min-w-[116px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
-                  >
-                    {MAIL_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              </div>
-
-              {/* Conversation view + inset Show newest messages on top */}
-              <div className="py-4 space-y-3">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-medium text-foreground">Conversation view</div>
-                    <p className="text-xs text-muted-foreground">
-                      Group related replies together into single threads in your inbox.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={conversationView}
-                    onCheckedChange={(checked: boolean) => setConversationView(checked)}
-                    aria-label="Conversation view"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted px-4 py-3">
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-medium text-foreground">Show newest messages on top</div>
-                    <p className="text-xs text-muted-foreground">
-                      Order replies from newest to oldest inside open threads.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={newestOnTop}
-                    disabled={!conversationView}
-                    onCheckedChange={(checked: boolean) => setNewestOnTop(checked)}
-                    aria-label="Show newest messages on top"
-                  />
-                </div>
-              </div>
-
-              {/* Desktop notifications */}
-              <div className="flex items-center justify-between gap-4 py-4">
-                <div className="space-y-0.5">
-                  <div className="text-sm font-medium text-foreground">Desktop notifications</div>
-                  <p className="text-xs text-muted-foreground">
-                    Browser alerts for new incoming mail.
-                  </p>
-                </div>
-                <Switch
-                  checked={desktopNotifications}
-                  onCheckedChange={async (checked: boolean) => {
-                    if (checked && typeof window !== 'undefined' && 'Notification' in window) {
-                      const perm = await Notification.requestPermission();
-                      if (perm !== 'granted') {
-                        toast({
-                          title: 'Notification permission denied',
-                          description: 'Allow notifications in your browser settings to enable desktop alerts.',
-                          variant: 'destructive',
-                        });
-                        setDesktopNotifications(false);
-                        void updateUserSettings({ desktopNotifications: false });
-                        return;
-                      }
-                    }
-                    setDesktopNotifications(checked);
-                    void updateUserSettings({ desktopNotifications: checked });
-                  }}
-                  aria-label="Desktop notifications"
-                />
-              </div>
-
-              {/* Undo Send */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
-                <div className="space-y-0.5">
-                  <div className="text-sm font-medium text-foreground">Undo Send</div>
-                  <p className="text-xs text-muted-foreground">
-                    Cancellation window available immediately after clicking send.
-                  </p>
-                </div>
-                <div className="relative inline-flex items-center shrink-0">
-                  <select
-                    aria-label="Undo Send window"
-                    value={undoSendSeconds}
-                    onChange={(e) => setUndoSendSeconds(e.target.value)}
-                    className="h-control min-w-[128px] pl-3 pr-9 appearance-none rounded-lg border border-border bg-card text-xs font-medium text-foreground focus:outline-none focus:border-ring cursor-pointer"
-                  >
-                    <option value="5">5 seconds</option>
-                    <option value="10">10 seconds</option>
-                    <option value="20">20 seconds</option>
-                    <option value="30">30 seconds</option>
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              </div>
-
-              {/* Default reply behavior */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
-                <div className="space-y-0.5">
-                  <div className="text-sm font-medium text-foreground">Default reply behavior</div>
-                  <p className="text-xs text-muted-foreground">
-                    Choose whether replying defaults to the sender or all recipients.
-                  </p>
-                </div>
-                <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-muted p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setDefaultReplyBehavior('reply')}
-                    className={cn(
-                      'rounded-md px-3 py-2 text-xs font-medium transition-colors',
-                      defaultReplyBehavior === 'reply'
-                        ? 'bg-card text-foreground shadow-2xs'
-                        : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    Reply
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDefaultReplyBehavior('reply_all')}
-                    className={cn(
-                      'rounded-md px-3 py-2 text-xs font-medium transition-colors',
-                      defaultReplyBehavior === 'reply_all'
-                        ? 'bg-card text-foreground shadow-2xs'
-                        : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    Reply all
-                  </button>
-                </div>
-              </div>
-
-              {/* Keyboard shortcuts */}
-              <div className="flex items-start justify-between gap-4 py-4">
-                <div className="space-y-2">
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-medium text-foreground">Keyboard shortcuts</div>
-                    <p className="text-xs text-muted-foreground">Navigate and act with single keys.</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">j</kbd>
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">k</kbd>
-                      <span>navigate</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">e</kbd>
-                      <span>archive</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">r</kbd>
-                      <span>reply</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">s</kbd>
-                      <span>star</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">?</kbd>
-                      <span>all shortcuts</span>
-                    </span>
-                  </div>
-                </div>
-                <Switch
-                  checked={keyboardShortcuts}
-                  onCheckedChange={(checked: boolean) => {
-                    setKeyboardShortcuts(checked);
-                    void updateUserSettings({ keyboardShortcuts: checked });
-                  }}
-                  aria-label="Keyboard shortcuts"
-                />
-              </div>
-            </div>
                 </CardContent>
               </Card>
             </div>
@@ -1672,8 +1749,8 @@ export function GmailSettingsModal({
             </div>
           )}
 
-          {/* 6. PASSWORD & DATA TAB (2-column grid) */}
-          {activeTab === 'password-data' && (
+          {/* 6. PASSWORD TAB */}
+          {activeTab === 'password' && (
             <div className="min-w-0 space-y-6">
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
@@ -1775,10 +1852,15 @@ export function GmailSettingsModal({
               </form>
                 </CardContent>
               </Card>
+            </div>
+          )}
 
+          {/* 7. SIGN-IN SECURITY TAB */}
+          {activeTab === 'signin-security' && (
+            <div className="min-w-0 space-y-6">
             <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
               <CardHeader className="p-6 pb-4">
-                <CardTitle className="font-semibold text-foreground">Sign-in &amp; two-step verification</CardTitle>
+                <CardTitle className="font-semibold text-foreground">Sign-In &amp; Two-Step Verification</CardTitle>
                 <CardDescription className="text-muted-foreground">
                   Manage passkeys, authenticator codes, backup codes, and account activity.
                 </CardDescription>
@@ -2330,7 +2412,7 @@ export function GmailSettingsModal({
               {['ORG_ADMIN', 'SECURITY_ADMIN', 'COMPLIANCE_ADMIN'].includes(currentUser?.role || '') && (
                 <div className="p-4 rounded-xl border border-border flex items-center justify-between">
                   <div>
-                    <div className="font-semibold text-xs text-foreground">Activity log</div>
+                    <div className="font-semibold text-xs text-foreground">Activity Log</div>
                     <div className="text-xs text-muted-foreground">Download recent security activity</div>
                   </div>
                   <Button
@@ -2353,6 +2435,12 @@ export function GmailSettingsModal({
               )}
               </CardContent>
             </Card>
+            </div>
+          )}
+
+          {/* 8. DATA & PRIVACY TAB */}
+          {activeTab === 'data-privacy' && (
+            <div className="min-w-0 space-y-6">
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
                   <CardTitle className="font-semibold text-foreground">
@@ -2414,7 +2502,7 @@ export function GmailSettingsModal({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
-                  <CardTitle className="font-semibold text-foreground">Blocked addresses</CardTitle>
+                  <CardTitle className="font-semibold text-foreground">Blocked Addresses</CardTitle>
                   <CardDescription className="text-muted-foreground">
                     New messages from these addresses go to Spam.
                   </CardDescription>
@@ -2500,12 +2588,27 @@ export function GmailSettingsModal({
             return (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
                 <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
-                  <CardHeader className="p-6 pb-4">
-                    <CardTitle className="font-semibold text-foreground">IMAP &amp; POP3 Access</CardTitle>
-                    <CardDescription className="text-muted-foreground">
-                      Configure external mail client protocols and folder limits.
-                    </CardDescription>
+                  <CardHeader
+                    className="p-6 pb-4 cursor-pointer select-none flex flex-row items-center justify-between gap-4"
+                    onClick={() => setImapPopCollapsed(!imapPopCollapsed)}
+                  >
+                    <div>
+                      <CardTitle className="font-semibold text-foreground">IMAP &amp; POP3 Access</CardTitle>
+                      <CardDescription className="text-muted-foreground">
+                        Configure external mail client protocols and folder limits.
+                      </CardDescription>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 w-8 p-0 shrink-0 text-muted-foreground hover:text-foreground"
+                      aria-label={imapPopCollapsed ? 'Expand IMAP and POP settings' : 'Collapse IMAP and POP settings'}
+                    >
+                      <ChevronDown className={cn('size-4 transition-transform duration-200', !imapPopCollapsed && 'rotate-180')} />
+                    </Button>
                   </CardHeader>
+                  {!imapPopCollapsed && (
                   <CardContent className="p-6 pt-0">
                     <div className="space-y-6 divide-y divide-border max-w-none">
                 {orgImapPopPolicy?.externalClientsEnabled === false && (
@@ -2815,6 +2918,7 @@ export function GmailSettingsModal({
                 </div>
                     </div>
                   </CardContent>
+                  )}
                 </Card>
 
                 <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
