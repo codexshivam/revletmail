@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ShieldCheck, Smartphone, KeyRound, Mail, Loader2, AlertCircle } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface StepUpMfaModalProps {
   isOpen: boolean;
@@ -308,20 +309,34 @@ export function StepUpMfaModal({
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={v => { if (!submitting) { setError(null); setTab(v as typeof tab); } }}>
-          <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full">
-            <TabsTrigger value="totp" className="min-w-0 gap-1 px-2 text-xs">
-              <Smartphone className="w-3 h-3" /> App
-            </TabsTrigger>
-            <TabsTrigger value="passkey" className="min-w-0 gap-1 px-2 text-xs">
-              <KeyRound className="w-3 h-3" /> Passkey
-            </TabsTrigger>
-            <TabsTrigger value="email" className="min-w-0 gap-1 px-2 text-xs">
-              <Mail className="w-3 h-3" /> Email
-            </TabsTrigger>
-            <TabsTrigger value="backup" className="min-w-0 gap-1 px-2 text-xs">
-              <ShieldCheck className="w-3 h-3" /> Backup
-            </TabsTrigger>
-          </TabsList>
+          {(() => {
+            const enrolledCount = (totpEnabled ? 1 : 0) + (passkeyCount > 0 ? 1 : 0) + (secondaryVerified ? 1 : 0) + (backupRemaining > 0 ? 1 : 0);
+            const gridColsClass = enrolledCount === 1 ? 'grid-cols-1' : enrolledCount === 2 ? 'grid-cols-2' : enrolledCount === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4';
+            return (
+              <TabsList className={cn('grid w-full', gridColsClass)}>
+                {totpEnabled && (
+                  <TabsTrigger value="totp" className="min-w-0 gap-1 px-2 text-xs">
+                    <Smartphone className="w-3 h-3" /> App
+                  </TabsTrigger>
+                )}
+                {passkeyCount > 0 && (
+                  <TabsTrigger value="passkey" className="min-w-0 gap-1 px-2 text-xs">
+                    <KeyRound className="w-3 h-3" /> Passkey
+                  </TabsTrigger>
+                )}
+                {secondaryVerified && (
+                  <TabsTrigger value="email" className="min-w-0 gap-1 px-2 text-xs">
+                    <Mail className="w-3 h-3" /> Email
+                  </TabsTrigger>
+                )}
+                {backupRemaining > 0 && (
+                  <TabsTrigger value="backup" className="min-w-0 gap-1 px-2 text-xs">
+                    <ShieldCheck className="w-3 h-3" /> Backup
+                  </TabsTrigger>
+                )}
+              </TabsList>
+            );
+          })()}
 
           {error && (tab === 'passkey' || (tab === 'email' && !emailSent)) && (
             <div role="alert" className="mt-3 p-2.5 rounded bg-status-error-surface border border-status-error/35 text-status-error text-xs flex items-center gap-2">

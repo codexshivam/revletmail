@@ -26,6 +26,7 @@ export interface MailUserSession {
   stalwartAccountId?: string;
   sharedMailboxes?: SharedMailboxAccess[];
   aliases?: string[];
+  allowUserSelfMigration?: boolean;
 }
 
 /**

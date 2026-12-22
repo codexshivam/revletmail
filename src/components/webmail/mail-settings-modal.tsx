@@ -57,6 +57,9 @@ import {
   MonitorSmartphone,
   Moon,
   Monitor,
+  FolderArchive,
+  Upload,
+  CheckCircle2,
 } from 'lucide-react';
 import { StepUpMfaModal } from './step-up-mfa-modal';
 import { cn } from '@/lib/utils';
@@ -75,6 +78,7 @@ type ConsolidatedSettingsTab =
   | 'accounts'
   | 'filters'
   | 'imap-pop'
+  | 'import'
   | 'password-data';
 type LegacySettingsTab = 'signin-security' | 'appearance' | 'experience' | 'identity' | 'mail-flow' | 'clients' | 'security' | 'snippets' | 'app-passwords' | 'password' | 'data-privacy';
 type SettingsTab = ConsolidatedSettingsTab | LegacySettingsTab;
@@ -96,6 +100,8 @@ function normalizeSettingsTab(tab?: string | null): ConsolidatedSettingsTab {
     case 'clients':
     case 'app-passwords':
       return 'imap-pop';
+    case 'import':
+      return 'import';
     case 'signin-security':
     case 'security':
     case 'password-data':
@@ -158,6 +164,38 @@ export function GmailSettingsModal({
   const [mfaTotpDisableMode, setMfaTotpDisableMode] = useState(false);
   const [isStepUpOpen, setIsStepUpOpen] = useState(false);
   const [isExportingSiem, setIsExportingSiem] = useState(false);
+
+  // Email Import state
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importResult, setImportResult] = useState<{ imported: number; totalFound: number } | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const handleStartImport = async () => {
+    if (!importFile) return;
+    setIsImporting(true);
+    setImportError(null);
+    setImportResult(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', importFile);
+      const res = await fetch('/api/mail/import', { method: 'POST', body: fd });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        setImportError(json.error || 'Import failed.');
+      } else {
+        setImportResult({ imported: json.imported, totalFound: json.totalFound });
+        toast({
+          title: 'Import completed',
+          description: `Successfully imported ${json.imported} of ${json.totalFound} messages into INBOX.`,
+        });
+      }
+    } catch {
+      setImportError('Network error while importing archive.');
+    } finally {
+      setIsImporting(false);
+    }
+  };
 
   const downloadSiemNdjson = async (stepUpToken?: string) => {
     setIsExportingSiem(true);
@@ -882,6 +920,12 @@ export function GmailSettingsModal({
       icon: Link2,
     },
     {
+      id: 'import',
+      label: 'Email Import',
+      description: 'Import .eml and .mbox messages into your inbox',
+      icon: FolderArchive,
+    },
+    {
       id: 'password-data',
       label: 'Passwords & Data',
       description: 'Password, two-step verification, privacy and account activity',
@@ -934,19 +978,39 @@ export function GmailSettingsModal({
           </Button>
         </header>
 
-        <Tabs value={activeTab} onValueChange={(next) => switchTab(next as SettingsTab)} activationMode="manual" className="flex min-h-0 flex-1 flex-col">
-          <TabsList aria-label="Settings sections" className="hidden lg:flex shrink-0 flex-wrap gap-2 rounded-none border-b border-border bg-card px-6">
-            {settingsSections.map(({ id, label, icon: Icon }) => (
-              <TabsTrigger key={id} value={id} className="relative justify-start gap-2 data-[state=active]:bg-muted data-[state=active]:shadow-none">
-                <Icon className="size-4 shrink-0" aria-hidden="true" />
-                {label}
-                {dirtyByTab[id] && (
-                  <span className="size-2 rounded-full bg-primary"><span className="sr-only">Unsaved changes</span></span>
-                )}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <Tabs value={activeTab} onValueChange={(next) => switchTab(next as SettingsTab)} activationMode="manual" className="flex min-h-0 flex-1 flex-row overflow-hidden">
+          {/* Desktop Left Sidebar Navigation */}
+          <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-border bg-card/60 p-4 space-y-1 overflow-y-auto">
+            <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Settings Menu
+            </div>
+            {settingsSections.map(({ id, label, description, icon: Icon }) => {
+              const isActive = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => switchTab(id)}
+                  className={cn(
+                    'group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-xs font-medium transition-colors',
+                    isActive
+                      ? 'bg-primary text-primary-foreground shadow-xs'
+                      : 'text-foreground hover:bg-muted text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <Icon className={cn('size-4 shrink-0', isActive ? 'text-primary-foreground' : 'text-muted-foreground group-hover:text-foreground')} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  {dirtyByTab[id] && (
+                    <span className={cn('size-2 shrink-0 rounded-full', isActive ? 'bg-primary-foreground' : 'bg-primary')}>
+                      <span className="sr-only">Unsaved changes</span>
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </aside>
+
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Mobile menu list */}
           <nav aria-label="Settings sections mobile" className={cn(
             'min-h-0 w-full shrink-0 overflow-y-auto overscroll-contain bg-background px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 lg:hidden',
@@ -2767,6 +2831,90 @@ export function GmailSettingsModal({
               </div>
             );
           })()}
+
+          {activeTab === 'import' && (
+            <div className="space-y-6">
+              <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
+                <CardHeader className="p-6 pb-4">
+                  <CardTitle className="font-semibold text-foreground flex items-center gap-2">
+                    <FolderArchive className="size-5" />
+                    Self-Service Email Import
+                  </CardTitle>
+                  <CardDescription className="text-muted-foreground">
+                    Import messages from `.mbox` (Google Takeout / Thunderbird) or `.eml` files directly into your inbox.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="p-6 pt-0 space-y-4">
+                  {currentUser?.allowUserSelfMigration !== true ? (
+                    <div className="rounded-lg border border-border bg-muted/40 p-4 text-xs space-y-2">
+                      <p className="font-medium text-foreground">Self-service import is disabled by your organization.</p>
+                      <p className="text-muted-foreground">
+                        Your organization administrator has not enabled &quot;Allow users to import .eml and .mbox files into their own inbox&quot;. Please contact your administrator or use organization-wide migrations in Revlet Admin Center.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="rounded-lg border border-border bg-background p-4 text-xs space-y-1">
+                        <p className="font-medium text-foreground">Archive File Guidelines</p>
+                        <p className="text-muted-foreground">
+                          Upload `.mbox` or `.eml` archives up to 25 MB. Messages are parsed and imported directly into your INBOX.
+                        </p>
+                      </div>
+
+                      <label className="flex flex-col items-center justify-center p-8 border border-dashed border-border rounded-lg cursor-pointer hover:bg-muted/30 transition-colors">
+                        <Upload className="w-6 h-6 text-muted-foreground mb-2" />
+                        <span className="text-xs font-medium text-foreground">{importFile ? importFile.name : "Choose .mbox or .eml file"}</span>
+                        <span className="text-[11px] text-muted-foreground mt-1">Supports standard .mbox and .eml up to 25 MB</span>
+                        <input
+                          type="file"
+                          accept=".mbox,.eml"
+                          className="hidden"
+                          onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                        />
+                      </label>
+
+                      {importError && (
+                        <div className="p-3 rounded-lg bg-status-error-surface border border-status-error/30 text-xs text-status-error flex items-center gap-2">
+                          <AlertCircle className="size-4 shrink-0" />
+                          <span>{importError}</span>
+                        </div>
+                      )}
+
+                      {importResult && (
+                        <div className="flex items-center gap-2 p-3 rounded-lg bg-status-success-surface border border-status-success/30 text-xs text-status-success">
+                          <CheckCircle2 className="size-4 shrink-0" />
+                          <span>Imported {importResult.imported} of {importResult.totalFound} message(s) into INBOX.</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          onClick={() => void handleStartImport()}
+                          disabled={!importFile || isImporting}
+                          className="h-9 text-xs"
+                        >
+                          {isImporting && <Loader2 className="size-4 mr-1.5 animate-spin" />}
+                          {isImporting ? 'Importing...' : 'Start Import'}
+                        </Button>
+                        {importFile && !isImporting && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => { setImportFile(null); setImportResult(null); setImportError(null); }}
+                            className="h-9 text-xs"
+                          >
+                            Clear
+                          </Button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
 
               </section>
             </div>

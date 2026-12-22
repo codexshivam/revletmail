@@ -76,7 +76,17 @@ export default function MailLoginPage() {
           backupCodesRemaining: Number(d.mfa?.backupCodesRemaining || 0),
         });
         if (d.hasEnrolledMfa) {
-          setMfaMethod(totpOn ? 'totp' : pkCount > 0 ? 'passkey' : 'secondary_email');
+          setMfaMethod(
+            totpOn
+              ? 'totp'
+              : pkCount > 0
+              ? 'passkey'
+              : secVerified
+              ? 'secondary_email'
+              : Number(d.mfa?.backupCodesRemaining || 0) > 0
+              ? 'backup_code'
+              : 'totp'
+          );
           setMfaStep('verify');
         } else {
           setMfaStep('enroll');

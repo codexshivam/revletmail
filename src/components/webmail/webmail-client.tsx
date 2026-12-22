@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { localMailDay } from '@/lib/mail-day';
+import { sanitizeEmailHtml } from '@/lib/html-sanitizer';
 import {
   AttachmentPreviewDialog,
   PermanentDeleteDialog,
@@ -141,10 +142,7 @@ const SieveRuleBuilderModal = dynamic(
   () => import('./filter-rule-builder-modal').then((m) => m.SieveRuleBuilderModal),
   { ssr: false }
 );
-const SecurityDetailsModal = dynamic(
-  () => import('./security-details-modal').then((m) => m.SecurityDetailsModal),
-  { ssr: false }
-);
+
 
 export function JmapWebmailClient({
   initialEmails,
@@ -263,6 +261,9 @@ export function JmapWebmailClient({
     status: 'scheduled' | 'dispatching' | 'failed';
     canRetry: boolean;
     hasDraft: boolean;
+    bodyText?: string;
+    bodyHtml?: string;
+    draftId?: string | null;
   }
   const [scheduledItems, setScheduledItems] = useState<ScheduledMailItem[]>([]);
   const [selectedScheduledId, setSelectedScheduledId] = useState<string | null>(null);
@@ -448,30 +449,6 @@ export function JmapWebmailClient({
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
-  const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
-  const [securityEmail, setSecurityEmail] = useState<JmapEmail | null>(null);
-  const openSecurityDetails = useCallback(async (email: JmapEmail) => {
-    // If email already has full security details, open modal directly
-    if (!email.isSummaryOnly && email.securityDetails) {
-      setSecurityEmail(email);
-      setIsSecurityModalOpen(true);
-      return;
-    }
-    // Open modal immediately, then load full message with securityDetails
-    setIsSecurityModalOpen(true);
-    try {
-      const fullMessages = await loadFullThread('', email.id, { byMessageId: true });
-      const fullMessage = fullMessages.find((m) => m.id === email.id) || fullMessages[0];
-      if (fullMessage) {
-        setSecurityEmail(fullMessage);
-      } else {
-        setSecurityEmail(email);
-      }
-    } catch {
-      // Fallback: show summary-only email in modal
-      setSecurityEmail(email);
-    }
-  }, [loadFullThread]);
   const [previewAttachment, setPreviewAttachment] = useState<{
     name: string;
     type: string;
@@ -945,12 +922,17 @@ export function JmapWebmailClient({
 
   // Filtered emails based on active folder, alias selection, and search query
   const filteredEmails = useMemo(() => {
+    const scheduledDraftIds = new Set(
+      scheduledItems.map((s) => s.draftId).filter(Boolean) as string[]
+    );
     const cleanQuery = searchQuery.trim();
     if (searchKey && searchPage?.query === searchKey) {
       const byId = new Map(activeMailboxEmails.map(email => [email.id, email]));
       return searchPage.ids.flatMap(id => {
         const email = byId.get(id);
-        return email ? [email] : [];
+        if (!email) return [];
+        if (email.folder === 'drafts' && scheduledDraftIds.has(email.id)) return [];
+        return [email];
       });
     }
     if (viewedAddress || cleanQuery && mailSyncError) return [];
@@ -961,6 +943,10 @@ export function JmapWebmailClient({
     const searchScope = rawScope === 'junk' ? 'spam' : rawScope;
 
     const matching = activeMailboxEmails.filter((email) => {
+      // Never show scheduled email drafts in Drafts or search results
+      if (email.folder === 'drafts' && scheduledDraftIds.has(email.id)) {
+        return false;
+      }
       // Folder / Starred / Search Scope filter (Gmail-style: search spans All Mail by default)
       if (searchScope === 'anywhere') {
         // Include all folders including Trash and Spam
@@ -1141,7 +1127,7 @@ export function JmapWebmailClient({
       seenThreads.add(key);
       return true;
     });
-  }, [activeMailboxEmails, searchableTextById, searchKey, viewedAddress, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
+  }, [activeMailboxEmails, scheduledItems, searchableTextById, searchKey, viewedAddress, activeFolder, selectedAliasFilter, sharedMailboxEmailSet, searchQuery, searchPage, mailSyncError, settingsVersion, userSettings?.conversationView, currentUser?.email, activeMailbox?.primary_email]);
 
   // Resolve selected email strictly from explicit selection/route (never auto-select filteredEmails[0])
   // Look up in activeMailboxEmails so thread deep links work even outside the active folder or filter.
@@ -3209,13 +3195,6 @@ export function JmapWebmailClient({
                           <Printer className="w-3.5 h-3.5 text-muted-foreground transition-colors" />
                           <span>Print / Save as PDF</span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => openSecurityDetails(selectedEmail)}
-                          className="text-xs cursor-pointer gap-2 py-2 text-foreground/90"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5 text-status-success transition-colors" />
-                          <span>Show security details</span>
-                        </DropdownMenuItem>
                         <DropdownMenuSeparator className="my-1 border-border" />
                         <DropdownMenuItem
                           onClick={handleThreadDestroy}
@@ -3254,13 +3233,6 @@ export function JmapWebmailClient({
                         >
                           <Printer className="w-3.5 h-3.5 text-muted-foreground transition-colors" />
                           <span>Print / Save as PDF</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => openSecurityDetails(selectedEmail)}
-                          className="text-xs cursor-pointer gap-2 py-2 text-foreground/90"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5 text-status-success transition-colors" />
-                          <span>Show security details</span>
                         </DropdownMenuItem>
                         {selectedEmail.from?.email && (
                           <>
@@ -4012,6 +3984,22 @@ export function JmapWebmailClient({
                       )}
                     </div>
                   </div>
+
+                  {/* Scheduled Message Body */}
+                  <div className="pt-2">
+                    {selectedScheduledItem.bodyHtml ? (
+                      <div
+                        className="prose prose-sm dark:prose-invert max-w-none break-words text-sm text-foreground"
+                        dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(selectedScheduledItem.bodyHtml) }}
+                      />
+                    ) : selectedScheduledItem.bodyText ? (
+                      <div className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-foreground">
+                        {selectedScheduledItem.bodyText}
+                      </div>
+                    ) : (
+                      <p className="italic text-xs text-muted-foreground">No content</p>
+                    )}
+                  </div>
                 </div>
               );
             })() : !selectedEmail ? (
@@ -4490,13 +4478,6 @@ export function JmapWebmailClient({
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end" className="w-48 bg-card border border-border shadow-md p-1 rounded-lg">
                                     <DropdownMenuItem
-                                      onClick={() => openSecurityDetails(threadMsg)}
-                                      className="text-xs cursor-pointer gap-2 py-2 text-foreground/90"
-                                    >
-                                      <ShieldCheck className="w-3.5 h-3.5 text-status-success" />
-                                      <span>Show security details</span>
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
                                       onClick={() => {
                                         toggleEmailRead(threadMsg.id, false);
                                         setSelectedEmailId(null);
@@ -4599,13 +4580,6 @@ export function JmapWebmailClient({
                                   <AlertOctagon className="w-4 h-4 text-status-error shrink-0" />
                                   <span>Sender check failed. Be careful with links and attachments.</span>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => openSecurityDetails(threadMsg)}
-                                  className="text-xs font-semibold underline shrink-0 hover:text-status-error"
-                                >
-                                  Details
-                                </button>
                               </div>
                             )}
 
@@ -5386,24 +5360,6 @@ export function JmapWebmailClient({
             setRuleInitialCriteria(undefined);
           }}
           initialCriteria={ruleInitialCriteria}
-        />
-      )}
-
-      {/* Email Security Details Modal */}
-      {isSecurityModalOpen && (
-        <SecurityDetailsModal
-          email={
-            securityEmail &&
-            !securityEmail.isSummaryOnly &&
-            securityEmail.securityDetails
-              ? securityEmail
-              : activeThreadEmails.find((message) => message.id === securityEmail?.id) ?? securityEmail
-          }
-          isOpen={isSecurityModalOpen}
-          onClose={() => {
-            setIsSecurityModalOpen(false);
-            setSecurityEmail(null);
-          }}
         />
       )}
 

@@ -167,6 +167,7 @@ export async function GET(req: NextRequest) {
     orgUnitPath: verifyData?.mailbox?.orgUnitPath || '/',
     isCatchAllTarget: Boolean(verifyData?.mailbox?.isCatchAllTarget),
     enforceMfa: Boolean(verifyData?.organization?.enforceMfa),
+    allowUserSelfMigration: Boolean(verifyData?.organization?.allowUserSelfMigration),
     enrolledMethods: verifyData?.mailbox?.enrolledMethods || [],
     stalwartAccountId: verifyData?.mailbox?.stalwartAccountId || undefined,
     identities: Array.isArray(verifyData?.mailbox?.identities) ? verifyData.mailbox.identities : [],
