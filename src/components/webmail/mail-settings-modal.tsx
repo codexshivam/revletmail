@@ -1386,9 +1386,9 @@ export function GmailSettingsModal({
             </div>
           )}
 
-          {/* 2. ACCOUNTS TAB (Accounts & Signatures + Snippets side-by-side) */}
+          {/* 2. ACCOUNTS TAB (Accounts & Signatures + Snippets stacked) */}
           {activeTab === 'accounts' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <div className="min-w-0 space-y-6">
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
                   <CardTitle className="font-semibold text-foreground">Send Mail As &amp; Signatures</CardTitle>
@@ -2499,7 +2499,7 @@ export function GmailSettingsModal({
 
           {/* 3. BLOCKING & FILTERS TAB */}
           {activeTab === 'filters' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <div className="min-w-0 space-y-6">
               <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                 <CardHeader className="p-6 pb-4">
                   <CardTitle className="font-semibold text-foreground">Blocked Addresses</CardTitle>
@@ -2582,11 +2582,11 @@ export function GmailSettingsModal({
           </div>
           )}
 
-          {/* 4. IMAP & POP TAB (2-column grid: Protocols + App Passwords) */}
+          {/* 4. IMAP & POP TAB (Protocols + App Passwords stacked) */}
           {activeTab === 'imap-pop' && (() => {
             const orgLocked = orgImapPopPolicy?.externalClientsEnabled === false || orgImapPopPolicy?.allowUserOverride === false;
             return (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              <div className="min-w-0 space-y-6">
                 <Card className="bg-card border border-border shadow-none rounded-panel overflow-hidden">
                   <CardHeader
                     className="p-6 pb-4 cursor-pointer select-none flex flex-row items-center justify-between gap-4"
