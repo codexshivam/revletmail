@@ -1053,6 +1053,10 @@ export function JmapWebmailClient({
         } else if (token.startsWith('subject:')) {
           const val = stripQuotes(token.slice(8));
           if (val && !email.subject.toLowerCase().includes(val)) return false;
+        } else if (token.startsWith('body:')) {
+          const val = stripQuotes(token.slice(5));
+          const bodyContent = `${email.bodyText || ''} ${email.snippet || ''}`.toLowerCase();
+          if (val && !bodyContent.includes(val) && !fullText.includes(val)) return false;
         } else if (token.startsWith('-from:')) {
           const val = stripQuotes(token.slice(6));
           if (val && (email.from.email.toLowerCase().includes(val) || email.from.name.toLowerCase().includes(val))) return false;

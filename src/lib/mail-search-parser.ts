@@ -7,6 +7,7 @@ const SEARCH_OPERATOR_PREFIXES = [
   'cc:',
   'bcc:',
   'subject:',
+  'body:',
   'filename:',
   'after:',
   'before:',
@@ -76,7 +77,7 @@ export function parseMailSearch(query: string, mailboxNames: Map<string, Record<
   const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) || [];
   const invalid = (error: string) => ({ error });
   for (const token of tokens) {
-    const parsed = /^(-?)(from|to|cc|bcc|subject|filename|size|has|is|before|after|in):(?:"([^"]*)"|([^"]+))$/i.exec(token);
+    const parsed = /^(-?)(from|to|cc|bcc|subject|body|filename|size|has|is|before|after|in):(?:"([^"]*)"|([^"]+))$/i.exec(token);
     if (!parsed) {
       if (/^-?(?:in|filename):/i.test(token)) return invalid('Enter a folder or attachment filename.');
       if (token.startsWith('-') && token.length > 1) {
@@ -100,8 +101,8 @@ export function parseMailSearch(query: string, mailboxNames: Map<string, Record<
       if (negated) return invalid('Excluded attachment filenames are not supported.');
       filenames.push(lower);
       condition = { hasAttachment: true };
-    } else if (['from', 'to', 'cc', 'bcc', 'subject'].includes(key)) {
-      condition = { [key]: key !== 'subject' && lower === 'me' ? self : value };
+    } else if (['from', 'to', 'cc', 'bcc', 'subject', 'body'].includes(key)) {
+      condition = { [key]: key !== 'subject' && key !== 'body' && lower === 'me' ? self : value };
     } else if (key === 'has' && lower === 'attachment') condition = { hasAttachment: true };
     else if (key === 'is') {
       if (lower === 'unread') condition = { notKeyword: '$seen' };
