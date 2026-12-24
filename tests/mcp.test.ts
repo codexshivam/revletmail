@@ -4,7 +4,7 @@ import test from 'node:test';
 import { POST } from '../src/app/api/mcp/route';
 import { digest, issue, authorize, type Principal } from '../src/lib/mcp/access';
 import { permitted, compose, getThread, attachment, directory } from '../src/lib/mcp/mailbox';
-import { pdfText, plainText, untrusted } from '../src/lib/mcp/content';
+import { pdfText, plainText, sanitizeInline, stripQuotedReplies, untrusted } from '../src/lib/mcp/content';
 import { consent, exchange, register, redirect, resource } from '../src/lib/mcp/oauth';
 import { defaults } from '../src/lib/mcp/scopes';
 
@@ -57,6 +57,14 @@ test('shared reads and writes require current delegation and scope even on direc
   granted.sharedMailboxes[0].accessLevel = 'FULL_ACCESS';
   assert.ok(permitted(granted, msg, true));
   assert.ok(!permitted({ ...granted, scopes: ['mail:read'] }, msg));
+});
+
+test('quoted reply stripping and inline sanitization save tokens without losing signal', () => {
+  const reply = 'Looks good — ship it today.\n\nOn Tue, Dec 23, 2026 at 9:00 AM Alice <alice@example.test> wrote:\n> Previous long thread body\n> More quoted lines';
+  const stripped = stripQuotedReplies(reply);
+  assert.equal(stripped.stripped, true);
+  assert.equal(stripped.text, 'Looks good — ship it today.');
+  assert.equal(sanitizeInline('<b>Alert</b>\u202e   Subject'), '‹b›Alert‹/b› Subject');
 });
 
 test('HTML, invisible controls, tracking pixels and forged boundaries are removed', () => {

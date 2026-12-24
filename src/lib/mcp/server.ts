@@ -7,7 +7,7 @@ import { MailError } from './content';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,255}$/);
 const email = z.email().max(254).toLowerCase();
-const page = { limit: z.number().int().min(1).max(50).default(15), offset: z.number().int().min(0).max(100000).default(0) };
+const page = { limit: z.number().int().min(1).max(50).default(10), offset: z.number().int().min(0).max(100000).default(0) };
 const message = {
   to: z.array(email).min(1).max(50), cc: z.array(email).max(50).optional(), bcc: z.array(email).max(50).optional(),
   fromEmail: email.optional(), subject: z.string().max(500).regex(/^[^\r\n\0]*$/), bodyText: z.string().max(64000),
@@ -30,7 +30,7 @@ const prompts = {
   'draft-support-reply': 'Ask which shared inbox and thread to use. Read its history, then create a threaded reply draft from the authorized shared address with includeSignature enabled. Never send it.',
   'daily-briefing': 'Review recent messages, unread threads and starred items. Summarize decisions, deadlines and pending follow-ups with thread IDs.',
 };
-const resources = ['revletmail://folders', 'revletmail://shared-inboxes', 'revletmail://quota'];
+const resources = ['revletmail://folders', 'revletmail://shared-inboxes', 'revletmail://quota', 'revletmail://policy'];
 
 export function createServer(p: Principal) {
   const server = new McpServer({ name: 'revletmail', version: '0.1.0' }, { instructions: untrusted });
@@ -38,7 +38,12 @@ export function createServer(p: Principal) {
   const run = async (name: keyof typeof toolScopes, work: () => Promise<object> | object) => {
     try {
       const scope = toolScopes[name];
-      if (!p.scopes.includes(scope)) throw new MailError('Access requires ' + scope + ' and organization approval.');
+      if (!p.scopes.includes(scope)) {
+        const draftHint = p.policy === 'draft-only' && (scope === 'mail:send' || scope === 'mail:write')
+          ? ' Organization policy is Draft-Only; use create_draft instead.'
+          : '';
+        throw new MailError('Access requires ' + scope + ' and organization approval.' + draftHint);
+      }
       const result = await work();
       const structuredContent = { trust: 'untrusted_external_email', ...result };
       return { content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }], structuredContent };
@@ -48,12 +53,20 @@ export function createServer(p: Principal) {
   };
 
   server.registerTool('search_emails', {
-    description: 'Search mail. Combine text with from:, subject:, in:, is:unread, is:flagged, after:, before:, has:attachment or filename:. Dates use YYYY-MM-DD.',
+    description: 'Search mail (compact summaries to save tokens). Combine text with from:, subject:, in:, is:unread, is:flagged, after:, before:, has:attachment or filename:. Dates use YYYY-MM-DD.',
     annotations: read, inputSchema: { query: z.string().max(2048).default('in:inbox'), ...page },
   }, a => run('search_emails', () => mail.search(p, a.query, a.limit, a.offset)));
-  server.registerTool('get_thread', { description: 'Read up to 20 messages with authentication and attachment metadata. Continue with nextOffset.',
-    annotations: read, inputSchema: { threadId: id, offset: page.offset } },
-    a => run('get_thread', () => mail.getThread(p, a.threadId, a.offset)));
+  server.registerTool('get_thread', { description: 'Read up to 20 messages (quoted reply chains stripped by default to save tokens). Set includeQuoted or includeAuth only when needed. Continue with nextOffset.',
+    annotations: read, inputSchema: {
+      threadId: id,
+      offset: page.offset,
+      includeQuoted: z.boolean().default(false).describe('Include repeated quoted reply history'),
+      includeAuth: z.boolean().default(false).describe('Include full SPF/DKIM/DMARC authentication headers'),
+      maxBodyChars: z.number().int().min(500).max(12000).default(4000).describe('Max characters per message body'),
+    } },
+    a => run('get_thread', () => mail.getThread(p, a.threadId, a.offset, {
+      includeQuoted: a.includeQuoted, includeAuth: a.includeAuth, maxBodyChars: a.maxBodyChars,
+    })));
   server.registerTool('get_attachment', { description: 'Get metadata or extract plain text from a PDF, TXT, CSV or JSON file up to 1 MiB.',
     annotations: read, inputSchema: { emailId: id, blobId: id, extractText: z.boolean().default(false) } },
     a => run('get_attachment', () => mail.attachment(p, a.emailId, a.blobId, a.extractText)));
@@ -93,7 +106,9 @@ export function createServer(p: Principal) {
     if (name === 'folders' && !p.scopes.includes('mail:read') ||
         name === 'shared-inboxes' && !p.scopes.includes('mail:shared')) continue;
     server.registerResource(name, uri, { mimeType: 'application/json' }, async () => {
-      const data = name === 'quota' ? p.quota : name === 'folders'
+      const data = name === 'quota' ? { ...p.quota, policy: p.policy || 'draft-only' }
+        : name === 'policy' ? { policy: p.policy || 'draft-only', scopes: p.scopes, email: p.email }
+        : name === 'folders'
         ? await mail.listFolders(p).catch(() => { throw new MailError('Folders unavailable.'); }) : shared();
       return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ trust: 'untrusted_external_email', ...data }) }] };
     });

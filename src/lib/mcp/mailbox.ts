@@ -7,7 +7,7 @@ import { saveMailDraft } from '@/lib/mail-drafts';
 import { scheduleMail } from '@/lib/mail-schedule';
 import { fetchPersistedUserState } from '@/lib/user-settings-store';
 import { type Principal, control } from './access';
-import { type Attachment, metadata, extract, plainText, untrusted, MailError } from './content';
+import { type Attachment, metadata, extract, plainText, sanitizeInline, stripQuotedReplies, untrusted, MailError } from './content';
 
 type Folder = { id: string; name: string; role?: string; totalEmails: number; unreadEmails: number };
 type Address = { email: string; name?: string };
@@ -92,26 +92,59 @@ export async function search(p: Principal, query: string, limit: number, offset:
     if (shared && (!addresses(m).includes(shared) || seen.has(m.threadId))) return false;
     seen.add(m.threadId);
     return true;
-  }).map(m => ({ id: m.id, threadId: m.threadId, from: m.from?.[0]?.email, subject: m.subject?.slice(0, 500),
-    date: m.receivedAt, snippet: untrusted(plainText(m.preview || ''), 180), unread: !m.keywords?.$seen, flagged: !!m.keywords?.$flagged }));
+  }).map(m => ({
+    id: m.id,
+    threadId: m.threadId,
+    from: m.from?.[0]?.name ? `${sanitizeInline(m.from[0].name, 80)} (${m.from[0].email})` : m.from?.[0]?.email,
+    subject: sanitizeInline(m.subject || '', 200),
+    date: m.receivedAt,
+    snippet: sanitizeInline(plainText(m.preview || ''), 160),
+    unread: !m.keywords?.$seen,
+    ...(m.keywords?.$flagged ? { flagged: true } : {}),
+  }));
   return { emails, nextOffset: ids.length === limit ? offset + limit : null };
 }
 
-export async function getThread(p: Principal, threadId: string, offset: number) {
+function compactAddresses(list?: Address[]) {
+  if (!list?.length) return undefined;
+  return list.map(a => (a.name ? `${sanitizeInline(a.name, 80)} (${a.email})` : a.email));
+}
+
+export async function getThread(
+  p: Principal,
+  threadId: string,
+  offset: number,
+  options: { includeQuoted?: boolean; includeAuth?: boolean; maxBodyChars?: number } = {},
+) {
+  const { includeQuoted = false, includeAuth = false, maxBodyChars = 4000 } = options;
   const account = await resolveStalwartAccountIdForSession(p);
   const { list } = await jmap(account, 'Thread/get', { ids: [threadId] });
   const ids: string[] = list?.find((t: { id: string }) => t.id === threadId)?.emailIds;
   if (!Array.isArray(ids)) throw new MailError('Thread unavailable.');
   const rows = await messages(account, ids.slice(offset, offset + 20),
-    [...summary, 'attachments', 'headers', 'textBody', 'htmlBody', 'bodyValues'], true);
+    [...summary, 'attachments', ...(includeAuth ? ['headers'] : []), 'textBody', 'htmlBody', 'bodyValues'], true);
   const items = rows.filter(m => m.threadId === threadId && permitted(p, m)).map(m => {
     const parts = m.textBody?.length ? m.textBody : m.htmlBody;
     const values = (parts || []).map(part => m.bodyValues?.[part.partId]);
-    const text = values.map(v => v?.value || '').join('\n');
-    const body = untrusted(m.textBody?.length ? text : plainText(text));
+    const rawText = values.map(v => v?.value || '').join('\n');
+    const normalized = m.textBody?.length ? rawText : plainText(rawText);
+    const compacted = includeQuoted ? { text: normalized, stripped: false } : stripQuotedReplies(normalized);
+    const body = untrusted(compacted.text, maxBodyChars);
     body.truncated ||= values.some(v => v?.isTruncated);
-    return { id: m.id, from: m.from, to: m.to, cc: m.cc, subject: m.subject, date: m.receivedAt, body,
-      authentication: parseSecurityDetails(m.headers), attachments: m.attachments?.map(metadata) || [] };
+    const cc = compactAddresses(m.cc);
+    const attachments = m.attachments?.length ? m.attachments.map(metadata) : undefined;
+    return {
+      id: m.id,
+      from: compactAddresses(m.from),
+      to: compactAddresses(m.to),
+      ...(cc ? { cc } : {}),
+      subject: sanitizeInline(m.subject || '', 200),
+      date: m.receivedAt,
+      body,
+      ...(compacted.stripped ? { quotedRepliesStripped: true } : {}),
+      ...(includeAuth ? { authentication: parseSecurityDetails(m.headers) } : {}),
+      ...(attachments ? { attachments } : {}),
+    };
   });
   if (!items.length) throw new MailError('Thread unavailable.');
   return { messages: items, nextOffset: ids.length > offset + 20 ? offset + 20 : null };

@@ -8,13 +8,21 @@ function error(status: number) {
   const headers = new Headers({ 'Cache-Control': 'no-store' });
   if (status === 401) headers.set('WWW-Authenticate', 'Bearer resource_metadata="' + origin() + '/.well-known/oauth-protected-resource/api/mcp"');
   if (status === 429) headers.set('Retry-After', '60');
-  return Response.json({ error: status === 401 ? 'Bearer token required or expired.' : 'MCP request unavailable.' }, { status, headers });
+  const message =
+    status === 401 ? 'Bearer token required or expired.'
+    : status === 403 ? 'Access denied by organization MCP policy or mailbox permissions.'
+    : status === 429 ? 'Rate limit exceeded. Retry later.'
+    : status === 413 ? 'Request payload too large.'
+    : status === 400 ? 'Invalid MCP JSON-RPC request.'
+    : 'MCP request unavailable.';
+  return Response.json({ error: message }, { status, headers });
 }
 
 export async function POST(req: Request) {
   if (req.headers.has('origin') && req.headers.get('origin') !== origin()) return error(403);
   try {
-    await limit('ip:' + (req.headers.get('x-forwarded-for')?.split(',')[0] || 'local'), 300);
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'local';
+    await limit('ip:' + clientIp, 300);
     const match = /^Bearer (rv_mcp_[\w-]{43})$/i.exec(req.headers.get('authorization') || '');
     if (!match) return error(401);
     const hash = digest(match[1]);

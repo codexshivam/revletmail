@@ -5,6 +5,7 @@ import type { Scope } from './scopes';
 
 export type Principal = Pick<MailUserSession, 'orgId' | 'userId' | 'email' | 'stalwartAccountId'> & {
   hash: string;
+  policy?: 'allow' | 'draft-only' | 'disabled';
   expiresAt: number | null;
   scopes: Scope[];
   sharedMailboxes: SharedMailboxAccess[];
@@ -69,13 +70,13 @@ export async function issue(identity: ReturnType<typeof owner>, grant: {
 
 export async function authorize(hash: string): Promise<Principal> {
   const grant = await control('mcp', { action: 'verify', hash });
-  const { orgId, userId, email, scopes, quota, expiresAt } = grant;
+  const { orgId, userId, email, policy, scopes, quota, expiresAt } = grant;
   const live = await control('session?' + new URLSearchParams({ orgId, userId, email }));
   const box = live.mailbox;
   if (!live.ok || !live.active || live.organization?.id !== orgId || box?.id !== userId ||
       box.primaryEmail !== email || !Array.isArray(box.sharedMailboxes) || !Array.isArray(box.sharedMailboxAddresses)) {
     throw new AccessError(403);
   }
-  return { hash: grant.grantHash || hash, orgId, userId, email, scopes, quota, expiresAt, stalwartAccountId: box.stalwartAccountId || undefined,
+  return { hash: grant.grantHash || hash, orgId, userId, email, policy, scopes, quota, expiresAt, stalwartAccountId: box.stalwartAccountId || undefined,
     sharedMailboxes: box.sharedMailboxes, sharedMailboxAddresses: box.sharedMailboxAddresses };
 }

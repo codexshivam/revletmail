@@ -47,7 +47,8 @@ export function failure(error: unknown, code: string) {
 }
 export async function throttle(req: Request) {
   if (!isUpstashConfigured) throw new AccessError(503);
-  await limit('oauth:' + new URL(req.url).pathname + ':' + (req.headers.get('x-forwarded-for')?.split(',')[0] || 'local'), 20);
+  const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'local';
+  await limit('oauth:' + new URL(req.url).pathname + ':' + clientIp, 20);
 }
 export async function register(data: unknown) {
   const client = registration.parse(data);
