@@ -16,7 +16,23 @@ const nextConfig: NextConfig = {
     removeConsole: process.env.NODE_ENV === 'production' ? { exclude: ['error'] } : false,
   },
   async headers() {
+    const noindexAssetHeaders = [{ key: 'X-Robots-Tag', value: 'noindex' }];
     return [
+      {
+        source: '/_next/static/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+          ...noindexAssetHeaders,
+        ],
+      },
+      {
+        source: '/(favicon.ico|favicon.svg|favicon-:size.png|apple-touch-icon.png|manifest.json|opengraph-image|twitter-image)',
+        headers: noindexAssetHeaders,
+      },
+      {
+        source: '/:path*/(opengraph-image|twitter-image)',
+        headers: noindexAssetHeaders,
+      },
       {
         source: '/((?!api/mail/attachments/?$).*)',
         headers: [
