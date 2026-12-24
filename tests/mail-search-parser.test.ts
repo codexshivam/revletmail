@@ -38,3 +38,35 @@ test('parseMailSearch parses body operator', () => {
     ]);
   }
 });
+
+test('search maps sender, subject and body to separate JMAP filters', () => {
+  const result = parseMailSearch('from:alice@example.com subject:"quarterly report" body:budget', new Map(), 'me@example.com');
+  assert.ok(!('error' in result));
+  assert.deepEqual(result.conditions, [
+    { from: 'alice@example.com' },
+    { subject: 'quarterly report' },
+    { body: 'budget' },
+  ]);
+});
+
+test('plain search uses the JMAP full-text filter', () => {
+  const result = parseMailSearch('budget', new Map(), 'me@example.com');
+  assert.ok(!('error' in result));
+  assert.deepEqual(result.conditions, [{ text: 'budget' }]);
+});
+
+test('incomplete field searches report an error', () => {
+  for (const query of ['from:', 'subject:', 'body:""']) {
+    assert.ok('error' in parseMailSearch(query, new Map(), 'me@example.com'));
+  }
+});
+
+test('folder scopes and negated fields retain their filters', () => {
+  const result = parseMailSearch('in:archive -from:alice', new Map([['archive', { inMailbox: 'archive-id' }]]), 'me@example.com');
+  assert.ok(!('error' in result));
+  assert.equal(result.scope, 'archive');
+  assert.deepEqual(result.conditions, [
+    { inMailbox: 'archive-id' },
+    { operator: 'NOT', conditions: [{ from: 'alice' }] },
+  ]);
+});

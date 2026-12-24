@@ -107,35 +107,89 @@ async function deviceBadge(event: DeliveryEvent, token: string) {
   return counts.reduce((sum, count) => sum + count, 0);
 }
 
+export function buildFcmMessage(event: DeliveryEvent, device: PushDevice, badge: number) {
+  const effective: DeliveryEvent =
+    event.kind !== 'state' && device.preferences.importantOnly && !event.important
+      ? { ...event, kind: 'state' }
+      : event;
+  const isState = effective.kind === 'state';
+  const notification = pushContent(effective, device.preferences);
+  const collapseSuffix = hash(JSON.stringify([effective.orgId, effective.userId])).slice(0, 16);
+  const apnsExpiration = String(Math.floor(Date.now() / 1000) + (isState ? 3600 : 86400));
+
+  return {
+    token: device.token,
+    data: {
+      type: effective.kind || 'mail',
+      orgId: effective.orgId,
+      accountId: effective.userId,
+      emailId: effective.emailId,
+      threadId: effective.threadId,
+      important: String(effective.important === true),
+      ...(device.preferences.sender && (effective.senderName || effective.senderEmail)
+        ? { senderName: (effective.senderName || effective.senderEmail || '').slice(0, 100) }
+        : {}),
+      ...(device.preferences.sender && effective.senderEmail
+        ? { senderEmail: effective.senderEmail.slice(0, 200) }
+        : {}),
+      ...(device.preferences.subject && effective.subject
+        ? { subject: effective.subject.slice(0, 200) }
+        : {}),
+      ...(device.preferences.preview && effective.preview
+        ? { preview: effective.preview.slice(0, 240) }
+        : {}),
+      unreadCount: String(badge),
+    },
+    ...(device.platform === 'android'
+      ? {
+          android: isState
+            ? {
+                priority: 'normal' as const,
+                ttl: '3600s',
+                collapse_key: `state_${collapseSuffix}`,
+              }
+            : {
+                priority: 'high' as const,
+                ttl: '86400s',
+                direct_boot_ok: true,
+              },
+        }
+      : {
+          apns: {
+            headers: {
+              'apns-push-type': isState ? 'background' : 'alert',
+              'apns-priority': isState ? '5' : '10',
+              'apns-expiration': apnsExpiration,
+              'apns-collapse-id': hash(
+                JSON.stringify([effective.orgId, effective.userId, effective.emailId]),
+              ),
+            },
+            payload: {
+              aps: isState
+                ? { 'content-available': 1, badge }
+                : {
+                    alert: { title: notification.title, body: notification.body },
+                    ...(device.preferences.sound !== false ? { sound: 'default' } : {}),
+                    'interruption-level': 'active',
+                    category: 'revlet_mail_message',
+                    'thread-id': hash(
+                      JSON.stringify([effective.orgId, effective.userId, effective.threadId]),
+                    ),
+                    badge,
+                  },
+            },
+          },
+        }),
+  };
+}
+
 export async function sendDevicePush(event: DeliveryEvent, device: PushDevice) {
-  if (event.kind !== 'state' && device.preferences.importantOnly && !event.important) {
-    event = { ...event, kind: 'state' };
-  }
   const accessToken = await fcmAccessToken();
-  const notification = pushContent(event, device.preferences);
   const badge = await deviceBadge(event, device.token);
+  const message = buildFcmMessage(event, device, badge);
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(process.env.FCM_PROJECT_ID!)}/messages:send`, {
     method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: {
-      token: device.token,
-      data: { type: event.kind || 'mail', orgId: event.orgId, accountId: event.userId, emailId: event.emailId,
-        threadId: event.threadId, important: String(event.important === true),
-        ...(device.preferences.sender && (event.senderName || event.senderEmail)
-          ? { senderName: (event.senderName || event.senderEmail || '').slice(0, 100) } : {}),
-        ...(device.preferences.subject && event.subject ? { subject: event.subject.slice(0, 200) } : {}),
-        ...(device.preferences.preview && event.preview ? { preview: event.preview.slice(0, 240) } : {}),
-        unreadCount: String(badge) },
-      ...(device.platform === 'android' ? { android: { priority: 'high' } } : {
-        apns: { headers: { 'apns-push-type': 'alert', 'apns-priority': event.kind === 'state' ? '5' : '10',
-          'apns-collapse-id': hash(JSON.stringify([event.orgId, event.userId, event.emailId])) },
-          payload: { aps: event.kind === 'state' ? { 'content-available': 1, badge } : {
-            alert: { title: notification.title, body: notification.body },
-            ...(device.preferences.sound !== false ? { sound: 'default' } : {}),
-            category: 'revlet_mail_message',
-            'thread-id': hash(JSON.stringify([event.orgId, event.userId, event.threadId])),
-            badge } } },
-      }),
-    } }),
+    body: JSON.stringify({ message }),
     signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) {

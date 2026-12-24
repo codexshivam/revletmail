@@ -23,6 +23,8 @@ export const MAX_SES_RECIPIENTS = positiveIntEnv('REVLET_MAX_SES_RECIPIENTS', 50
 export const MAX_ATTACHMENT_BYTES = positiveIntEnv('REVLET_MAX_ATTACHMENT_BYTES', 15 * 1024 * 1024);
 export const MAX_COMBINED_ATTACHMENTS_BYTES = positiveIntEnv('REVLET_MAX_COMBINED_ATTACHMENTS_BYTES', 18 * 1024 * 1024);
 
+export const MAX_OUTBOUND_MESSAGE_BYTES = 25 * 1024 * 1024;
+
 export function fitsOutboundMessageSize(
   text: string, html: string, subject: string, recipientCount: number, attachments: Array<{ size: number }>,
 ) {
@@ -33,7 +35,7 @@ export function fitsOutboundMessageSize(
       const encoded = Math.ceil(attachment.size / 3) * 4;
       return total + encoded + Math.ceil(encoded / 76) * 2 + 1024;
     }, 0);
-  return bytes <= 25 * 1024 * 1024;
+  return bytes <= MAX_OUTBOUND_MESSAGE_BYTES;
 }
 
 export interface VerifiedAttachmentInput {

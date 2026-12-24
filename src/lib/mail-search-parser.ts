@@ -79,6 +79,8 @@ export function parseMailSearch(query: string, mailboxNames: Map<string, Record<
   for (const token of tokens) {
     const parsed = /^(-?)(from|to|cc|bcc|subject|body|filename|size|has|is|before|after|in):(?:"([^"]*)"|([^"]+))$/i.exec(token);
     if (!parsed) {
+      const incomplete = /^-?(from|to|cc|bcc|subject|body|filename|size|has|is|before|after|in):(?:"")?$/i.exec(token);
+      if (incomplete) return invalid(`Enter a value for ${incomplete[1].toLowerCase()}.`);
       if (/^-?(?:in|filename):/i.test(token)) return invalid('Enter a folder or attachment filename.');
       if (token.startsWith('-') && token.length > 1) {
         conditions.push({ operator: 'NOT', conditions: [{ text: token.slice(1).replace(/^"|"$/g, '') }] });

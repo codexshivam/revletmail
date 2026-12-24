@@ -1,7 +1,8 @@
 import { parseMailSearch } from '@/lib/mail-search-parser';
 import { requireLiveMailSession } from '@/lib/live-mail-session';
-import { createHash } from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { createHash, randomUUID } from 'node:crypto';
+import { deliverPush, pushConfigured } from '@/lib/mail-push';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { sendSecurityEvent, evaluateOutboundGovernance, emitSiemAuditEvent, fetchOrgGovernancePolicy } from '@/lib/governance-engine';
 import { JmapEmail, JmapFolderRole } from '@/types/schema';
 import { parseSecurityDetails, parseCalendarInvite } from '@/lib/email-parsers';
@@ -17,6 +18,24 @@ import { getMailSubjectError } from '@/lib/mail-subject';
 async function callStalwartJmap(methodCalls: [string, Record<string, unknown>, string][]) {
   const data = await callStalwartJmapRaw(methodCalls);
   return data.methodResponses || [];
+}
+
+function reconcilePushBadgeAfterMutation(accountId: string, session: { orgId: string; userId: string }) {
+  if (!pushConfigured()) return;
+  after(async () => {
+    try {
+      const responses = await callStalwartJmap([['Mailbox/get', {
+        accountId, ids: null, properties: ['id', 'role', 'unreadEmails'],
+      }, 'badge']]);
+      const result = responses.find(([name, , tag]: any) => name === 'Mailbox/get' && tag === 'badge')?.[1];
+      const inbox = result?.accountId === accountId && result.list?.find((b: any) => b.role === 'inbox');
+      if (!inbox || !Number.isSafeInteger(inbox.unreadEmails)) return;
+      await deliverPush({ kind: 'state', orgId: session.orgId, userId: session.userId,
+        emailId: randomUUID(), threadId: 'state', unreadCount: inbox.unreadEmails });
+    } catch {
+      // The scheduled reconciliation retries badge changes.
+    }
+  });
 }
 
 const SUMMARY_EMAIL_PROPERTIES = [
@@ -746,6 +765,7 @@ export async function PATCH(req: NextRequest) {
       const destroyed = setPayload?.accountId === accountId && Array.isArray(setPayload.destroyed) ? setPayload.destroyed : [];
       const updatedIds = emailIds.filter(id => destroyed.includes(id));
       const ok = updatedIds.length === emailIds.length;
+      if (updatedIds.length) reconcilePushBadgeAfterMutation(accountId, session);
       return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not delete all selected messages.' }) }, { status: ok ? 200 : 409 });
     }
 
@@ -807,6 +827,7 @@ export async function PATCH(req: NextRequest) {
       }
       const { updated: updatedIds } = await moveMailMessages({ accountId, ids: emailIds, folder, until });
       const ok = updatedIds.length === emailIds.length;
+      if (updatedIds.length) reconcilePushBadgeAfterMutation(accountId, session);
       return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not move all selected messages.' }) }, { status: ok ? 200 : 409 });
     } else {
       return NextResponse.json({ ok: false, error: 'Choose a message action.' }, { status: 400 });
@@ -819,6 +840,7 @@ export async function PATCH(req: NextRequest) {
       ? emailIds.filter(id => Object.hasOwn(result.updated || {}, id))
       : [];
     const ok = updatedIds.length === emailIds.length;
+    if (updatedIds.length) reconcilePushBadgeAfterMutation(accountId, session);
     return NextResponse.json({ ok, updatedIds, ...(ok ? {} : { error: 'Could not update all selected messages.' }) }, { status: ok ? 200 : 409 });
   } catch (err: any) {
     console.error('[PATCH /api/mail/emails] Error:', err);
@@ -917,6 +939,7 @@ export async function POST(req: NextRequest) {
         {
           ok: false,
           error: result.error || 'Failed to send email',
+          retryable: Boolean(result.retryable),
           deliveryState: result.deliveryState,
           recipientStatus: result.recipientStatus,
           failedRecipients: result.failedRecipients,
