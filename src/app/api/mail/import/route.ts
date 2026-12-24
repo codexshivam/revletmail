@@ -29,7 +29,11 @@ export async function POST(req: NextRequest) {
   const auth = requireSession(req);
   if (!auth.ok) return auth.response;
 
-  if (req.headers.get('origin') !== req.nextUrl.origin) {
+  const expectedOrigin = new URL(
+    process.env.NEXT_PUBLIC_APP_URL ||
+      (process.env.NODE_ENV === 'production' ? 'https://mail.revlet.me' : req.nextUrl.origin)
+  ).origin;
+  if (req.headers.get('origin') !== expectedOrigin) {
     return NextResponse.json({ ok: false, error: 'Invalid request origin.' }, { status: 403 });
   }
   const { orgId, userId, email } = auth.session;

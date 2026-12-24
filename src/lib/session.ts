@@ -23,6 +23,7 @@ export interface MailUserSession {
   exp: number;
   mfaPending?: boolean;
   mfaVerified?: boolean;
+  factorVerified?: boolean;
   stalwartAccountId?: string;
   sharedMailboxes?: SharedMailboxAccess[];
   aliases?: string[];
@@ -116,10 +117,12 @@ export function createSessionToken(
     role: payload.role,
     stalwartAccountId: payload.stalwartAccountId,
     jti: payload.jti || crypto.randomUUID(),
+    ...(payload.uaHash ? { uaHash: payload.uaHash } : {}),
     iat: payload.iat || now,
     exp,
     mfaPending: payload.mfaPending,
     mfaVerified: payload.mfaVerified,
+    ...(payload.factorVerified !== undefined ? { factorVerified: payload.factorVerified } : {}),
   };
 
   const plaintext = Buffer.from(JSON.stringify(sessionData), 'utf8');

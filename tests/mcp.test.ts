@@ -78,13 +78,19 @@ test('HTML, invisible controls, tracking pixels and forged boundaries are remove
 
 test('MCP HTTP denies absent credentials, foreign origins, write and send without scopes', async t => {
   let calls = 0;
-  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+  let auditCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (input: URL | string, init: RequestInit) => {
+    const u = typeof input === 'string' ? new URL(input) : input;
+    if (u.pathname === '/api/mail/v1/governance') {
+      auditCalls++;
+      return Response.json({ ok: true });
+    }
     calls++;
-    if (url.pathname.endsWith('/mcp')) {
+    if (u.pathname.endsWith('/mcp')) {
       assert.deepEqual(JSON.parse(String(init.body)), { action: 'verify', hash: digest(raw) });
     }
-    assert.ok(['/api/mail/v1/mcp', '/api/mail/v1/session'].includes(url.pathname));
-    return Response.json(url.pathname.endsWith('/mcp') ? p : live);
+    assert.ok(['/api/mail/v1/mcp', '/api/mail/v1/session'].includes(u.pathname));
+    return Response.json(u.pathname.endsWith('/mcp') ? p : live);
   });
   const url = 'http://localhost:9003/api/mcp';
   assert.equal((await POST(new Request(url, { method: 'POST' }))).status, 401);
@@ -108,6 +114,7 @@ test('MCP HTTP denies absent credentials, foreign origins, write and send withou
     assert.match(result.content[0].text, /requires mail:/);
   }
   assert.equal(calls, 8);
+  assert.equal(auditCalls, 3);
   const bulk = await rpc('tools/call', { name: 'bulk_triage', arguments: { emailIds: Array(51).fill('id'), action: 'read' } });
   assert.ok(bulk.isError);
 });

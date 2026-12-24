@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, user: null }, { status: 401 });
   }
 
-  const session = verifySessionToken(token);
+  const session = verifySessionToken(token, 'session', computeUaHash(req.headers.get('user-agent')));
   if (!session) {
     const res = NextResponse.json({ ok: false, user: null }, { status: 401 });
     res.cookies.delete(SESSION_COOKIE_NAME);
@@ -118,8 +118,8 @@ export async function GET(req: NextRequest) {
         return revokedRes;
       }
 
-      // Check org-enforced MFA
-      if (liveOrg?.enforceMfa && !session.mfaVerified) {
+      // Check org-enforced MFA (requires actual second-factor verification)
+      if (liveOrg?.enforceMfa && !session.factorVerified) {
         return NextResponse.json(
           { ok: false, user: null, mfaPending: true, error: 'MFA verification required.' },
           { status: 403 }

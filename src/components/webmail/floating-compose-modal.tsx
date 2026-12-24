@@ -550,11 +550,13 @@ export function FloatingComposeModal() {
     return map;
   }, [directoryItems]);
 
+  const { to: composeTo, cc: composeCc, bcc: composeBcc } = composeState;
   const getDirectorySuggestions = useCallback(
     (query: string, field: 'to' | 'cc' | 'bcc') => {
       const q = query.trim().toLowerCase();
       if (!q) return [];
-      const existingInField = new Set(composeState[field].map((e) => e.toLowerCase()));
+      const fieldValues = field === 'to' ? composeTo : field === 'cc' ? composeCc : composeBcc;
+      const existingInField = new Set(fieldValues.map((e) => e.toLowerCase()));
       return directoryItems
         .filter(
           (item) =>
@@ -563,7 +565,7 @@ export function FloatingComposeModal() {
         )
         .slice(0, 8);
     },
-    [directoryItems, composeState.to, composeState.cc, composeState.bcc]
+    [directoryItems, composeTo, composeCc, composeBcc]
   );
 
   const directorySuggestions = useMemo(() => {

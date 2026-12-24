@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
         polling = true;
         if (Date.now() >= nextSessionCheck) {
           const live = await mailSecurityState({ action: 'check', orgId: session.orgId, userId: session.userId, jti: session.jti, iat: session.iat }).catch(() => null);
-          if (!live?.active || (live.enforceMfa && !session.mfaVerified)) return close();
+          if (!live?.active || (live.enforceMfa && !session.factorVerified)) return close();
           nextSessionCheck = Date.now() + 60_000;
         }
         try {

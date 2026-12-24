@@ -1713,7 +1713,7 @@ export function RevletMailProvider({ children }: { children: React.ReactNode }) 
     } finally {
       window.location.href = '/login';
     }
-  }, []);
+  }, [dismissUndo]);
 
   // Purge legacy origin-wide localStorage snapshot on upgrade & listen for cross-tab auth invalidation
   useEffect(() => {

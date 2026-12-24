@@ -119,10 +119,10 @@ function normalizeUrlForCheck(raw: string): string {
 }
 
 export function sanitizeUrl(raw: string, allowRasterDataImage = false): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+  if (!cleaned) return null;
 
-  const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  const candidate = cleaned.startsWith('//') ? `https:${cleaned}` : cleaned;
   const normalized = normalizeUrlForCheck(candidate).toLowerCase();
 
   if (normalized.startsWith('#') || (normalized.startsWith('/') && !normalized.startsWith('//'))) {
@@ -261,10 +261,17 @@ export function sanitizeEmailHtml(
 
         if (name === 'src' && tag === 'img') {
           const safe = sanitizeUrl(val, true);
-          if (safe && options.blockRemoteImages && /^https?:/i.test(safe)) {
+          const isRemoteHttp = Boolean(safe && /^https?:\/\//i.test(safe));
+          const isAllowedImgSrc = Boolean(
+            safe &&
+              (isRemoteHttp ||
+                SAFE_DATA_IMAGE_RE.test(safe.toLowerCase()) ||
+                safe.startsWith('/api/mail/attachments?'))
+          );
+          if (isRemoteHttp && options.blockRemoteImages) {
             el.removeAttribute(attr.name);
             blockedRemoteImage = true;
-          } else if (safe && (!safe.startsWith('/') || safe.startsWith('/api/mail/attachments?'))) {
+          } else if (isAllowedImgSrc && safe) {
             el.setAttribute('src', safe);
           } else {
             el.removeAttribute(attr.name);

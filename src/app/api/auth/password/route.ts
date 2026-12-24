@@ -32,8 +32,11 @@ export async function POST(req: NextRequest) {
     }
 
     const qs = new URLSearchParams({ orgId: session.orgId, userId: session.userId, email: session.email });
-    const mfa = await fetch(`${controlPlaneUrl}/api/mail/v1/mfa?${qs}`, { cache: 'no-store',
-      headers: { Authorization: `Bearer ${internalSecret}` } });
+    const mfa = await fetch(`${controlPlaneUrl}/api/mail/v1/mfa?${qs}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+      headers: { Authorization: `Bearer ${internalSecret}` },
+    });
     if (!mfa.ok) return NextResponse.json({ ok: false, error: 'Security verification unavailable.' }, { status: 503 });
     const { enforceMfa, record } = await mfa.json();
     if (enforceMfa || record?.totpEnabled || record?.passkeys?.length || record?.secondaryEmailVerified) {
@@ -109,6 +112,7 @@ export async function POST(req: NextRequest) {
           newPassword,
         }),
         cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
       });
     } catch (fetchErr: any) {
       return NextResponse.json(

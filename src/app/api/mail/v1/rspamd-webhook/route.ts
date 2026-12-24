@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { enforceRateLimit, hashKey, isUpstashConfigured } from '@/lib/cache/upstash';
+import { enforceRateLimit, hashKey } from '@/lib/cache/upstash';
 
 const MAX_BODY_BYTES = 512 * 1024;
 
@@ -36,17 +36,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized webhook caller.' }, { status: 401 });
   }
 
-  // Rate limit by source IP to protect against webhook flooding.
+  // Rate limit by source IP to protect against webhook flooding (uses Upstash or in-memory fallback).
   const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
   const ipHash = hashKey(clientIp);
-  if (isUpstashConfigured) {
-    const limit = await enforceRateLimit({ key: `rspamd:ip:${ipHash}`, limit: 100, windowSec: 60, bucket: 'webhook' });
-    if (!limit.allowed) {
-      return NextResponse.json(
-        { ok: false, error: 'Too many webhook requests.' },
-        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
-      );
-    }
+  const limit = await enforceRateLimit({ key: `rspamd:ip:${ipHash}`, limit: 100, windowSec: 60, bucket: 'webhook' });
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { ok: false, error: 'Too many webhook requests.' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
+    );
   }
 
   const contentLength = req.headers.get('content-length');

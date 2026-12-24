@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { requireSession } from '@/lib/route-auth';
+import { requireLiveMailSession } from '@/lib/live-mail-session';
 
-export function GET(req: NextRequest) {
-  const auth = requireSession(req);
+export async function GET(req: NextRequest) {
+  const auth = await requireLiveMailSession(req);
   if (!auth.ok) return auth.response;
   const account = createHash('sha256').update(JSON.stringify([auth.session.orgId,auth.session.userId])).digest('hex');
   const email = auth.session.email.replace(/[\x00-\x1f\x7f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');

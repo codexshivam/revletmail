@@ -41,7 +41,8 @@ export async function getCached<T>(
   return data;
 }
 
-// In-memory fallback store for rate limiting when Upstash is not configured.
+// In-memory fallback store for rate limiting when Upstash is not configured (bounded).
+const MEMORY_STORE_MAX_ENTRIES = 10_000;
 const memoryStore = new Map<string, { count: number; resetAt: number }>();
 
 export async function enforceRateLimit(params: {
@@ -62,8 +63,18 @@ export async function enforceRateLimit(params: {
   const resetAt = Date.now() + windowSec * 1000;
 
   if (!isUpstashConfigured) {
-    // In-memory fallback: simple sliding-window counter per bucket+key.
+    // In-memory fallback: simple sliding-window counter per bucket+key with bounded eviction.
     const now = Date.now();
+    if (memoryStore.size >= MEMORY_STORE_MAX_ENTRIES) {
+      for (const [k, v] of memoryStore) {
+        if (now >= v.resetAt) memoryStore.delete(k);
+        if (memoryStore.size < MEMORY_STORE_MAX_ENTRIES) break;
+      }
+      if (memoryStore.size >= MEMORY_STORE_MAX_ENTRIES) {
+        const oldestKey = memoryStore.keys().next().value;
+        if (oldestKey) memoryStore.delete(oldestKey);
+      }
+    }
     let entry = memoryStore.get(redisKey);
     if (!entry || now >= entry.resetAt) {
       entry = { count: 0, resetAt };

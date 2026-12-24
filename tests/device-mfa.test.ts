@@ -68,11 +68,24 @@ test('Thunderbird discovery rejects malformed addresses and DNS labels', async (
   assert.equal(GET(new Request('https://mail.example.test/?emailaddress=me@example.test')).status,200);
 });
 
-test('Apple Mail profile identifiers are stable per mailbox and distinct across accounts', async () => {
+test('Apple Mail profile identifiers are stable per mailbox and distinct across accounts', async (t) => {
+  process.env.TOKEN_ENCRYPTION_SECRET = randomBytes(32).toString('hex');
+  process.env.REVLET_MAIL_INTERNAL_SECRET = 'fixture-internal';
+  t.mock.method(globalThis, 'fetch', async (input: URL | string) => {
+    const u = typeof input === 'string' ? new URL(input) : input;
+    assert.equal(u.pathname, '/api/mail/v1/session');
+    const userId = u.searchParams.get('userId') || 'alice';
+    return Response.json({
+      ok: true,
+      active: true,
+      organization: { id: 'org', enforceMfa: false },
+      mailbox: { id: userId, primaryEmail: userId + '@example.test', role: 'MEMBER', sessionsRevokedAt: 0 },
+    });
+  });
   const { GET } = await import('../src/app/api/auth/client-profile/route');
   const profile = async (userId: string) => {
     const token = createSessionToken({ userId, orgId: 'org', email: userId + '@example.test', mfaVerified: true } as Parameters<typeof createSessionToken>[0]);
-    const res = GET(new NextRequest('https://mail.example.test', { headers: { cookie: SESSION_COOKIE_NAME + '=' + token } }));
+    const res = await GET(new NextRequest('https://mail.example.test', { headers: { cookie: SESSION_COOKIE_NAME + '=' + token } }));
     assert.equal(res.headers.get('X-Content-Type-Options'),'nosniff');
     const xml = await res.text();
     assert.match(xml,/<!DOCTYPE plist/);

@@ -187,6 +187,7 @@ export async function POST(req: NextRequest) {
       stalwartAccountId: typeof data.mailbox.stalwartAccountId === 'string' ? data.mailbox.stalwartAccountId : undefined,
       mfaPending,
       mfaVerified: !mfaPending,
+      factorVerified: Boolean(mfaEnabled && isTrustedDevice),
       uaHash: computeUaHash(req.headers.get('user-agent')),
     };
 

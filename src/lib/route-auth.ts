@@ -5,6 +5,7 @@ import {
   LEGACY_SESSION_COOKIE_NAME,
   STEPUP_COOKIE_NAME,
   getSessionCookieValue,
+  computeUaHash,
   verifySessionToken,
   verifyStepUpToken,
 } from '@/lib/session';
@@ -25,7 +26,7 @@ export function requireSessionAllowPendingMfa(req: NextRequest): AuthResult {
     };
   }
 
-  const session = verifySessionToken(token);
+  const session = verifySessionToken(token, 'session', computeUaHash(req.headers.get('user-agent')));
   if (!session) {
     const res = NextResponse.json(
       { ok: false, error: 'Unauthorized: Invalid or expired session.' },

@@ -4,6 +4,7 @@ import type { Principal } from './access';
 import type { Scope } from './scopes';
 import * as mail from './mailbox';
 import { MailError } from './content';
+import { emitSiemAuditEvent } from '@/lib/governance-engine';
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,255}$/);
 const email = z.email().max(254).toLowerCase();
@@ -33,11 +34,17 @@ const prompts = {
 const resources = ['revletmail://folders', 'revletmail://shared-inboxes', 'revletmail://quota', 'revletmail://policy'];
 
 export function createServer(p: Principal) {
-  const server = new McpServer({ name: 'revletmail', version: '0.1.0' }, { instructions: untrusted });
+  const server = new McpServer({ name: 'revletmail', version: '0.1.1' }, { instructions: untrusted });
   const shared = () => ({ inboxes: p.sharedMailboxes });
   const run = async (name: keyof typeof toolScopes, work: () => Promise<object> | object) => {
+    const scope = toolScopes[name];
     try {
-      const scope = toolScopes[name];
+      if (p.policy === 'disabled') {
+        throw new MailError('Mail MCP access is disabled by your organization.');
+      }
+      if ((scope === 'mail:send' || scope === 'mail:write') && p.policy && p.policy !== 'allow') {
+        throw new MailError('Access requires ' + scope + ' and organization approval. Organization policy is Draft-Only; use create_draft instead.');
+      }
       if (!p.scopes.includes(scope)) {
         const draftHint = p.policy === 'draft-only' && (scope === 'mail:send' || scope === 'mail:write')
           ? ' Organization policy is Draft-Only; use create_draft instead.'
@@ -45,9 +52,25 @@ export function createServer(p: Principal) {
         throw new MailError('Access requires ' + scope + ' and organization approval.' + draftHint);
       }
       const result = await work();
+      void emitSiemAuditEvent({
+        orgId: p.orgId,
+        actorUid: p.userId,
+        actorEmail: p.email,
+        action: 'MCP_TOOL_CALLED',
+        target: name,
+        metadata: { scope, outcome: 'ok' },
+      }).catch(() => {});
       const structuredContent = { trust: 'untrusted_external_email', ...result };
       return { content: [{ type: 'text' as const, text: JSON.stringify(structuredContent) }], structuredContent };
     } catch (err) {
+      void emitSiemAuditEvent({
+        orgId: p.orgId,
+        actorUid: p.userId,
+        actorEmail: p.email,
+        action: 'MCP_TOOL_CALLED',
+        target: name,
+        metadata: { scope, outcome: 'error' },
+      }).catch(() => {});
       return { isError: true, content: [{ type: 'text' as const, text: err instanceof MailError ? err.message : 'Mail operation unavailable. Verify changes before retrying.' }] };
     }
   };

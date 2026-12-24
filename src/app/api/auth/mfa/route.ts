@@ -58,7 +58,11 @@ async function loadMfaRecord(
   const { url, secret } = getMfaControlPlane();
   if (!secret) throw new Error('MFA service unavailable.');
   const qs = new URLSearchParams({ orgId, email, userId });
-  const res = await fetch(`${url}/api/mail/v1/mfa?${qs}`, { headers: { Authorization: `Bearer ${secret}` }, cache: 'no-store' });
+  const res = await fetch(`${url}/api/mail/v1/mfa?${qs}`, {
+    headers: { Authorization: `Bearer ${secret}` },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(8000),
+  });
   if (!res.ok) throw new Error('MFA service unavailable.');
   const data = await res.json();
   if (!data.ok) throw new Error('MFA service unavailable.');
@@ -99,6 +103,7 @@ async function saveMfaRecord(orgId: string, email: string, userId: string, rec: 
       'Content-Type': 'application/json',
       Authorization: `Bearer ${secret}`,
     },
+    signal: AbortSignal.timeout(8000),
     body: JSON.stringify({
       orgId,
       email: email.toLowerCase(),
@@ -162,6 +167,7 @@ function upgradeSessionIfPending(
     ...(session.aliases ? { aliases: session.aliases } : {}),
     mfaPending: false,
     mfaVerified: true,
+    factorVerified: true,
     uaHash: computeUaHash(userAgent),
   };
   const nextToken = createSessionToken(upgraded);
@@ -374,9 +380,13 @@ async function postMfa(req: NextRequest) {
       if (!limit.allowed) return NextResponse.json({ ok: false, error: 'Too many attempts.' }, { status: 429 });
     }
     const { url, secret } = getMfaControlPlane();
-    const res = await fetch(`${url}/api/mail/v1/auth`, { method: 'POST', cache: 'no-store',
+    const res = await fetch(`${url}/api/mail/v1/auth`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: session.email, password }) });
+      body: JSON.stringify({ email: session.email, password }),
+    });
     const data = res.ok ? await res.json() : null;
     if (data?.organization?.id !== session.orgId || data?.mailbox?.id !== session.userId)
       return NextResponse.json({ ok: false, error: 'Password verification failed.' }, { status: 403 });

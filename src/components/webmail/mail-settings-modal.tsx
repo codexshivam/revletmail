@@ -542,7 +542,7 @@ export function GmailSettingsModal({
         snippetEditorRef.current.innerHTML = targetHtml;
       }
     }
-  }, [activeTab, editingSnippetId]);
+  }, [activeTab, editingSnippetId, snippetBody]);
 
   useEffect(() => {
     const handleOpenTab = (event: Event) => {
@@ -1497,7 +1497,8 @@ export function GmailSettingsModal({
                           setEditingSnippetId(null);
                           setSnippetTitle('');
                           setSnippetBody('');
-                    }}
+                          if (snippetEditorRef.current) snippetEditorRef.current.innerHTML = '';
+                        }}
                     className="h-7 text-xs bg-card text-muted-foreground"
                   >
                     + New Snippet
