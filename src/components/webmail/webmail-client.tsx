@@ -248,6 +248,7 @@ export function JmapWebmailClient({
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isRecoverToReplyOpen, setIsRecoverToReplyOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Scheduled messages synced into Sent folder & reading pane
@@ -1360,7 +1361,11 @@ export function JmapWebmailClient({
       if (e.key === 'r') {
         e.preventDefault();
         if (selectedEmail && selectedEmail.folder !== 'drafts') {
-          openSmartReply(selectedEmail);
+          if (selectedEmail.folder === 'trash' || activeFolder === 'trash') {
+            setIsRecoverToReplyOpen(true);
+          } else {
+            openSmartReply(selectedEmail);
+          }
         }
         return;
       }
@@ -3082,7 +3087,14 @@ export function JmapWebmailClient({
                         <span className="mx-1 h-4 w-px bg-secondary" aria-hidden="true" />
                         <button
                           type="button"
-                          onClick={() => openSmartReply(latestThreadMessage || selectedEmail)}
+                          onClick={() => {
+                            const target = latestThreadMessage || selectedEmail;
+                            if (target.folder === 'trash' || selectedEmail.folder === 'trash' || activeFolder === 'trash') {
+                              setIsRecoverToReplyOpen(true);
+                            } else {
+                              openSmartReply(target);
+                            }
+                          }}
                           className="size-8 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground grid place-items-center transition-colors"
                           title="Reply"
                           aria-label="Reply"
@@ -4040,7 +4052,13 @@ export function JmapWebmailClient({
                             type="button"
                             className="grid size-control-lg place-items-center rounded-lg active:bg-muted"
                             aria-label="Reply"
-                            onClick={() => openSmartReply(selectedEmail)}
+                            onClick={() => {
+                              if (selectedEmail.folder === 'trash' || activeFolder === 'trash') {
+                                setIsRecoverToReplyOpen(true);
+                              } else {
+                                openSmartReply(selectedEmail);
+                              }
+                            }}
                           >
                             <Reply className="size-4" />
                           </button>
@@ -4429,7 +4447,13 @@ export function JmapWebmailClient({
                                     <>
                                       <button
                                         type="button"
-                                        onClick={() => openSmartReply(threadMsg, "reply")}
+                                        onClick={() => {
+                                          if (threadMsg.folder === 'trash' || selectedEmail.folder === 'trash' || activeFolder === 'trash') {
+                                            setIsRecoverToReplyOpen(true);
+                                          } else {
+                                            openSmartReply(threadMsg, "reply");
+                                          }
+                                        }}
                                         title="Reply"
                                         className="h-7 px-2 rounded-md border border-border bg-card hover:bg-muted text-foreground/90 flex items-center gap-1 text-xs font-medium transition-colors"
                                       >
@@ -4438,7 +4462,13 @@ export function JmapWebmailClient({
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => openSmartReply(threadMsg, "reply_all")}
+                                        onClick={() => {
+                                          if (threadMsg.folder === 'trash' || selectedEmail.folder === 'trash' || activeFolder === 'trash') {
+                                            setIsRecoverToReplyOpen(true);
+                                          } else {
+                                            openSmartReply(threadMsg, "reply_all");
+                                          }
+                                        }}
                                         title="Reply all"
                                         className="h-7 px-2 rounded-md border border-border bg-card hover:bg-muted text-foreground/90 flex items-center gap-1 text-xs font-medium transition-colors"
                                       >
@@ -4689,7 +4719,13 @@ export function JmapWebmailClient({
                                   type="button"
                                   variant="outline"
                                   size="sm"
-                                  onClick={() => openSmartReply(threadMsg)}
+                                  onClick={() => {
+                                    if (threadMsg.folder === 'trash' || selectedEmail.folder === 'trash' || activeFolder === 'trash') {
+                                      setIsRecoverToReplyOpen(true);
+                                    } else {
+                                      openSmartReply(threadMsg);
+                                    }
+                                  }}
                                   className="h-8 px-4 rounded-lg border-border bg-card text-xs font-medium text-foreground hover:bg-muted gap-2 shadow-2xs"
                                 >
                                   {defaultReplyPref === 'reply_all' ? <ReplyAll className="w-3.5 h-3.5" /> : <Reply className="w-3.5 h-3.5" />}
@@ -4706,7 +4742,10 @@ export function JmapWebmailClient({
                                   <span>Forward</span>
                                 </Button>
                               </div>
-                              {userSettings?.keyboardShortcuts !== false && (
+                              {userSettings?.keyboardShortcuts !== false &&
+                                threadMsg.folder !== 'trash' &&
+                                selectedEmail.folder !== 'trash' &&
+                                activeFolder !== 'trash' && (
                                 <span className="hidden sm:inline-flex items-center gap-2 text-xs text-muted-foreground">
                                   <span>Press</span>
                                   <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-xs text-foreground/90">r</kbd>
@@ -4721,12 +4760,15 @@ export function JmapWebmailClient({
                   )}
                 </div>
 
-                {/* Inline Quick Reply Box (targets latest message in thread, hidden for drafts) */}
+                {/* Inline Quick Reply Box (targets latest message in thread, hidden for drafts and trash) */}
                 {matchedReplyIdentity &&
                   latestThreadMessage &&
                   selectedEmail.folder !== 'drafts' &&
                   latestThreadMessage.folder !== 'drafts' &&
-                  activeFolder !== 'drafts' && (
+                  activeFolder !== 'drafts' &&
+                  selectedEmail.folder !== 'trash' &&
+                  latestThreadMessage.folder !== 'trash' &&
+                  activeFolder !== 'trash' && (
                   <div className="hidden md:block pt-4 border-t border-border space-y-2">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>
@@ -5061,6 +5103,32 @@ export function JmapWebmailClient({
         onCancel={() => setPendingDeleteIds([])}
         onConfirm={() => void handleConfirmedDelete()}
       />
+
+      <Dialog open={isRecoverToReplyOpen} onOpenChange={setIsRecoverToReplyOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-xl">
+          <DialogHeader>
+            <DialogTitle>Recover from Trash first?</DialogTitle>
+            <DialogDescription>
+              Messages in Trash cannot be replied to. Recover this conversation to your Inbox first?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setIsRecoverToReplyOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setIsRecoverToReplyOpen(false);
+                void handleThreadMove('inbox');
+              }}
+            >
+              Recover to inbox
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Floating Compose Modal */}
       <FloatingComposeModal />

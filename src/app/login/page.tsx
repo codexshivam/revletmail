@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { AuthFrame } from '@/components/layout/auth-frame';
+import { PAGE_SEO, SITE_NAME } from '@/lib/seo';
 import { TurnstileWidget } from '@/components/security/turnstile-widget';
 import { sanitizeUserError } from '@/lib/sanitize-error';
 
@@ -38,8 +39,8 @@ export default function MailLoginPage() {
   const [mfaStep, setMfaStep] = useState<'none' | 'verify' | 'enroll'>('none');
 
   React.useEffect(() => {
-    const title = mfaStep === 'enroll' ? 'Set Up 2-Step Verification' : mfaStep === 'verify' ? '2-Step Verification' : 'Sign In';
-    document.title = `${title} | RevletMail`;
+    const title = mfaStep === 'enroll' ? 'Set Up 2-Step Verification' : '2-Step Verification';
+    document.title = mfaStep === 'none' ? PAGE_SEO.login.title : `${title} | ${SITE_NAME}`;
   }, [mfaStep]);
 
   const [mfaUserEmail, setMfaUserEmail] = useState('');
@@ -556,7 +557,7 @@ export default function MailLoginPage() {
         <div className="bg-card border border-border rounded-panel p-6 sm:p-8 shadow-sm space-y-6 text-left">
           <div className="space-y-1.5 text-left">
             <h1 className="text-xl sm:text-2xl font-semibold text-foreground tracking-tight">
-              Sign in to RevletMail
+              Sign in to Revlet Mail
             </h1>
           </div>
 
@@ -649,7 +650,7 @@ export default function MailLoginPage() {
             <p className="text-xs text-muted-foreground text-center sm:text-left">
               Need help?{' '}
               <a
-                href="https://app.revlet.me/support"
+                href="https://revlet.me/support/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-medium text-foreground hover:text-foreground underline underline-offset-2"

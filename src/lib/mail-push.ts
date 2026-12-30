@@ -7,6 +7,8 @@ export type PushDevice = {
   platform: 'android' | 'ios';
   preferences: PushPreferences;
   registeredAt?: number;
+  sessionJti?: string;
+  sessionExp?: number;
 };
 export type DeliveryEvent = {
   orgId: string; userId: string; emailId: string; threadId: string;
@@ -60,12 +62,28 @@ export async function removeDevice(org: string, user: string, token: string) {
     await cache.del(`${key}:unread`);
   }
 }
+export async function removeDevicesForSession(org: string, user: string, jti?: string) {
+  if (!jti || !pushConfigured()) return;
+  const values = await cache.hgetall<Record<string, PushDevice>>(accountKey(org, user));
+  const matches = Object.values(values || {}).filter(d => d?.token && d.sessionJti === jti);
+  await Promise.all(matches.map(d => removeDevice(org, user, d.token)));
+}
+export async function removeAllDevicesForAccount(org: string, user: string) {
+  if (!pushConfigured()) return;
+  const values = await cache.hgetall<Record<string, PushDevice>>(accountKey(org, user));
+  const devices = Object.values(values || {}).filter(d => d?.token);
+  await Promise.all(devices.map(d => removeDevice(org, user, d.token)));
+}
 export async function listDevices(org: string, user: string): Promise<PushDevice[]> {
   const values = await cache.hgetall<Record<string, PushDevice>>(accountKey(org, user));
   const devices = Object.values(values || {}).filter(d => d?.token);
-  await Promise.all(devices.filter(d => !d.registeredAt || Date.now() - d.registeredAt >= 90 * 86400000)
-    .map(d => removeDevice(org, user, d.token)));
-  return devices.filter(d => d.registeredAt && Date.now() - d.registeredAt < 90 * 86400000 && d.preferences?.enabled);
+  const now = Date.now();
+  const isExpired = (d: PushDevice) =>
+    !d.registeredAt ||
+    now - d.registeredAt >= 90 * 86400000 ||
+    (typeof d.sessionExp === 'number' && d.sessionExp <= now);
+  await Promise.all(devices.filter(isExpired).map(d => removeDevice(org, user, d.token)));
+  return devices.filter(d => !isExpired(d) && d.preferences?.enabled);
 }
 
 let access: { token: string; expires: number } | undefined;
@@ -101,7 +119,13 @@ async function deviceBadge(event: DeliveryEvent, token: string) {
   const counts = await Promise.all(accounts.map(async account => {
     // Ignore expired registrations.
     const device = await cache.hget<PushDevice>(account, deviceKey(token));
-    if (!device?.registeredAt || Date.now() - device.registeredAt >= 90 * 86400000) return 0;
+    if (
+      !device?.registeredAt ||
+      Date.now() - device.registeredAt >= 90 * 86400000 ||
+      (typeof device.sessionExp === 'number' && device.sessionExp <= Date.now())
+    ) {
+      return 0;
+    }
     return Number(await cache.get(`${account}:unread`) || 0);
   }));
   return counts.reduce((sum, count) => sum + count, 0);

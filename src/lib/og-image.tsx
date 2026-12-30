@@ -34,7 +34,7 @@ export function renderOgImage({ eyebrow, headline, subline }: OgImageOptions) {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px' }}>
             <span style={{ fontSize: '42px', fontWeight: 800, letterSpacing: '-0.025em', color: '#FFFFFF' }}>
-              RevletMail
+              Revlet Mail
             </span>
             <span style={{ fontSize: '20px', fontWeight: 500, color: '#A1A1AA' }}>
               by Revlet

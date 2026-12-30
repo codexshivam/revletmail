@@ -3,28 +3,20 @@ import type { Metadata } from 'next';
 export const SITE_URL = 'https://mail.revlet.me';
 export const CONSOLE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
-export const SITE_NAME = 'RevletMail';
+export const SITE_NAME = 'Revlet Mail';
 export const ORG_NAME = 'Revlet Platform';
-export const SITE_TITLE = 'Revlet Mail (RevletMail) | Custom Domain Business Webmail';
+export const SITE_TITLE = 'Business Webmail | Revlet Mail';
 export const SITE_DESCRIPTION =
-  'Revlet Mail (RevletMail) by Revlet is fast, ad-free business webmail on your custom domain with Shared Inboxes, aliases, smart filters, and passkey security.';
+  'Use Revlet Mail in your browser to send email from your domain, organize messages with filters and reply from shared team inboxes.';
 
-/**
- * Benefit-led search and social copy for RevletMail (mail.revlet.me).
- * Titles stay concise (50–60 chars) and descriptions (~120–155 chars) so they
- * display cleanly in Google SERPs and link previews while tying to Revlet.
- */
 export const PAGE_SEO = {
   login: {
     path: '/login',
-    title: 'Sign In to Revlet Mail (RevletMail) | Business Email',
+    title: 'Sign In to Webmail | Revlet Mail',
     description:
-      'Sign in to Revlet Mail (RevletMail) for fast, ad-free custom-domain business email with Shared Inboxes, passkeys, and 2-Step Verification.',
-    ogTitle: 'Sign in to RevletMail',
-    ogDescription:
-      'Fast, ad-free custom domain business webmail — powered by Revlet Platform.',
-    ogEyebrow: 'RevletMail Sign In',
-    ogHeadline: 'Business email on your own domain, built for focus.',
+      'Sign in to Revlet Mail with your work email address to read messages, reply from shared inboxes and manage your email in a browser.',
+    label: 'Sign In to Webmail',
+    ogHeadline: 'Open your work inbox',
   },
   inbox: {
     title: 'Inbox | RevletMail',
@@ -93,7 +85,7 @@ export function buildPageMetadata({
           url: `${canonicalUrl}/opengraph-image`,
           width: 1200,
           height: 630,
-          alt: `${SITE_NAME} — ${socialTitle}`,
+          alt: socialTitle,
         },
       ],
     },

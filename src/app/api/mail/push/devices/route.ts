@@ -20,7 +20,11 @@ async function handle(req: NextRequest, remove: boolean) {
     else {
       const mailbox = await resolveStalwartAccountIdForSession(auth.session);
       await registerDevice(auth.session.orgId, auth.session.userId, {
-        token, platform: body.platform, preferences: parsePreferences(body.preferences),
+        token,
+        platform: body.platform,
+        preferences: parsePreferences(body.preferences),
+        sessionJti: auth.session.jti,
+        sessionExp: auth.session.exp,
       }, mailbox, auth.session.email);
     }
     return NextResponse.json({ ok: true });

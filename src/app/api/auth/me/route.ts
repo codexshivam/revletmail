@@ -3,11 +3,13 @@ import {
   verifySessionToken,
   createSessionToken,
   computeUaHash,
+  computeSlidingSessionExp,
   getSessionCookieValue,
   SESSION_COOKIE_NAME,
   LEGACY_SESSION_COOKIE_NAME,
   SESSION_COOKIE_MAX_AGE,
 } from '@/lib/session';
+import { removeAllDevicesForAccount } from '@/lib/mail-push';
 import { enforceRateLimit, hashKey, isUpstashConfigured } from '@/lib/cache/upstash';
 import { checkRateLimit } from '@/lib/rate-limit';
 
@@ -77,6 +79,7 @@ export async function GET(req: NextRequest) {
       );
 
       if (verifyRes.status === 403 || verifyRes.status === 404) {
+        void removeAllDevicesForAccount(session.orgId, session.userId).catch(() => {});
         const revokedRes = NextResponse.json(
           { ok: false, user: null, error: 'Mailbox is no longer active.' },
           { status: 401 }
@@ -96,6 +99,7 @@ export async function GET(req: NextRequest) {
       const liveMb = verifyData?.mailbox;
       const liveOrg = verifyData?.organization;
       if (!verifyData?.ok || !verifyData?.active || !liveMb) {
+        void removeAllDevicesForAccount(session.orgId, session.userId).catch(() => {});
         const revokedRes = NextResponse.json(
           { ok: false, user: null, error: 'Mailbox is no longer active.' },
           { status: 401 }
@@ -110,6 +114,7 @@ export async function GET(req: NextRequest) {
         typeof session.iat === 'number' &&
         session.iat <= liveMb.sessionsRevokedAt
       ) {
+        void removeAllDevicesForAccount(session.orgId, session.userId).catch(() => {});
         const revokedRes = NextResponse.json(
           { ok: false, user: null, error: 'Session has been revoked.' },
           { status: 401 }
@@ -178,6 +183,12 @@ export async function GET(req: NextRequest) {
     user: fullUser,
   });
 
+  const slidingExp = computeSlidingSessionExp(updatedSession);
+  if (slidingExp !== null) {
+    updatedSession.exp = slidingExp;
+    tokenNeedsRefresh = true;
+  }
+
   if (tokenNeedsRefresh) {
     updatedSession.uaHash = computeUaHash(req.headers.get('user-agent'));
     const newToken = createSessionToken(updatedSession);
@@ -188,7 +199,13 @@ export async function GET(req: NextRequest) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: SESSION_COOKIE_MAX_AGE,
+      maxAge: Math.max(
+        60,
+        Math.min(
+          SESSION_COOKIE_MAX_AGE,
+          Math.floor((updatedSession.exp - Date.now()) / 1000)
+        )
+      ),
     });
   }
 

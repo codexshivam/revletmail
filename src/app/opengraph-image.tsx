@@ -7,8 +7,7 @@ export const contentType = OG_CONTENT_TYPE;
 
 export default function Image() {
   return renderOgImage({
-    headline: 'Business email on your own domain, built for focus.',
-    subline:
-      'Fast webmail with custom domain aliases, team groups, and passkey security — by Revlet.',
+    headline: 'Email on your own domain',
+    subline: 'Read messages, organize mail and reply from your team’s shared inboxes in a browser.',
   });
 }

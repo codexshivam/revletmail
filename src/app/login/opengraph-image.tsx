@@ -3,14 +3,14 @@ import { PAGE_SEO } from '@/lib/seo';
 
 const page = PAGE_SEO.login;
 
-export const alt = page.ogTitle;
+export const alt = page.title;
 export const size = OG_IMAGE_SIZE;
 export const contentType = OG_CONTENT_TYPE;
 
 export default function Image() {
   return renderOgImage({
-    eyebrow: page.ogEyebrow,
+    eyebrow: page.label,
     headline: page.ogHeadline,
-    subline: page.ogDescription,
+    subline: page.description,
   });
 }

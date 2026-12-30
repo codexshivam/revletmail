@@ -1,15 +1,15 @@
-# RevletMail (mail.revlet.me) — Complete Webmail Overview
+# Revlet Mail (mail.revlet.me) — Complete Webmail Overview
 
-> `RevletMail` (`https://mail.revlet.me`, also known as `Revlet Mail`) — Custom-Domain Business Webmail by Revlet Platform (`https://revlet.me/`)
+> Revlet Mail (also known as RevletMail) is business email on your own domain. Use webmail to read messages and reply from personal or shared inboxes.
 
-Last Updated: 2026-12-19
+Last Updated: 2026-12-28
 
 ## Overview
-RevletMail is the dedicated business webmail application of the Revlet Platform, powered by Amazon Web Services. Designed for clarity, speed, and zero inbox advertising, RevletMail pairs custom `@yourcompany.com` email with Shared Inboxes, Group Mails, Draft-Only Mail MCP, Implicit-TLS external clients, and built-in compliance under flat workspace pricing.
+Sign in at https://mail.revlet.me/login with your work email address. Your organization’s administrator creates mailboxes and manages access in the Revlet Admin Center at https://app.revlet.me/login.
 
 ## Plans & Limits (Flat Per Organization, Unlimited Users)
-- **Standard**: `$4.99/mo` (`$49.90/yr`, save 17%) USD globally; `₹400/mo` (`₹4,000/yr`) INR in India only. Includes unlimited users, unlimited Shared Inboxes & Group Mails, up to 25 aliases/user, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, Draft-Only Mail MCP, and Implicit-TLS IMAP/POP3/SMTP.
-- **Pro**: `$44.99/mo` (`$449.90/yr`, save 17%) USD globally; `₹3,500/mo` (`₹35,000/yr`) INR in India only. Includes everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
+- **Standard**: Includes unlimited users, unlimited Shared Inboxes & Group Mails, up to 25 aliases/user, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, Draft-Only Mail MCP, and Implicit-TLS IMAP/POP3/SMTP.
+- **Pro**: Includes everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
 
 ## Core Capabilities
 - **Shared Inboxes (`/mail`)**: Authorized teammates reply from `hello@`, `support@`, or `billing@` with individual passkey sign-ins, thread ownership, internal notes, and live collision guard.
@@ -18,14 +18,15 @@ RevletMail is the dedicated business webmail application of the Revlet Platform,
 - **Security (`/login`)**: Hardware WebAuthn passkeys, TOTP authenticator 2-Step Verification, and step-up checks for sensitive inbox settings.
 
 ## Knowledge Graph & Ecosystem
-- **Parent Brand**: Revlet (`Revlet Platform`, `https://revlet.me/`)
+- **Revlet Mail for Android**: `https://revlet.me/app/` · `https://play.google.com/store/apps/details?id=revlet.mail.app`
+- **Company**: Revlet (legal name Revlet Platform, `https://revlet.me/`)
 - **Founder**: Shivam Yadav (`https://revlet.me/company/`)
 - **Founded**: December 2026
-- **Admin Center**: `https://app.revlet.me/login`
-- **Webmail Login**: `https://mail.revlet.me/login`
+- **Admin Center Sign In**: `https://app.revlet.me/login`
+- **Sign In to Webmail**: `https://mail.revlet.me/login`
 - **Docs & Features**: `https://revlet.me/docs/domain-setup/` · `https://revlet.me/shared-inbox/` · `https://revlet.me/group-inbox/` · `https://revlet.me/mail-mcp/` · `https://revlet.me/compliance/`
 - **Security & Legal**: `https://revlet.me/security-whitepaper/` · `https://revlet.me/privacy/` · `https://revlet.me/terms/`
-- **Social Channels**: Facebook (`https://www.facebook.com/revletplatform`), Instagram (`https://www.instagram.com/revlet.me`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revletme`)
+- **Social Channels**: Facebook (`https://www.facebook.com/revletplatform`), Instagram (`https://www.instagram.com/revlet.me/`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revletme`)
 - **Support**: `https://revlet.me/support/` (`hello@revlet.me`)
 
 ## Regional rates per organization

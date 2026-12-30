@@ -1,4 +1,5 @@
 import { mailSecurityState } from '@/lib/mail-security-state';
+import { removeDevicesForSession } from '@/lib/mail-push';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   SESSION_COOKIE_NAME,
@@ -13,9 +14,15 @@ export async function POST(req: NextRequest) {
     verifySessionToken(getSessionCookieValue(req.cookies) || ''),
     verifySessionToken(req.cookies.get('revletmail_mfa_trusted')?.value || '', 'trusted-device'),
   ];
-  const writes = await Promise.allSettled(tokens.filter(token => token !== null).map(session =>
-    mailSecurityState({ action: 'revoke', orgId: session.orgId, userId: session.userId, jti: session.jti, exp: session.exp })
-  ));
+  const activeSession = tokens[0];
+  const writes = await Promise.allSettled([
+    ...tokens.filter(token => token !== null).map(session =>
+      mailSecurityState({ action: 'revoke', orgId: session.orgId, userId: session.userId, jti: session.jti, exp: session.exp })
+    ),
+    ...(activeSession
+      ? [removeDevicesForSession(activeSession.orgId, activeSession.userId, activeSession.jti).catch(() => {})]
+      : []),
+  ]);
   const revoked = writes.every(result => result.status === 'fulfilled');
 
   const isHttps =

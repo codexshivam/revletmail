@@ -12,12 +12,12 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       <header className="w-full bg-card border-b border-border px-4 sm:px-8 lg:px-12 h-workspace-header flex items-center justify-between shrink-0">
         <a
           href="https://revlet.me/"
-          aria-label="RevletMail by Revlet Platform"
+          aria-label="Revlet Mail"
           className="flex items-center gap-2 hover:opacity-85 transition-opacity"
         >
-          <img src="/brand/revletmail-mark.svg" alt="RevletMail" className="w-6 h-6 shrink-0 dark:invert" />
+          <img src="/brand/revletmail-mark.svg" alt="" width={24} height={24} className="w-6 h-6 shrink-0 dark:invert" />
           <span className="font-bold text-base tracking-tight text-foreground">
-            Revlet<span className="font-medium text-muted-foreground">Mail</span>
+            Revlet <span className="font-medium text-muted-foreground">Mail</span>
           </span>
         </a>
       </header>
@@ -38,7 +38,7 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
           <span aria-hidden="true">|</span>
           <a href="https://revlet.me/terms/" className="hover:text-foreground">Terms of Service</a>
         </nav>
-        <span>Powered by Revlet Platform</span>
+        <span>Powered by Revlet</span>
       </footer>
     </div>
   );

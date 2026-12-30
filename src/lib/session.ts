@@ -74,7 +74,22 @@ export function verifyStepUpToken(token: string | undefined | null, session: Mai
 export const LEGACY_SESSION_COOKIE_NAME = 'revlet_mail_session';
 export const SESSION_COOKIE_NAME =
   process.env.NODE_ENV === 'production' ? '__Host-revlet_mail_session' : LEGACY_SESSION_COOKIE_NAME;
-export const SESSION_COOKIE_MAX_AGE = 24 * 60 * 60; // 24 hours in seconds
+export const SESSION_COOKIE_MAX_AGE = 30 * 24 * 60 * 60; // 30 days sliding TTL in seconds
+export const SESSION_ABSOLUTE_MAX_AGE = 90 * 24 * 60 * 60; // 90 days absolute lifetime in seconds
+export const SESSION_REFRESH_THRESHOLD_MS = 15 * 24 * 60 * 60 * 1000; // Refresh when < 15 days remain
+
+export function computeSlidingSessionExp(
+  session: MailUserSession,
+  now = Date.now()
+): number | null {
+  if (session.mfaPending) return null;
+  const iat = typeof session.iat === 'number' ? session.iat : now;
+  const absoluteCap = iat + SESSION_ABSOLUTE_MAX_AGE * 1000;
+  if (now >= absoluteCap) return null;
+  if (session.exp - now > SESSION_REFRESH_THRESHOLD_MS) return null;
+  const nextExp = Math.min(now + SESSION_COOKIE_MAX_AGE * 1000, absoluteCap);
+  return nextExp > session.exp ? nextExp : null;
+}
 
 export function getSessionCookieValue(cookies: { get(name: string): { value: string } | undefined }): string | undefined {
   return cookies.get(SESSION_COOKIE_NAME)?.value || cookies.get(LEGACY_SESSION_COOKIE_NAME)?.value;
@@ -160,7 +175,16 @@ export function verifySessionToken(token: string, purpose: MailUserSession['purp
     const session = JSON.parse(decrypted.toString('utf8')) as MailUserSession;
 
     if (!session || typeof session.exp !== 'number') return null;
-    if (Date.now() >= session.exp) return null;
+    const now = Date.now();
+    if (now >= session.exp) return null;
+    if (
+      session.purpose === 'session' &&
+      !session.mfaPending &&
+      typeof session.iat === 'number' &&
+      now - session.iat > SESSION_ABSOLUTE_MAX_AGE * 1000
+    ) {
+      return null;
+    }
     if (session.purpose !== purpose) return null;
     // Client-context binding: reject if session was bound to a different UA.
     if (session.uaHash && expectedUaHash && session.uaHash !== expectedUaHash) return null;
