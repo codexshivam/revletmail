@@ -200,6 +200,13 @@ const spec = {
     '/webhooks/polling': {
       get: { summary: 'Poll recent agent events by cursor (?cursor=0&limit=25) for firewalled environments', responses: { '200': { description: 'Events and nextCursor' } } },
     },
+    '/pods': {
+      get: { summary: 'List multi-tenant pods for isolating end-user assistants and inboxes', responses: { '200': { description: 'Pods' }, '401': errorRef } },
+      post: { summary: 'Create a multi-tenant pod', responses: { '201': { description: 'Created pod' }, '409': errorRef } },
+    },
+    '/pods/{podId}': {
+      delete: { summary: 'Delete an empty pod', responses: { '200': { description: 'Deleted' }, '409': errorRef } },
+    },
   },
 };
 
