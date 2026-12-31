@@ -53,6 +53,7 @@ const PUBLIC_PATHS = [
   '/api/auth/logout',
   '/api/auth/me',
   '/api/auth/mfa',
+  '/api/agent/v1/openapi.json',
   '/api/webhooks',
   '/api/cron',
 ];
