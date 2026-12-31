@@ -14,6 +14,7 @@ const createSchema = z.object({
   emailPrefix: z.string().trim().min(1).max(64),
   displayName: z.string().trim().max(120).optional(),
   ttlDays: z.number().int().min(1).max(365).nullable().optional(),
+  useSandbox: z.boolean().optional(),
 });
 
 export async function GET(req: Request) {
