@@ -384,7 +384,7 @@ export async function resolveAuthoritativeAttachments(params: {
 }
 
 export async function submitOutboundMail(params: {
-  channel?: 'Webmail' | 'Mobile' | 'MCP' | 'Scheduled';
+  channel?: 'Webmail' | 'Mobile' | 'MCP' | 'Agent' | 'Scheduled';
   orgId: string;
   actorUid: string;
   ownerEmail: string;
