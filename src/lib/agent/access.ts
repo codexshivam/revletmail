@@ -143,6 +143,7 @@ export function logAgentEvent(
       | 'email.drafted'
       | 'email.received'
       | 'email.read'
+      | 'email.updated'
       | 'policy.blocked';
     status?: 'ok' | 'blocked' | 'error';
     summary: string;

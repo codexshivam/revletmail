@@ -9,7 +9,7 @@ import {
   readAgentJsonBody,
 } from '@/lib/agent/access';
 import { submitOutboundMail } from '@/lib/mail-submission';
-import { resolveStalwartAccountIdForSession } from '@/lib/mail-server-client';
+import { callStalwartJmap, resolveStalwartAccountIdForSession } from '@/lib/mail-server-client';
 
 export const runtime = 'nodejs';
 
@@ -20,9 +20,38 @@ const sendSchema = z.object({
   bcc: z.array(email).max(50).optional(),
   subject: z.string().max(500).regex(/^[^\r\n\0]*$/),
   bodyText: z.string().max(64_000),
+  bodyHtml: z.string().max(128_000).optional(),
   replyToId: z.string().regex(/^[a-zA-Z0-9_-]{1,255}$/).optional(),
   submissionId: z.string().regex(/^[\w-]{1,128}$/).optional(),
+  attachments: z
+    .array(
+      z.object({
+        blobId: z.string().regex(/^[a-zA-Z0-9_-]{1,255}$/),
+        name: z.string().min(1).max(200),
+        type: z.string().min(1).max(120),
+        size: z.number().int().min(0).max(10 * 1024 * 1024).optional(),
+      })
+    )
+    .max(10)
+    .optional(),
 });
+
+async function resolveReplyHeaders(accountId: string | null | undefined, replyToId?: string) {
+  if (!replyToId || !accountId) return {};
+  const res = await callStalwartJmap([
+    ['Email/get', { accountId, ids: [replyToId], properties: ['messageId', 'references'] }, 'r'],
+  ]);
+  const parent = res.methodResponses?.[0]?.[1]?.list?.[0];
+  const msgId = parent?.messageId?.[0];
+  if (!msgId || /[\r\n\0]/.test(msgId)) return {};
+  const refs = Array.isArray(parent?.references)
+    ? parent.references.filter((x: unknown): x is string => typeof x === 'string' && !/[\r\n\0]/.test(x))
+    : [];
+  return {
+    inReplyTo: [msgId],
+    references: [...refs, msgId].slice(-50),
+  };
+}
 
 export async function POST(
   req: Request,
@@ -67,6 +96,8 @@ export async function POST(
       stalwartAccountId: check.stalwartAccountId || undefined,
     });
 
+    const replyHeaders = await resolveReplyHeaders(accountId, parsed.data.replyToId).catch(() => ({}));
+
     const result = await submitOutboundMail({
       channel: 'Agent',
       orgId: principal.orgId,
@@ -80,10 +111,19 @@ export async function POST(
       bcc: parsed.data.bcc,
       subject: parsed.data.subject,
       bodyText: parsed.data.bodyText,
+      bodyHtml: parsed.data.bodyHtml,
+      attachments: parsed.data.attachments,
       submissionId: parsed.data.submissionId,
+      ...replyHeaders,
     });
 
     if (!result.ok) {
+      await agentControl({
+        action: 'refund_send',
+        hash: principal.hash,
+        recipientCount: allRecipients.length,
+      }).catch(() => {});
+
       logAgentEvent(principal.hash, {
         eventAction: 'email.sent',
         status: result.quarantined ? 'blocked' : 'error',
@@ -116,6 +156,7 @@ export async function POST(
         subject: parsed.data.subject,
         emailId: result.emailId,
         deliveryState: result.deliveryState,
+        threaded: Boolean(parsed.data.replyToId),
       },
     });
 

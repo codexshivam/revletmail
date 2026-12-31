@@ -50,7 +50,8 @@ export async function GET(
     const extractCodes = url.searchParams.get('extract') === 'codes';
     const encoder = new TextEncoder();
     let lastState = url.searchParams.get('sinceState') || '';
-    const seenIds = new Set<string>();
+    let lastId = url.searchParams.get('sinceId') || '';
+    const seenIds = new Set<string>(lastId ? [lastId] : []);
     let primed = Boolean(lastState);
 
     let cancelStream = () => {};
@@ -111,9 +112,10 @@ export async function GET(
 
               if (!primed) {
                 for (const id of ids) seenIds.add(id);
+                if (ids[0]) lastId = ids[0];
                 primed = true;
                 lastState = currentState;
-                emit('connected', { ok: true, inbox: inbox.primaryEmail, state: currentState });
+                emit('connected', { ok: true, inbox: inbox.primaryEmail, state: currentState, lastId });
                 return;
               }
 
@@ -133,6 +135,7 @@ export async function GET(
                 const list: Array<any> = getRes.methodResponses?.[0]?.[1]?.list || [];
                 for (const m of list) {
                   seenIds.add(m.id);
+                  lastId = m.id;
                   const snippet = sanitizeInline(plainText(m.preview || ''), 240);
                   const subject = sanitizeInline(m.subject || '', 200);
                   const extracted = extractCodes
@@ -168,7 +171,7 @@ export async function GET(
         pollTimer = setInterval(() => void poll(), 2500);
         heartbeatTimer = setInterval(() => emit('heartbeat', { ts: Date.now() }), 15000);
         lifetimeTimer = setTimeout(() => {
-          emit('reconnect', { state: lastState });
+          emit('reconnect', { state: lastState, lastId });
           close();
         }, 23000);
       },
