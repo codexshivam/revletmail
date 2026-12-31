@@ -15,6 +15,7 @@ const createSchema = z.object({
   displayName: z.string().trim().max(120).optional(),
   ttlDays: z.number().int().min(1).max(365).nullable().optional(),
   useSandbox: z.boolean().optional(),
+  podId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).nullable().optional(),
 });
 
 export async function GET(req: Request) {
@@ -23,9 +24,12 @@ export async function GET(req: Request) {
     if (!principal.scopes.includes('agent:inboxes') && !principal.scopes.includes('agent:read')) {
       return jsonNoStore({ ok: false, error: 'Missing permission to list email addresses.' }, 403);
     }
+    const url = new URL(req.url);
+    const podId = url.searchParams.get('podId') || undefined;
     const res = await agentControl<{ inboxes: unknown[] }>({
       action: 'list_inboxes',
       hash: principal.hash,
+      ...(podId ? { podId } : {}),
     });
     return jsonNoStore({ ok: true, inboxes: res.inboxes });
   } catch (err) {
