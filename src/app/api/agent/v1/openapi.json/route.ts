@@ -197,6 +197,9 @@ const spec = {
     '/webhooks/{webhookId}': {
       delete: { summary: 'Delete a webhook', responses: { '200': { description: 'Webhook deleted' }, '404': errorRef } },
     },
+    '/webhooks/polling': {
+      get: { summary: 'Poll recent agent events by cursor (?cursor=0&limit=25) for firewalled environments', responses: { '200': { description: 'Events and nextCursor' } } },
+    },
   },
 };
 
