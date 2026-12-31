@@ -777,6 +777,9 @@ export async function submitOutboundMail(params: {
             ...(params.requestReadReceipt ? { 'header:Disposition-Notification-To': senderEmail } : {}),
             subject: finalSubject,
             'header:X-Revlet-Submission': submissionMarker,
+            ...(params.channel === 'Agent' && process.env.REVLET_AGENT_SES_CONFIG_SET?.trim()
+              ? { 'header:X-SES-CONFIGURATION-SET': process.env.REVLET_AGENT_SES_CONFIG_SET.trim() }
+              : {}),
             bodyValues: {
               text: { value: finalText },
               html: { value: finalHtml },
