@@ -10,6 +10,7 @@ import {
   callStalwartJmap,
   getJmapSessionMetadata,
   getMailboxMessageBlob,
+  getStalwartConfig,
   resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
@@ -62,7 +63,11 @@ export async function GET(
         '/jmap/download/{accountId}/{blobId}/{name}',
         { accountId, blobId, name: safeName }
       );
-      const blobRes = await stalwartFetch(downloadUrl, { method: 'GET' });
+      const { authHeader } = getStalwartConfig();
+      const blobRes = await stalwartFetch(downloadUrl, {
+        method: 'GET',
+        headers: { Authorization: authHeader },
+      });
       if (!blobRes.ok) return jsonNoStore({ ok: false, error: 'Attachment unavailable.' }, 404);
       const bytes = await blobRes.arrayBuffer();
       return new Response(bytes, {

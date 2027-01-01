@@ -7,6 +7,7 @@ import {
 import {
   buildJmapBlobUrl,
   getJmapSessionMetadata,
+  getStalwartConfig,
   resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
@@ -73,9 +74,10 @@ export async function POST(
       '/jmap/upload/{accountId}/',
       { accountId }
     );
+    const { authHeader } = getStalwartConfig();
     const uploadRes = await stalwartFetch(uploadUrl, {
       method: 'POST',
-      headers: { 'Content-Type': mimeType },
+      headers: { Authorization: authHeader, 'Content-Type': mimeType },
       body: Buffer.from(bytes),
     });
     if (!uploadRes.ok) {
