@@ -101,8 +101,8 @@ export async function extract(accountId: string, part: Attachment) {
     throw new MailError('Choose a PDF, TXT, CSV or JSON attachment up to 1 MiB.');
   }
   const { authHeader } = getStalwartConfig();
-  const { downloadUrl } = await getJmapSessionMetadata();
-  const url = buildJmapBlobUrl(downloadUrl, '/jmap/download/{accountId}/{blobId}/{name}', {
+  const jmap = await getJmapSessionMetadata().catch(() => null);
+  const url = buildJmapBlobUrl(jmap?.downloadUrl, '/jmap/download/{accountId}/{blobId}/{name}', {
     accountId, blobId: part.blobId, type, name: 'attachment',
   });
   const res = await stalwartFetch(url, { headers: { Authorization: authHeader } });
