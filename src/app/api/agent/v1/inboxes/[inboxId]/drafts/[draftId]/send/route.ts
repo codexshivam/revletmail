@@ -94,7 +94,15 @@ export async function POST(
         hash: principal.hash,
         recipientCount: allRecipients.length,
       }).catch(() => {});
-      return jsonNoStore({ ok: false, error: 'Could not send draft.' }, result.status === 429 ? 429 : 403);
+      return jsonNoStore(
+        {
+          ok: false,
+          error: result.quarantined
+            ? 'Message quarantined by organization policy.'
+            : result.error || 'Could not send draft.',
+        },
+        result.status >= 400 && result.status < 600 ? result.status : 502
+      );
     }
 
     await callStalwartJmap([['Email/set', { accountId, destroy: [draftId] }, 'd']]).catch(() => {});

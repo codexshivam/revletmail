@@ -140,9 +140,9 @@ export async function POST(
           ok: false,
           error: result.quarantined
             ? 'Message quarantined by organization policy.'
-            : 'Send failed. Check mail policy and try again.',
+            : result.error || 'Send failed. Check mail policy and try again.',
         },
-        result.status === 429 ? 429 : 403
+        result.status >= 400 && result.status < 600 ? result.status : 502
       );
     }
 
