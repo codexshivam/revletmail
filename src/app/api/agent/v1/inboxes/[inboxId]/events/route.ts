@@ -166,6 +166,13 @@ export async function GET(
         req.signal.addEventListener('abort', close);
         if (primed) {
           emit('connected', { ok: true, inbox: inbox.primaryEmail, state: lastState });
+        } else {
+          try {
+            controller.enqueue(encoder.encode(': stream-open\n\n'));
+          } catch {
+            close();
+            return;
+          }
         }
         void poll();
         pollTimer = setInterval(() => void poll(), 2500);
