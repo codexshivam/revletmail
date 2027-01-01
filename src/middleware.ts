@@ -199,8 +199,10 @@ async function handleRequest(request: NextRequest) {
 
   // 2.5. CSRF Origin check on state-changing browser API requests
   const isRspamdWebhook = pathname === '/api/mail/v1/rspamd-webhook' && request.method === 'POST';
-  // These endpoints use bearer tokens or PKCE and never accept browser cookies as credentials.
-  const protocolEndpoint = ['/api/mcp', '/api/oauth/register', '/api/oauth/token'].includes(pathname);
+  // These endpoints use bearer tokens, API keys, internal HMAC signatures, or PKCE and never accept browser cookies.
+  const protocolEndpoint =
+    ['/api/mcp', '/api/oauth/register', '/api/oauth/token'].includes(pathname) ||
+    pathname.startsWith('/api/agent/v1/');
   const isStateChanging =
     request.method !== 'GET' &&
     request.method !== 'HEAD' &&
