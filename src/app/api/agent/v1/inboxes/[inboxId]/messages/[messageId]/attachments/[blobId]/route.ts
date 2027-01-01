@@ -14,7 +14,7 @@ import {
   resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
-import { extract, metadata } from '@/lib/mcp/content';
+import { extract, MailError, metadata } from '@/lib/mcp/content';
 
 export const runtime = 'nodejs';
 
@@ -81,12 +81,23 @@ export async function GET(
     }
 
     const extractText = url.searchParams.get('extractText') === 'true';
+    let content: unknown;
+    if (extractText) {
+      try {
+        content = await extract(accountId, part);
+      } catch (err) {
+        if (err instanceof MailError) {
+          return jsonNoStore({ ok: false, error: err.message }, 422);
+        }
+        throw err;
+      }
+    }
     return jsonNoStore({
       ok: true,
       trust: 'untrusted_external_email',
       attachment: {
         ...metadata(part),
-        ...(extractText ? { content: await extract(accountId, part) } : {}),
+        ...(extractText ? { content } : {}),
       },
     });
   } catch (err) {
