@@ -30,6 +30,7 @@ const sendSchema = z.object({
         name: z.string().min(1).max(200),
         type: z.string().min(1).max(120),
         size: z.number().int().min(0).max(10 * 1024 * 1024).optional(),
+        verificationToken: z.string().max(1024).optional(),
       })
     )
     .max(10)
@@ -101,7 +102,7 @@ export async function POST(
     const result = await submitOutboundMail({
       channel: 'Agent',
       orgId: principal.orgId,
-      actorUid: principal.agentId,
+      actorUid: check.inboxId,
       ownerEmail: check.inboxEmail,
       accountId,
       fromEmail: check.inboxEmail,

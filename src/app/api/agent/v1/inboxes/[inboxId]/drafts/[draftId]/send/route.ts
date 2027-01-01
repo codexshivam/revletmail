@@ -73,7 +73,7 @@ export async function POST(
     const result = await submitOutboundMail({
       channel: 'Agent',
       orgId: principal.orgId,
-      actorUid: principal.agentId,
+      actorUid: inbox.inboxId,
       ownerEmail: inbox.primaryEmail,
       accountId,
       fromEmail: inbox.primaryEmail,

@@ -11,6 +11,7 @@ import {
   resolveStalwartAccountIdForSession,
   stalwartFetch,
 } from '@/lib/mail-server-client';
+import { signAttachmentMeta } from '@/lib/mail-submission';
 
 export const runtime = 'nodejs';
 
@@ -88,14 +89,27 @@ export async function POST(
       return jsonNoStore({ ok: false, error: 'Mail server did not return a blobId.' }, 502);
     }
 
+    const blobId = String(uploaded.blobId);
+    const storedType = String(uploaded.type || mimeType);
+    const storedSize = Number(uploaded.size || bytes.byteLength);
+    const verificationToken = signAttachmentMeta({
+      blobId,
+      accountId,
+      ownerEmail: inbox.primaryEmail,
+      name: fileName,
+      type: storedType,
+      size: storedSize,
+    });
+
     return jsonNoStore(
       {
         ok: true,
         attachment: {
-          blobId: String(uploaded.blobId),
+          blobId,
           name: fileName,
-          type: String(uploaded.type || mimeType),
-          size: Number(uploaded.size || bytes.byteLength),
+          type: storedType,
+          size: storedSize,
+          ...(verificationToken ? { verificationToken } : {}),
         },
       },
       201
