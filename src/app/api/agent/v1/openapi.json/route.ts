@@ -38,11 +38,14 @@ const spec = {
         properties: {
           id: { type: 'string' },
           agentId: { type: 'string' },
+          podId: { type: ['string', 'null'] },
           primaryEmail: { type: 'string', format: 'email' },
           displayName: { type: 'string' },
           status: { type: 'string', enum: ['active', 'suspended', 'deleted'] },
           ttlExpiresAt: { type: ['integer', 'null'] },
+          stalwartAccountId: { type: ['string', 'null'] },
           createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
         },
       },
       CreateInboxRequest: {
@@ -52,6 +55,8 @@ const spec = {
           emailPrefix: { type: 'string', maxLength: 64 },
           displayName: { type: 'string', maxLength: 120 },
           ttlDays: { type: ['integer', 'null'], minimum: 1, maximum: 365 },
+          useSandbox: { type: 'boolean' },
+          podId: { type: ['string', 'null'] },
         },
       },
       AttachmentRef: {
@@ -62,6 +67,7 @@ const spec = {
           name: { type: 'string' },
           type: { type: 'string' },
           size: { type: 'integer' },
+          verificationToken: { type: 'string', description: 'Signed ownership token returned by POST /attachments; include when sending.' },
         },
       },
       SendEmailRequest: {
@@ -157,7 +163,7 @@ const spec = {
       },
     },
     '/inboxes/{inboxId}/messages/{messageId}/attachments/{blobId}': {
-      get: { summary: 'Get attachment metadata, extracted text (?extractText=true), or raw download (?download=true)', responses: { '200': { description: 'Attachment metadata or binary' }, '404': errorRef } },
+      get: { summary: 'Get attachment metadata, extracted text (?extractText=true), or raw download (?download=true)', responses: { '200': { description: 'Attachment metadata or binary' }, '404': errorRef, '422': errorRef } },
     },
     '/inboxes/{inboxId}/threads/{threadId}': {
       get: { summary: 'Read a full conversation thread', responses: { '200': { description: 'Thread messages' }, '404': errorRef } },
